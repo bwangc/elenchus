@@ -6,7 +6,13 @@ import html
 from pathlib import Path
 
 from .models import LEVEL_LABELS, Session
-from .rules import calibration_stats, due_reviews, missing_promotion_requirements, weakest_areas
+from .rules import (
+    calibration_stats,
+    due_reviews,
+    facet_coverage_summary,
+    missing_promotion_requirements,
+    weakest_areas,
+)
 
 
 def _esc(val: object) -> str:
@@ -37,7 +43,16 @@ def generate_html_report(session: Session, output_path: Path | str) -> Path:
     for sub in session.active_subskills():
         fill = sub.level * 20
         missing = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
-        missing_str = "Target met / Max" if not missing else " • ".join(missing)
+        missing_str = "Minimum floor met (tutor judgment)" if not missing else " • ".join(missing)
+        facet_html = ""
+        if sub.facets:
+            cov, unc = facet_coverage_summary(sub)
+            facet_html = (
+                f'<div class="muted">Facets {len(cov)}/{len(sub.facets)}: '
+                f'✓ {_esc(", ".join(cov) or "none")}'
+                + (f' • ○ {_esc(", ".join(unc))}' if unc else "")
+                + "</div>"
+            )
         badge = ""
         if sub.id == session.current_focus and session.phase == "teaching":
             badge = '<span class="badge focus">current focus</span>'
@@ -48,7 +63,7 @@ def generate_html_report(session: Session, output_path: Path | str) -> Path:
         subskill_rows.append(
             f"""
             <tr>
-              <td><strong>{_esc(sub.name)}</strong><div class="muted">{_esc(sub.id)} {badge}</div></td>
+              <td><strong>{_esc(sub.name)}</strong><div class="muted">{_esc(sub.id)} {badge}</div>{facet_html}</td>
               <td style="min-width:170px;">
                 <div class="bar-wrap"><div class="bar-fill lvl-{sub.level}" style="width:{fill}%"></div></div>
                 <div class="muted">{sub.level}/5 — {_esc(LEVEL_LABELS[sub.level])}</div>

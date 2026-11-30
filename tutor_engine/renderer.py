@@ -13,6 +13,7 @@ from .rules import (
     calibration_stats,
     detect_mode,
     due_reviews,
+    facet_coverage_summary,
     missing_promotion_requirements,
     select_default_focus,
     weakest_areas,
@@ -103,11 +104,17 @@ def render_verbose_status(session: Session) -> str:
     lines.append("\nSubskill Evidence & Next-Level Requirements:")
     for sub in session.active_subskills():
         missing = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
-        missing_txt = "ready/max" if not missing else "; ".join(missing)
+        missing_txt = "minimum floor met (tutor judgment to promote)" if not missing else "; ".join(missing)
         lines.append(
             f"  - {sub.id} ({sub.level}/5, passes={sub.total_passes}, "
             f"fails={sub.total_fails}, lapses={sub.lapses}): {missing_txt}"
         )
+        if sub.facets:
+            cov, unc = facet_coverage_summary(sub)
+            lines.append(
+                f"      facets ({len(cov)}/{len(sub.facets)} unprompted): "
+                f"covered=[{', '.join(cov) or 'none'}] | uncovered=[{', '.join(unc) or 'none'}]"
+            )
 
     open_mcs = [m for m in session.misconceptions if m.status == "open"]
     if open_mcs:

@@ -71,6 +71,7 @@ def load_curriculum_session(
             branch=item.get("branch"),
             description=item.get("description", ""),
             level5_criteria=item.get("level5_criteria", ""),
+            facets=dict(item.get("facets", {})),
         )
         for item in data["subskills"]
     ]

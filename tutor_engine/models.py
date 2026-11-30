@@ -99,6 +99,7 @@ class CheckRecord:
     devil_advocate: str = "not_tested"  # not_tested | held | caved
     confidence: Optional[float] = None  # 0.0 - 1.0 optional calibration estimate
     flaw: Optional[str] = None  # open-mode structured flaw tag
+    facet: Optional[str] = None  # optional competency facet tested
     note: str = ""
     level_before: int = 0
     level_after: int = 0
@@ -178,6 +179,8 @@ class Subskill:
     devil_advocate_caved: int = 0
     notes: list[str] = field(default_factory=list)
     level5_criteria: str = ""
+    facets: dict[str, str] = field(default_factory=dict)  # facet_id -> description
+    covered_facets: list[str] = field(default_factory=list)  # facets passed unprompted
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -72,9 +72,6 @@ a crank counter-position just because the learner reached Level 4 or 5. Instead:
 - **Contrastive boundary pairs**: Put two nearly identical cases side by side where one
   assumption flips (*works in A, breaks in B*): e.g., `E[X + Y]` under dependence vs.
   `E[X · Y]` under dependence; bounded random walk vs. unbounded martingale doubling.
-- **Tool-selection discrimination (L3–L4)**: Drilling one subskill hints which tool to use.
-  Before promoting to `4/5`, give an unlabeled problem where the learner must choose the
-  right tool on their own.
 - **Avoid "guess what's in my head" loops**: Escalate immediately if they breeze through; if
   genuinely stuck after a concrete narrowing step, explain cleanly in 2–4 sentences
   (`./tutor explain`) and immediately re-test from a fresh angle.

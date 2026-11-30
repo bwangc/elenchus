@@ -153,6 +153,13 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("LEVEL UP", out)
 
+        # Test facet add/list CLI
+        code, out, _ = self.run_cli("facet", "add", "ocaml", "value-restriction", "eta-exp", "Eta-expansion fix")
+        self.assertEqual(code, 0)
+        code, out, _ = self.run_cli("facet", "list", "ocaml", "value-restriction")
+        self.assertEqual(code, 0)
+        self.assertIn("eta-exp", out)
+
         # Verify JSON next output
         code, out, _ = self.run_cli("next", "ocaml", "--json")
         self.assertEqual(code, 0)

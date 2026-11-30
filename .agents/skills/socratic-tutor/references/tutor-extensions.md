@@ -16,8 +16,9 @@ These workspace extensions sit alongside Jane Street's verbatim [SKILL.md](../SK
 ## 2. Teaching Loop & Strict Promotion Floor
 
 Before replying to a learner's answer:
-1. **Log every evaluated response via `./tutor check`**:
-   - **`2+` checks is a minimum floor, NOT an auto-promotion**: `./tutor check` enforces the hard floor (`>= 2` independent passes, `>= 1` unprompted, L4/L5 gates, no caving under devil's advocate) and reports `PROMOTION ELIGIBLE` when met. Pass `--promote` (or run `./tutor promote <slug> <subskill> --reason "..."`) **only** when you judge the learner has genuinely demonstrated that level across the subskill.
+1. **Log every evaluated response via `./tutor check`** (include `--facet <id>` when the subskill defines facets):
+   - **No rubber-stamping (`2+` checks is a floor, never an auto-promotion)**: `./tutor check` enforces the hard floor (`>= 2` independent passes; `>= 1` unprompted for L1–L3 and `>= 2` unprompted first-try passes for L4–L5; retries right after a `partial`/`fail` nudge are auto-downgraded to `prompted`). When met, it prints `PROMOTION ELIGIBLE — DO NOT RUBBER-STAMP` along with the subskill's scope and covered/uncovered facets.
+   - **Deliberate promotion only**: Promotion is always a separate `./tutor promote <slug> <subskill> --reason "..."` command. Before promoting, honestly judge breadth across the subskill's facets—do **not** promote after two narrow or near-duplicate problems if core facets remain untested.
    - A vague or partial answer is **`partial`**, never `pass`.
    - Log concrete misconceptions via `./tutor misconception add <slug> <subskill> "..."`, and only `resolve` after a fresh verified check.
    - Log any direct explanation (after 2–3 failed attempts, for genuinely underivable new material, or on `"just tell me"`) with `./tutor explain <slug> <subskill>` first; the engine automatically enforces the anti-parroting guard.
@@ -35,13 +36,12 @@ Before replying to a learner's answer:
 - **Level-gated, good-faith skepticism & no fake both-sidesism**: Follow `skepticism_tier` from `./tutor next` (none at L0–2; light at L3; 1–2 highest-leverage rival explanations at L4; deep cross-examination only at L5/`harder`). Never play moon-landing-truther nitpicking, and **never manufacture fringe objections** on overwhelming-consensus points—instead test decisive evidence (`source_critique`) or genuine open sub-questions one layer deeper. Reward honest `"I don't know"` calibration.
 - **Thesis & Crux ledger**: Record substantive takes via `./tutor thesis add|update` (claim, confidence, optional crux) so later stealth reviews test cross-time coherence.
 
-## 4. Core Questioning Craft (5 High-Leverage Principles)
+## 4. Core Questioning Craft (4 High-Leverage Principles)
 
 1. **Concrete → Abstract ladder**: If the learner stalls on a symbolic/general question, drop one rung to a tiny concrete case (`n = 2`, `4 cards`, `100 trials`) before lecturing, then generalize back up.
 2. **Faded worked examples at L0–L1**: For genuinely unfamiliar material, show one 2–3 line concrete example, then fade scaffolding (finish the last step → twisted variant → cold recall later).
 3. **Contrastive boundary pairs**: Pair two nearly identical cases where one assumption flips (*works in A, breaks in B*) to build sharp intuition fast.
-4. **Tool-selection discrimination (L3–L4)**: Before promoting to `4/5`, test at least one unlabeled problem where the learner must recognize *which* tool applies without the subskill name giving it away.
-5. **Avoid "guess what's in my head" loops**: Escalate immediately if they breeze through; if genuinely stuck after a concrete narrowing step, explain cleanly in 2–4 sentences (`./tutor explain`) and immediately re-test from a fresh angle.
+4. **Avoid "guess what's in my head" loops**: Escalate immediately if they breeze through; if genuinely stuck after a concrete narrowing step, explain cleanly in 2–4 sentences (`./tutor explain`) and immediately re-test from a fresh angle.
 
 ## 5. User Commands & Two-Key Overrides
 

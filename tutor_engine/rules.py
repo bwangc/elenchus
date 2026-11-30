@@ -249,9 +249,16 @@ def missing_promotion_requirements(
     if len(valid_ev) < 2:
         missing.append(f"{len(valid_ev)}/2 independent passing checks since level {subskill.level}")
 
-    has_unprompted = any(e.get("recall") == "unprompted" for e in valid_ev)
-    if not has_unprompted:
-        missing.append("at least 1 unprompted recall pass (not immediately after explanation)")
+    unprompted_count = sum(1 for e in valid_ev if e.get("recall") == "unprompted")
+    required_unprompted = 2 if next_level >= 4 else 1
+    if unprompted_count < required_unprompted:
+        if required_unprompted == 2:
+            missing.append(
+                f"{unprompted_count}/2 unprompted first-try passes required for level {next_level} "
+                "(retries after nudges/explanations don't count as unprompted)"
+            )
+        else:
+            missing.append("at least 1 unprompted recall pass (not immediately after explanation or nudge)")
 
     if next_level == 4:
         has_applied = any(e.get("kind") in APPLIED_KINDS for e in valid_ev)
@@ -448,6 +455,25 @@ def remove_subskill(session: Session, subskill_id: str) -> Subskill:
     return target
 
 
+def add_facet(session: Session, subskill_id: str, facet_id: str, description: str) -> tuple[str, str]:
+    """Add or update a competency facet on a subskill (judgment-based breadth checklist)."""
+    sub = session.get_subskill(subskill_id)
+    desc = description.strip()
+    if not desc:
+        raise ValueError("Facet description cannot be empty.")
+    sub.facets[facet_id] = desc
+    return facet_id, desc
+
+
+def facet_coverage_summary(subskill: Subskill) -> tuple[list[str], list[str]]:
+    """Return (covered_facet_ids, uncovered_facet_ids) in curriculum order."""
+    if not subskill.facets:
+        return [], []
+    covered = [fid for fid in subskill.facets if fid in subskill.covered_facets]
+    uncovered = [fid for fid in subskill.facets if fid not in subskill.covered_facets]
+    return covered, uncovered
+
+
 def record_explanation(
     session: Session,
     subskill_id: str,
@@ -474,10 +500,15 @@ def record_explanation(
     }
 
 
-def promote_subskill(session: Session, subskill_id: str, reason: str = "") -> dict[str, Any]:
-    """Promote a subskill by +1 ONLY if the strict SKILL.md minimum floor is satisfied (tutor judgment call)."""
+def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[str, Any]:
+    """Promote a subskill by +1 ONLY if the strict SKILL.md minimum floor is met AND tutor gives an explicit reason."""
     if session.phase == "diagnostic":
         raise ValueError("Cannot promote during diagnostic phase; use 'place' first.")
+    if not reason or not reason.strip():
+        raise ValueError(
+            "Promotion requires a non-empty --reason explaining why the learner has genuinely earned "
+            "this level across the subskill (no rubber-stamping)."
+        )
     sub = session.get_subskill(subskill_id)
     if sub.level >= 5:
         raise ValueError(f"Subskill '{sub.id}' is already at maximum level 5/5.")
@@ -493,7 +524,7 @@ def promote_subskill(session: Session, subskill_id: str, reason: str = "") -> di
     sub.level += 1
     sub.evidence_since_level = []
     sub.review_stage = max(sub.review_stage, 1 if sub.level >= 3 else 0)
-    note_txt = reason.strip() or "Demonstrated mastery for this level across independent checks"
+    note_txt = reason.strip()
     sub.notes.append(f"[turn {session.turn} promoted {old_level}->{sub.level}]: {note_txt}")
 
     guidance = [
@@ -530,10 +561,10 @@ def record_check(
     devil_advocate: str = "not_tested",
     confidence: Optional[float] = None,
     flaw: Optional[str] = None,
+    facet: Optional[str] = None,
     note: str = "",
-    promote: bool = False,
 ) -> CheckResult:
-    """Log an evaluated user response and strictly enforce SKILL.md level rules."""
+    """Log an evaluated user response and strictly enforce SKILL.md floor & anti-inflation guards."""
     if session.phase == "diagnostic":
         raise ValueError(
             "Session is still in 'diagnostic' phase. Log diagnostic probes with "
@@ -555,6 +586,9 @@ def record_check(
         raise ValueError(f"Invalid flaw '{flaw}'. Must be one of {VALID_OPEN_FLAWS}.")
 
     sub = session.get_subskill(subskill_id)
+    if facet is not None and sub.facets and facet not in sub.facets:
+        raise ValueError(f"Unknown facet '{facet}' for '{sub.id}'. Available: {list(sub.facets.keys())}")
+
     session.turn += 1
     now = utc_now_iso()
     old_level = sub.level
@@ -562,7 +596,7 @@ def record_check(
     auto_adjusted_recall = False
     phase_changed = False
 
-    # Anti-parroting guard: cannot claim unprompted recall right after an explanation
+    # Guardrail 1 (anti-parroting): cannot claim unprompted recall right after an explanation
     effective_recall = recall
     if (
         effective_recall == "unprompted"
@@ -575,6 +609,20 @@ def record_check(
             "GUARDRAIL: Recall downgraded from 'unprompted' to 'post_explanation' because "
             f"'{sub.id}' was explained on turn {sub.just_explained_turn} (current turn {session.turn}). "
             "Test again after intervening turns for unprompted recall."
+        )
+    # Guardrail 2 (retry-after-nudge): a retry right after a partial/fail on this subskill is prompted, not unprompted
+    elif (
+        effective_recall == "unprompted"
+        and outcome == "pass"
+        and not is_review
+        and sub.consecutive_failures > 0
+    ):
+        effective_recall = "prompted"
+        auto_adjusted_recall = True
+        guidance.append(
+            "GUARDRAIL: Recall downgraded from 'unprompted' to 'prompted' because this pass immediately "
+            f"followed a miss/partial nudge on '{sub.id}' (consecutive_failures={sub.consecutive_failures}). "
+            "A clean first-try pass on a fresh problem is required for 'unprompted'."
         )
 
     if is_review:
@@ -597,6 +645,38 @@ def record_check(
     sub.last_checked_at = now
     if note:
         sub.notes.append(f"[turn {session.turn} {outcome}/{kind}]: {note}")
+
+    # Update cumulative facet coverage (only on clean unprompted passes; review lapse clears that facet)
+    if facet is not None:
+        if outcome == "pass" and devil_advocate != "caved" and effective_recall == "unprompted":
+            if facet not in sub.covered_facets:
+                sub.covered_facets.append(facet)
+        elif is_review and outcome != "pass" and facet in sub.covered_facets:
+            sub.covered_facets.remove(facet)
+
+    def _eligibility_guidance(target_sub: Subskill, via_review: bool = False) -> list[str]:
+        covered, uncovered = facet_coverage_summary(target_sub)
+        prefix = "via spaced review " if via_review else ""
+        lines_out = [
+            f"PROMOTION ELIGIBLE {prefix}({target_sub.level} -> {target_sub.level + 1}, "
+            f"{LEVEL_LABELS[target_sub.level + 1]}) — DO NOT RUBBER-STAMP. "
+            f"Minimum floor met ({len(target_sub.evidence_since_level)} checks since level {target_sub.level})."
+        ]
+        if target_sub.description:
+            lines_out.append(f"Subskill scope: {target_sub.description}")
+        if target_sub.facets:
+            cov_str = ", ".join(covered) if covered else "(none)"
+            unc_str = ", ".join(uncovered) if uncovered else "(none)"
+            lines_out.append(
+                f"Facet coverage ({len(covered)}/{len(target_sub.facets)} unprompted): "
+                f"covered=[{cov_str}] | UNCOVERED=[{unc_str}]"
+            )
+        lines_out.append(
+            f"Judge honestly whether level {target_sub.level + 1} is genuinely earned across this subskill "
+            f"(not just narrow/similar problems). If yes, run: "
+            f"./tutor promote {session.slug} {target_sub.id} --reason \"...\""
+        )
+        return lines_out
 
     # Phase-specific logic: final_assessment vs teaching
     if session.phase == "final_assessment":
@@ -716,23 +796,7 @@ def record_check(
                     if sub.level < 5:
                         missing = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
                         if not missing:
-                            if promote:
-                                promo = promote_subskill(session, sub.id, reason=note)
-                                guidance.extend(promo["guidance"])
-                            else:
-                                guidance.append(
-                                    f"PROMOTION ELIGIBLE ({sub.level} -> {sub.level + 1}, "
-                                    f"{LEVEL_LABELS[sub.level + 1]}): minimum floor met "
-                                    f"({len(sub.evidence_since_level)} checks). Run './tutor promote "
-                                    f"{session.slug} {sub.id} --reason \"...\"' ONLY if you judge the learner "
-                                    f"has genuinely demonstrated '{LEVEL_LABELS[sub.level + 1]}' across this "
-                                    "subskill — otherwise keep probing."
-                                )
-                        elif promote:
-                            guidance.append(
-                                f"PROMOTION BLOCKED: minimum floor not yet met for level {sub.level + 1} "
-                                f"({'; '.join(missing)})."
-                            )
+                            guidance.extend(_eligibility_guidance(sub, via_review=False))
             elif outcome == "partial":
                 sub.consecutive_failures += 1
                 guidance.append(
@@ -769,19 +833,7 @@ def record_check(
     ):
         missing_rev = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
         if not missing_rev:
-            if promote:
-                promo = promote_subskill(session, sub.id, reason=note or "Promoted after passing spaced review")
-                guidance.extend(promo["guidance"])
-            else:
-                guidance.append(
-                    f"PROMOTION ELIGIBLE via spaced review ({sub.level} -> {sub.level + 1}): "
-                    f"run './tutor promote {session.slug} {sub.id} --reason \"...\"' if you judge it warranted."
-                )
-        elif promote:
-            guidance.append(
-                f"PROMOTION BLOCKED: minimum floor not yet met for level {sub.level + 1} "
-                f"({'; '.join(missing_rev)})."
-            )
+            guidance.extend(_eligibility_guidance(sub, via_review=True))
 
     if session.mode == "open" and outcome in ("fail", "partial") and flaw is None:
         guidance.append(
@@ -808,6 +860,7 @@ def record_check(
         devil_advocate=devil_advocate,
         confidence=confidence,
         flaw=flaw,
+        facet=facet,
         note=note,
         level_before=old_level,
         level_after=sub.level,
@@ -1280,6 +1333,7 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
     assert focus_id is not None
     sub = session.get_subskill(focus_id)
     missing = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
+    covered_facets, uncovered_facets = facet_coverage_summary(sub)
     sub_open_mcs = [m for m in open_mcs if m.subskill_id == sub.id]
     sub_theses = [t for t in session.theses if t.subskill_id == sub.id and t.status == "active"]
     skep_tier, skep_guidance = skepticism_tier(sub.level, session.mode, session.difficulty)
@@ -1335,9 +1389,16 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
                 "either keep probing untested parts of this subskill or run 'promote' if genuinely earned."
             )
         )
+        facet_hint = ""
+        if uncovered_facets:
+            first_unc = uncovered_facets[0]
+            facet_hint = (
+                f" Uncovered facets ({len(uncovered_facets)}/{len(sub.facets)}): "
+                f"{', '.join(uncovered_facets)} — consider probing '{first_unc}' ({sub.facets[first_unc]})."
+            )
         move = (
             f"Focus on '{sub.id}' ({sub.name}, {sub.level}/{session.target_level}). "
-            f"{missing_txt} {style_hint}"
+            f"{missing_txt} {style_hint}{facet_hint}"
         )
 
     if session.mode == "open":
@@ -1359,6 +1420,8 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
         "target_level": session.target_level,
         "difficulty": session.difficulty,
         "missing_for_next_level": missing,
+        "covered_facets": covered_facets,
+        "uncovered_facets": uncovered_facets,
         "open_misconceptions": [m.to_dict() for m in sub_open_mcs],
         "active_theses": [t.to_dict() for t in sub_theses],
         "suggest_devil_advocate": suggest_devil,

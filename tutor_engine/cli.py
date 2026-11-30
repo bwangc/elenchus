@@ -32,12 +32,14 @@ from .renderer import (
 )
 from .report import generate_html_report
 from .rules import (
+    add_facet,
     add_misconception,
     add_subskill,
     add_thesis,
     apply_diagnostic_placement,
     apply_user_requested_override,
     detect_mode,
+    facet_coverage_summary,
     next_action,
     promote_subskill,
     record_check,
@@ -197,6 +199,11 @@ def _cmd_next(args: argparse.Namespace, store: SessionStore) -> int:
             print("MISSING FOR NEXT LEVEL:")
             for item in plan["missing_for_next_level"]:
                 print(f"  - {item}")
+        if plan.get("uncovered_facets"):
+            print("UNCOVERED FACETS:")
+            sub = session.get_subskill(plan["subskill_id"])
+            for fid in plan["uncovered_facets"]:
+                print(f"  - {fid}: {sub.facets.get(fid, '')}")
         if plan.get("open_misconceptions"):
             print("OPEN MISCONCEPTIONS:")
             for mc in plan["open_misconceptions"]:
@@ -256,16 +263,17 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
         devil_advocate=args.devil_advocate,
         confidence=args.confidence,
         flaw=args.flaw,
+        facet=args.facet,
         note=args.note or "",
-        promote=args.promote,
     )
     store.save(session, event={"type": "check", **res.check.to_dict()})
 
     flaw_str = f" flaw={res.check.flaw}" if res.check.flaw else ""
+    facet_str = f" facet={res.check.facet}" if res.check.facet else ""
     print(
         f"Check {res.check.id} logged [turn {res.check.turn}]: "
         f"{res.check.subskill_id} outcome={res.check.outcome} kind={res.check.kind} "
-        f"recall={res.check.recall}{flaw_str} level={res.old_level}->{res.new_level}"
+        f"recall={res.check.recall}{facet_str}{flaw_str} level={res.old_level}->{res.new_level}"
     )
     for g in res.guidance:
         print(f"  * {g}")
@@ -279,7 +287,7 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_promote(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
-    info = promote_subskill(session, subskill_id=args.subskill, reason=args.reason or "")
+    info = promote_subskill(session, subskill_id=args.subskill, reason=args.reason)
     store.save(session, event={"type": "promote", **info})
     for g in info["guidance"]:
         print(f"  * {g}")
@@ -350,6 +358,25 @@ def _cmd_subskill(args: argparse.Namespace, store: SessionStore) -> int:
         store.save(session, event={"type": "subskill_remove", "subskill_id": removed.id})
         print(f"Removed subskill '{removed.id}' ({removed.name}).")
         print(render_skill_map(session))
+    return 0
+
+
+def _cmd_facet(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.facet_action == "add":
+        fid = sanitize_slug(args.id)
+        fid, desc = add_facet(session, args.subskill, fid, args.description)
+        store.save(session, event={"type": "facet_add", "subskill_id": args.subskill, "facet_id": fid, "description": desc})
+        print(f"Added facet '{fid}' to '{args.subskill}': {desc}")
+    elif args.facet_action == "list":
+        sub = session.get_subskill(args.subskill)
+        if not sub.facets:
+            print(f"No facets defined for '{sub.id}'.")
+            return 0
+        cov, _ = facet_coverage_summary(sub)
+        for fid, desc in sub.facets.items():
+            mark = "✓" if fid in cov else "○"
+            print(f"  {mark} {fid:<24} {desc}")
     return 0
 
 
@@ -652,17 +679,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Structured flaw tag for non-passes in 'open' mode (enforces anti-orthodoxy)",
     )
     sp.add_argument(
-        "--promote",
-        action="store_true",
-        help="Promote subskill by +1 if the minimum floor is met and tutor judges promotion warranted",
+        "--facet",
+        default=None,
+        help="Optional competency facet id tested on this subskill",
     )
     sp.add_argument("--note", default="", help="What the learner actually demonstrated or missed")
     sp.set_defaults(func=_cmd_check)
 
-    sp = sub.add_parser("promote", help="Promote a subskill by +1 once minimum floor is met and tutor judges it warranted")
+    sp = sub.add_parser("promote", help="Deliberately promote a subskill by +1 once floor is met and earned")
     sp.add_argument("slug")
     sp.add_argument("subskill")
-    sp.add_argument("--reason", default="", help="Why the learner has genuinely earned the next level")
+    sp.add_argument("--reason", required=True, help="Explicit justification of why the next level is earned")
     sp.set_defaults(func=_cmd_promote)
 
     sp = sub.add_parser("explain", help="Log a direct explanation ('just tell me' or after 2-3 misses)")
@@ -701,6 +728,18 @@ def build_parser() -> argparse.ArgumentParser:
     ss_rm.add_argument("slug")
     ss_rm.add_argument("id")
     sp.set_defaults(func=_cmd_subskill)
+
+    sp = sub.add_parser("facet", help="Manage competency facets (internal breadth checklist) on a subskill")
+    fa_sub = sp.add_subparsers(dest="facet_action", required=True)
+    fa_add = fa_sub.add_parser("add", help="Add a competency facet to a subskill")
+    fa_add.add_argument("slug")
+    fa_add.add_argument("subskill")
+    fa_add.add_argument("id", help="Facet id (e.g. multi-hypothesis)")
+    fa_add.add_argument("description", help="Short description of what this facet tests")
+    fa_ls = fa_sub.add_parser("list", help="List facets and coverage for a subskill")
+    fa_ls.add_argument("slug")
+    fa_ls.add_argument("subskill")
+    sp.set_defaults(func=_cmd_facet)
 
     sp = sub.add_parser("difficulty", help="Adjust session difficulty (easier|normal|harder)")
     sp.add_argument("slug")
