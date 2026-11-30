@@ -71,6 +71,7 @@ def load_curriculum_session(
             branch=item.get("branch"),
             description=item.get("description", ""),
             level5_criteria=item.get("level5_criteria", ""),
+            prereqs=list(item.get("prereqs", [])),
             facets=dict(item.get("facets", {})),
         )
         for item in data["subskills"]
@@ -91,5 +92,6 @@ def load_curriculum_session(
         difficulty="normal",
         active_branch=chosen_branch,
         branches=branches,
+        external_prereqs=list(data.get("external_prereqs", [])),
         subskills=subskills,
     )

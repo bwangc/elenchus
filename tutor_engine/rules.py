@@ -375,12 +375,40 @@ def apply_diagnostic_placement(
     return notes
 
 
+def unmet_prereqs(session: Session, subskill: Subskill, min_level: int = 3) -> list[Subskill]:
+    """Return prerequisite subskills whose level is still below min(min_level, target_level)."""
+    threshold = min(min_level, session.target_level)
+    by_id = {s.id: s for s in session.subskills}
+    unmet: list[Subskill] = []
+    for pid in subskill.prereqs:
+        prereq = by_id.get(pid)
+        if prereq is not None and prereq.level < threshold:
+            unmet.append(prereq)
+    return unmet
+
+
 def select_default_focus(session: Session) -> Optional[str]:
-    """Choose lowest-level active subskill below target (ties keep curriculum order)."""
+    """Choose the next frontier subskill (prereqs solid first, then lowest level / curriculum order)."""
     candidates = [s for s in session.active_subskills() if s.level < session.target_level]
     if not candidates:
         return None
-    # Prefer foundational lowest level first, breaking ties by curriculum order
+
+    active_ids = {s.id for s in session.active_subskills()}
+    # Prefer frontier nodes whose in-branch (and overall) prereqs are already solid (>= 3)
+    frontier = [s for s in candidates if not unmet_prereqs(session, s)]
+    if frontier:
+        frontier.sort(key=lambda s: s.level)
+        return frontier[0].id
+
+    # Next prefer nodes whose in-branch prereqs are solid (even if cross-branch prereqs are low)
+    branch_frontier = [
+        s for s in candidates if not any(p.id in active_ids for p in unmet_prereqs(session, s))
+    ]
+    if branch_frontier:
+        branch_frontier.sort(key=lambda s: s.level)
+        return branch_frontier[0].id
+
+    # Fallback: lowest level in curriculum order
     candidates.sort(key=lambda s: s.level)
     return candidates[0].id
 
@@ -393,6 +421,7 @@ def add_subskill(
     branch: Optional[str] = None,
     description: str = "",
     level5_criteria: str = "",
+    prereqs: Optional[list[str]] = None,
     position: str = "end",
 ) -> Subskill:
     """Add a new subskill mid-session cleanly."""
@@ -409,6 +438,12 @@ def add_subskill(
     if resolved_branch is not None and session.branches and resolved_branch not in session.branches:
         raise ValueError(f"Unknown branch '{resolved_branch}'. Available: {list(session.branches.keys())}")
 
+    valid_ids = {s.id for s in session.subskills}
+    clean_prereqs = list(prereqs or [])
+    for pid in clean_prereqs:
+        if pid not in valid_ids:
+            raise ValueError(f"Unknown prerequisite subskill '{pid}'. Available: {sorted(valid_ids)}")
+
     now = utc_now_iso()
     sub = Subskill(
         id=subskill_id,
@@ -423,6 +458,7 @@ def add_subskill(
         last_reviewed_at=now if session.phase != "diagnostic" else None,
         review_stage=1 if level >= 3 else 0,
         level5_criteria=level5_criteria.strip(),
+        prereqs=clean_prereqs,
     )
     if position == "start":
         session.subskills.insert(0, sub)
@@ -1215,6 +1251,11 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
     if session.phase == "diagnostic":
         active_ids = {s.id for s in session.active_subskills()}
         done = sum(1 for d in session.diagnostic_log if d.get("subskill_id") in active_ids)
+        ext_note = (
+            f" External prereqs to keep on radar: {', '.join(session.external_prereqs)}."
+            if session.external_prereqs
+            else ""
+        )
         if done < 3:
             bands = ["easy", "medium", "hard", "edge-case", "transfer"]
             next_band = bands[min(done, len(bands) - 1)]
@@ -1222,18 +1263,20 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
                 "action": "DIAGNOSTIC_QUESTION",
                 "phase": "diagnostic",
                 "diagnostic_count": done,
+                "external_prereqs": list(session.external_prereqs),
                 "recommendation": (
                     f"Ask diagnostic question #{done + 1} (difficulty: {next_band}) without teaching. "
-                    "Stop immediately after the question."
+                    f"Stop immediately after the question.{ext_note}"
                 ),
             }
         return {
             "action": "DIAGNOSTIC_OR_PLACE",
             "phase": "diagnostic",
             "diagnostic_count": done,
+            "external_prereqs": list(session.external_prereqs),
             "recommendation": (
                 f"{done} diagnostic questions logged. Either ask 1 more harder probe (up to 5 total) "
-                "or run 'place' to assign initial 0-5 levels and display the initial ASCII skill map."
+                f"or run 'place' to assign initial 0-5 levels and display the initial ASCII skill map.{ext_note}"
             ),
         }
 
@@ -1334,6 +1377,7 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
     sub = session.get_subskill(focus_id)
     missing = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
     covered_facets, uncovered_facets = facet_coverage_summary(sub)
+    weak_prereqs = unmet_prereqs(session, sub)
     sub_open_mcs = [m for m in open_mcs if m.subskill_id == sub.id]
     sub_theses = [t for t in session.theses if t.subskill_id == sub.id and t.status == "active"]
     skep_tier, skep_guidance = skepticism_tier(sub.level, session.mode, session.difficulty)
@@ -1401,6 +1445,10 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
             f"{missing_txt} {style_hint}{facet_hint}"
         )
 
+    if weak_prereqs:
+        wp_str = ", ".join(f"{p.id} ({p.level}/5)" for p in weak_prereqs)
+        move += f" Note: prerequisite(s) [{wp_str}] are still below 3/5 — watch for foundational gaps or offer to shore them up."
+
     if session.mode == "open":
         move += f" {skep_guidance}"
 
@@ -1422,6 +1470,7 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
         "missing_for_next_level": missing,
         "covered_facets": covered_facets,
         "uncovered_facets": uncovered_facets,
+        "unmet_prereqs": [{"id": p.id, "name": p.name, "level": p.level} for p in weak_prereqs],
         "open_misconceptions": [m.to_dict() for m in sub_open_mcs],
         "active_theses": [t.to_dict() for t in sub_theses],
         "suggest_devil_advocate": suggest_devil,

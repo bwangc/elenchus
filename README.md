@@ -16,7 +16,7 @@ state engine (`./tutor`) that enforces `SKILL.md`'s exact rules programmatically
 | [`.agents/skills/socratic-tutor/SKILL.md`](./.agents/skills/socratic-tutor/SKILL.md) | Workspace-wired Antigravity skill integrating `./tutor` |
 | [`AGENTS.md`](./AGENTS.md) | Cross-agent workspace rules (Antigravity, Claude Code, Codex, etc.) |
 | [`tutor`](./tutor) + [`tutor_engine/`](./tutor_engine/) | Pure Python 3 CLI, rule engine, ASCII renderer, exercise harness & HTML dashboard |
-| [`curricula/`](./curricula/) | Curated starter topic trees (OCaml, CPU/lock-free, Linux networking, probability/EV, options/microstructure, and Fall of the Roman Republic) |
+| [`curricula/`](./curricula/) | Curated 2-branch starter topic trees with prerequisite DAGs & facets (OCaml, CPU/lock-free, Linux networking, probability/EV, options/microstructure, Fall of the Roman Republic) |
 | `state/` | Atomic per-topic JSON state, JSONL audit logs, and generated HTML mastery dashboards |
 | `exercises/` | Practical, runnable exercises graded against real execution output |
 | [`tests/`](./tests/) | Automated test suite verifying every `SKILL.md` rule and invariant |

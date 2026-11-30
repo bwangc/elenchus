@@ -10,6 +10,7 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ./tutor list                                          # List existing sessions
 ./tutor init <slug> --curriculum <id> [--target 4|5] [--mode auto|exact|open]
 ./tutor init <slug> --topic "Title" --target 4 [--mode auto|exact|open] \
+  [--external-prereq "..."] \
   --subskill "s1:Subskill A" --subskill "s2:Subskill B"
 ./tutor mode <slug> exact|open                        # Override auto-detected mode anytime
 ./tutor init <slug> --topic "Broad Topic" \
@@ -44,7 +45,7 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ./tutor explain <slug> <subskill> --reason after_failures|user_override|new_material --note "..."
 ./tutor focus <slug> <subskill>                       # Override current focus
 ./tutor branch <slug> <branch_id>                     # Switch branch in a 2-level topic tree
-./tutor subskill add <slug> <id> "Name" [--level 0-5] [--position start|end]
+./tutor subskill add <slug> <id> "Name" [--level 0-5] [--position start|end] [--prereq <id>]
 ./tutor subskill remove <slug> <id>                   # Remove a subskill mid-session
 ./tutor difficulty <slug> easier|normal|harder        # Adjust difficulty
 ```

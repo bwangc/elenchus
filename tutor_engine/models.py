@@ -179,6 +179,7 @@ class Subskill:
     devil_advocate_caved: int = 0
     notes: list[str] = field(default_factory=list)
     level5_criteria: str = ""
+    prereqs: list[str] = field(default_factory=list)  # subskill IDs this subskill depends on
     facets: dict[str, str] = field(default_factory=dict)  # facet_id -> description
     covered_facets: list[str] = field(default_factory=list)  # facets passed unprompted
 
@@ -221,6 +222,7 @@ class Session:
     active_branch: Optional[str] = None
     branches: dict[str, str] = field(default_factory=dict)  # branch_id -> display name
     completed_branches: list[str] = field(default_factory=list)
+    external_prereqs: list[str] = field(default_factory=list)
     current_focus: Optional[str] = None
     last_stealth_review_turn: int = 0
     subskills: list[Subskill] = field(default_factory=list)
@@ -264,6 +266,7 @@ class Session:
             "active_branch": self.active_branch,
             "branches": self.branches,
             "completed_branches": self.completed_branches,
+            "external_prereqs": self.external_prereqs,
             "current_focus": self.current_focus,
             "last_stealth_review_turn": self.last_stealth_review_turn,
             "subskills": [s.to_dict() for s in self.subskills],
@@ -292,6 +295,7 @@ class Session:
             active_branch=data.get("active_branch"),
             branches=data.get("branches", {}),
             completed_branches=data.get("completed_branches", []),
+            external_prereqs=data.get("external_prereqs", []),
             current_focus=data.get("current_focus"),
             last_stealth_review_turn=data.get("last_stealth_review_turn", 0),
             subskills=[Subskill.from_dict(s) for s in data.get("subskills", [])],

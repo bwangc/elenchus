@@ -1,42 +1,106 @@
 {
   "topic": "Modern CPU Architecture & Lock-Free Concurrency",
-  "description": "Mechanical sympathy for low-latency systems: caches, coherence, pipelines, memory models, and lock-free synchronization.",
+  "mode": "exact",
+  "description": "Mechanical sympathy for low-latency systems, from virtual memory, caches, and pipelines to coherence, memory models, and lock-free synchronization.",
+  "external_prereqs": [
+    "Pointers, stack vs heap, and basic C/C++ or Rust memory semantics",
+    "Basic OS processes, threads, and mutexes"
+  ],
+  "branches": {
+    "single-core-hardware": "Single-Core Hardware & Memory",
+    "multicore-and-lockfree": "Multicore Coherence, Memory Models & Measurement"
+  },
   "subskills": [
     {
-      "id": "cache-hierarchy",
-      "name": "Cache hierarchy & line geometry",
-      "description": "L1/L2/L3 latency, 64B cache lines, set-associativity, conflict misses, spatial locality, and hardware prefetching.",
-      "level5_criteria": "Diagnose a power-of-two stride slowdown caused by cache set thrashing and design an AoS-to-SoA layout transformation with accurate latency estimates."
+      "id": "vm-memory-layout",
+      "branch": "single-core-hardware",
+      "name": "Memory layout, virtual memory & TLB",
+      "description": "Struct padding/alignment, page tables, TLB hits/misses, hugepages, page faults, and NUMA memory placement.",
+      "prereqs": [],
+      "level5_criteria": "Trace a virtual-to-physical address translation on a TLB miss (4-level page walk) and explain when 2MB hugepages eliminate TLB thrashing vs when they hurt memory footprint.",
+      "facets": {
+        "alignment-layout": "Struct alignment, padding, and AoS vs SoA memory footprints",
+        "page-tables-tlb": "Virtual-to-physical translation, multi-level page walks, and TLB reach",
+        "hugepages-faults": "Minor vs major page faults, pre-faulting, and 2MB hugepage trade-offs"
+      }
     },
     {
-      "id": "mesi-false-sharing",
-      "name": "MESI coherence & false sharing",
-      "description": "Modified/Exclusive/Shared/Invalid states, RFO traffic, store buffers, invalidation queues, and false sharing across cores.",
-      "level5_criteria": "Trace the exact cache-line state transitions when two cores increment adjacent 8-byte counters, and explain why padding fixes false sharing while hurting single-threaded working-set density."
+      "id": "cache-hierarchy",
+      "branch": "single-core-hardware",
+      "name": "Cache hierarchy & line geometry",
+      "description": "L1/L2/L3 latency, 64B cache lines, set-associativity, conflict misses, spatial locality, and hardware prefetching.",
+      "prereqs": ["vm-memory-layout"],
+      "level5_criteria": "Diagnose a power-of-two stride slowdown caused by cache set thrashing and design an AoS-to-SoA layout transformation with accurate latency estimates.",
+      "facets": {
+        "latency-and-lines": "L1/L2/L3/RAM latency orders of magnitude and 64-byte cache line transfers",
+        "associativity-conflicts": "Set-associativity, tag/index/offset bits, and power-of-two stride conflict misses",
+        "locality-prefetch": "Spatial/temporal locality and linear vs pointer-chasing hardware prefetch behavior"
+      }
     },
     {
       "id": "pipeline-branch",
+      "branch": "single-core-hardware",
       "name": "Pipelining, OoO & branch prediction",
       "description": "Superscalar execution, ROB, dependency chains, branch misprediction penalties, and branchless vs predictable branches.",
-      "level5_criteria": "Explain when a branchless `cmov` is SLOWER than a branch (long data dependency chain vs highly predictable branch) and analyze throughput vs latency bottlenecks."
+      "prereqs": ["cache-hierarchy"],
+      "level5_criteria": "Explain when a branchless `cmov` is SLOWER than a branch (long data dependency chain vs highly predictable branch) and analyze throughput vs latency bottlenecks.",
+      "facets": {
+        "ooo-ilp": "Out-of-order execution, reorder buffer (ROB), and instruction-level parallelism",
+        "latency-vs-throughput": "Loop-carried dependency chains vs execution port throughput bottlenecks",
+        "branch-prediction-cmov": "Branch misprediction flush cost and when branchless cmov helps vs hurts"
+      }
+    },
+    {
+      "id": "mesi-false-sharing",
+      "branch": "multicore-and-lockfree",
+      "name": "MESI coherence & false sharing",
+      "description": "Modified/Exclusive/Shared/Invalid states, RFO traffic, store buffers, invalidation queues, and false sharing across cores.",
+      "prereqs": ["cache-hierarchy"],
+      "level5_criteria": "Trace the exact cache-line state transitions when two cores increment adjacent 8-byte counters, and explain why padding fixes false sharing while hurting single-threaded working-set density.",
+      "facets": {
+        "mesi-states": "M/E/S/I transitions and Read-For-Ownership (RFO) interconnect traffic",
+        "false-sharing": "Diagnosing cross-core cache-line ping-pong and padding/alignment trade-offs",
+        "store-buffers": "Why store buffers and invalidation queues exist and how they hide latency"
+      }
     },
     {
       "id": "memory-ordering",
+      "branch": "multicore-and-lockfree",
       "name": "Memory models & acquire/release",
       "description": "x86-TSO vs ARM weak ordering, store-load reordering, acquire/release pairs, relaxed atomics, and seq_cst costs.",
-      "level5_criteria": "Construct a store-buffering litmus test that fails on x86 without `mfence` / `seq_cst`, and prove why acquire-release is sufficient for SPSC ring buffers but insufficient for Dekker's algorithm."
+      "prereqs": ["mesi-false-sharing"],
+      "level5_criteria": "Construct a store-buffering litmus test that fails on x86 without `mfence` / `seq_cst`, and prove why acquire-release is sufficient for SPSC ring buffers but insufficient for Dekker's algorithm.",
+      "facets": {
+        "x86-tso-vs-arm": "Store-load reordering on x86-TSO vs general load/store reordering on ARM",
+        "acquire-release": "Synchronizes-with pairs, happens-before, and SPSC ring buffer correctness",
+        "relaxed-and-seqcst": "When relaxed atomics suffice vs when seq_cst / full fences are mandatory"
+      }
     },
     {
       "id": "lock-free-aba",
+      "branch": "multicore-and-lockfree",
       "name": "Lock-free algorithms & reclamation",
       "description": "CAS loops, wait-free vs lock-free progress guarantees, ABA problem, tagged pointers, epoch-based reclamation, and hazard pointers.",
-      "level5_criteria": "Construct a concrete interleaving that triggers ABA corruption in a Treiber stack and explain why naive `free()` in lock-free readers causes use-after-free even with atomic CAS."
+      "prereqs": ["memory-ordering"],
+      "level5_criteria": "Construct a concrete interleaving that triggers ABA corruption in a Treiber stack and explain why naive `free()` in lock-free readers causes use-after-free even with atomic CAS.",
+      "facets": {
+        "cas-and-progress": "CAS retry loops and lock-free vs wait-free vs obstruction-free guarantees",
+        "aba-problem": "Constructing an ABA interleaving and fixing it with version tags",
+        "safe-reclamation": "Why naive free() breaks lock-free readers; epoch reclamation vs hazard pointers"
+      }
     },
     {
       "id": "microbenchmarking",
+      "branch": "multicore-and-lockfree",
       "name": "Latency measurement & benchmark traps",
       "description": "rdtsc serialization, tail latency (p99/p99.9) vs mean, coordinated omission, dead-code elimination, and CPU frequency scaling.",
-      "level5_criteria": "Spot at least three subtle flaws in a naive C/Python latency benchmark (e.g., unserialized rdtsc, compiler hoisting, coordinated omission) and propose an exact fix."
+      "prereqs": ["pipeline-branch", "mesi-false-sharing"],
+      "level5_criteria": "Spot at least three subtle flaws in a naive C/Python latency benchmark (e.g., unserialized rdtsc, compiler hoisting, coordinated omission) and propose an exact fix.",
+      "facets": {
+        "timers-and-compiler": "Serialized rdtsc/rdtscp, compiler dead-code elimination, and loop hoisting",
+        "tails-and-omission": "Why p99/p99.9 beats mean and how coordinated omission hides real stalls",
+        "system-noise": "CPU turbo/frequency scaling, core pinning, and cache-warm vs cold effects"
+      }
     }
   ]
 }

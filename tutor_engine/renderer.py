@@ -100,14 +100,17 @@ def render_verbose_status(session: Session) -> str:
         f"Phase: {session.phase} | Mode: {session.mode} | Target: {session.target_level}/5 | "
         f"Difficulty: {session.difficulty} | Turn: {session.turn}"
     )
+    if session.external_prereqs:
+        lines.append(f"External prereqs: {', '.join(session.external_prereqs)}")
 
     lines.append("\nSubskill Evidence & Next-Level Requirements:")
     for sub in session.active_subskills():
         missing = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
         missing_txt = "minimum floor met (tutor judgment to promote)" if not missing else "; ".join(missing)
+        prereq_txt = f" [prereqs: {', '.join(sub.prereqs)}]" if sub.prereqs else ""
         lines.append(
             f"  - {sub.id} ({sub.level}/5, passes={sub.total_passes}, "
-            f"fails={sub.total_fails}, lapses={sub.lapses}): {missing_txt}"
+            f"fails={sub.total_fails}, lapses={sub.lapses}){prereq_txt}: {missing_txt}"
         )
         if sub.facets:
             cov, unc = facet_coverage_summary(sub)

@@ -23,6 +23,7 @@ from tutor_engine.rules import (
     record_diagnostic_question,
     record_explanation,
     resolve_misconception,
+    select_default_focus,
     skepticism_tier,
     start_final_assessment,
     update_thesis,
@@ -425,6 +426,25 @@ Covered:
         self.assertEqual(restored.current_focus, "log-replication")
         self.assertEqual(len(restored.misconceptions), 1)
         self.assertEqual(len(restored.covered_notes), 1)
+
+    def test_prereq_dag_frontier_focus_and_unmet_warning(self) -> None:
+        s = make_session(target_level=4)
+        s.get_subskill("s2").prereqs = ["s1"]
+        s.get_subskill("s3").prereqs = ["s2"]
+
+        # s1=2 (root), s2=1 (depends on s1), s3=0 (depends on s2) -> frontier MUST pick s1 first, not s3!
+        apply_diagnostic_placement(s, {"s1": 2, "s2": 1, "s3": 0})
+        self.assertEqual(s.current_focus, "s1")
+
+        # If learner manually overrides focus onto s3, next_action warns about unmet prereq s2
+        s.current_focus = "s3"
+        plan = next_action(s)
+        self.assertEqual([p["id"] for p in plan["unmet_prereqs"]], ["s2"])
+        self.assertIn("prerequisite(s)", plan["recommendation"])
+
+        # Once s1 reaches 3/5, s2 unlocks on the frontier (and s3 stays behind s2)
+        s.get_subskill("s1").level = 3
+        self.assertEqual(select_default_focus(s), "s2")
 
 
 if __name__ == "__main__":

@@ -40,12 +40,37 @@ class TestTutorCLI(unittest.TestCase):
 
     def test_all_starter_curricula_load_cleanly(self) -> None:
         items = list_curricula(self.curricula_dir)
-        self.assertGreaterEqual(len(items), 5)
+        self.assertGreaterEqual(len(items), 6)
         for item in items:
             session = load_curriculum_session(item["id"], curricula_dir=self.curricula_dir)
             self.assertGreaterEqual(len(session.subskills), 4)
+            self.assertTrue(session.branches, f"{item['id']} expected 2-branch layout")
+            self.assertTrue(session.external_prereqs, f"{item['id']} missing external_prereqs")
+
+            ids = {s.id for s in session.subskills}
+            by_id = {s.id: s for s in session.subskills}
             for sub in session.subskills:
                 self.assertTrue(sub.level5_criteria, f"{item['id']}/{sub.id} missing level5_criteria")
+                self.assertGreaterEqual(len(sub.facets), 3, f"{item['id']}/{sub.id} should have >= 3 facets")
+                for pid in sub.prereqs:
+                    self.assertIn(pid, ids, f"{item['id']}/{sub.id} has unknown prereq '{pid}'")
+
+            # Verify prerequisite graph is acyclic (true DAG)
+            visiting: set[str] = set()
+            visited: set[str] = set()
+
+            def _dfs(nid: str) -> None:
+                self.assertNotIn(nid, visiting, f"Cycle detected in {item['id']} at '{nid}'")
+                if nid in visited:
+                    return
+                visiting.add(nid)
+                for pid in by_id[nid].prereqs:
+                    _dfs(pid)
+                visiting.remove(nid)
+                visited.add(nid)
+
+            for sid in ids:
+                _dfs(sid)
 
     def test_full_cli_lifecycle_including_exercise_and_report(self) -> None:
         code, out, _ = self.run_cli("curricula")

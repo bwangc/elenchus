@@ -141,6 +141,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
             difficulty="normal",
             active_branch=active_branch,
             branches=branches,
+            external_prereqs=list(args.external_prereq or []),
             subskills=subskills,
         )
 
@@ -348,6 +349,7 @@ def _cmd_subskill(args: argparse.Namespace, store: SessionStore) -> int:
             branch=args.branch,
             description=args.description or "",
             level5_criteria=args.level5_criteria or "",
+            prereqs=list(args.prereq or []),
             position=args.position,
         )
         store.save(session, event={"type": "subskill_add", "subskill_id": sub.id, "name": sub.name, "level": sub.level})
@@ -631,6 +633,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help="Subskill 'id:Display Name' or 'branch/id:Display Name' (repeatable)",
     )
+    sp.add_argument(
+        "--external-prereq",
+        action="append",
+        help="External course prerequisite to check during diagnostic (repeatable)",
+    )
     sp.add_argument("--overwrite", action="store_true", help="Overwrite an existing session")
     sp.set_defaults(func=_cmd_init)
 
@@ -724,6 +731,7 @@ def build_parser() -> argparse.ArgumentParser:
     ss_add.add_argument("--position", choices=["start", "end"], default="end")
     ss_add.add_argument("--description", default="")
     ss_add.add_argument("--level5-criteria", default="")
+    ss_add.add_argument("--prereq", action="append", help="Prerequisite subskill id (repeatable)")
     ss_rm = ss_sub.add_parser("remove", help="Remove a subskill from the session")
     ss_rm.add_argument("slug")
     ss_rm.add_argument("id")
