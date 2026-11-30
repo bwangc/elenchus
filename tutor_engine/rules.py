@@ -378,6 +378,76 @@ def select_default_focus(session: Session) -> Optional[str]:
     return candidates[0].id
 
 
+def add_subskill(
+    session: Session,
+    subskill_id: str,
+    name: str,
+    level: int = 0,
+    branch: Optional[str] = None,
+    description: str = "",
+    level5_criteria: str = "",
+    position: str = "end",
+) -> Subskill:
+    """Add a new subskill mid-session cleanly."""
+    if not (0 <= level <= 5):
+        raise ValueError(f"Level must be 0..5, got {level}.")
+    if position not in ("start", "end"):
+        raise ValueError(f"Position must be 'start' or 'end', got {position!r}.")
+    if any(s.id == subskill_id for s in session.subskills):
+        raise ValueError(f"Subskill '{subskill_id}' already exists.")
+
+    resolved_branch = branch
+    if resolved_branch is None and session.active_branch:
+        resolved_branch = session.active_branch
+    if resolved_branch is not None and session.branches and resolved_branch not in session.branches:
+        raise ValueError(f"Unknown branch '{resolved_branch}'. Available: {list(session.branches.keys())}")
+
+    now = utc_now_iso()
+    sub = Subskill(
+        id=subskill_id,
+        name=name.strip(),
+        branch=resolved_branch,
+        description=description.strip(),
+        level=level,
+        diagnostic_level=level if session.phase != "diagnostic" else None,
+        last_checked_turn=session.turn if session.phase != "diagnostic" else None,
+        last_checked_at=now if session.phase != "diagnostic" else None,
+        last_reviewed_turn=session.turn if session.phase != "diagnostic" else None,
+        last_reviewed_at=now if session.phase != "diagnostic" else None,
+        review_stage=1 if level >= 3 else 0,
+        level5_criteria=level5_criteria.strip(),
+    )
+    if position == "start":
+        session.subskills.insert(0, sub)
+    else:
+        session.subskills.append(sub)
+
+    if session.phase == "completed" and level < session.target_level and sub.branch == session.active_branch:
+        session.phase = "teaching"
+        if session.active_branch and session.active_branch in session.completed_branches:
+            session.completed_branches.remove(session.active_branch)
+        session.current_focus = sub.id
+    elif session.phase == "teaching" and session.current_focus is None:
+        session.current_focus = select_default_focus(session)
+
+    return sub
+
+
+def remove_subskill(session: Session, subskill_id: str) -> Subskill:
+    """Remove a subskill from a session (refusing to leave an active scope empty)."""
+    target = session.get_subskill(subskill_id)
+    same_scope = [s for s in session.subskills if s.branch == target.branch]
+    if len(same_scope) <= 1:
+        raise ValueError(f"Cannot remove '{subskill_id}' — it is the last subskill in its scope.")
+
+    session.subskills = [s for s in session.subskills if s.id != subskill_id]
+    if session.current_focus == subskill_id:
+        session.current_focus = select_default_focus(session)
+    if subskill_id in session.final_assessment.passed_subskills:
+        session.final_assessment.passed_subskills.remove(subskill_id)
+    return target
+
+
 def record_explanation(
     session: Session,
     subskill_id: str,
@@ -546,11 +616,23 @@ def record_check(
             if not remaining and fa.integrative_passed:
                 fa.active = False
                 session.phase = "completed"
+                if session.active_branch and session.active_branch not in session.completed_branches:
+                    session.completed_branches.append(session.active_branch)
                 phase_changed = True
-                guidance.append(
-                    "FINAL ASSESSMENT PASSED! All subskills and integrative problem verified. "
-                    "Show final skill map and weakest-areas summary."
-                )
+                incomplete_branches = [
+                    b for b in session.branches if b not in session.completed_branches
+                ]
+                if incomplete_branches:
+                    guidance.append(
+                        f"BRANCH '{session.active_branch}' FINAL ASSESSMENT PASSED! "
+                        f"Remaining branches: {', '.join(incomplete_branches)}. "
+                        f"Run './tutor branch {session.slug} {incomplete_branches[0]}' when ready to continue."
+                    )
+                else:
+                    guidance.append(
+                        "FINAL ASSESSMENT PASSED! All subskills and integrative problem verified. "
+                        "Show final skill map and weakest-areas summary."
+                    )
             else:
                 if remaining:
                     guidance.append(f"Final assessment remaining subskills: {', '.join(remaining)}")
@@ -746,7 +828,7 @@ def record_check(
 
 
 def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[str, Any]]:
-    """Return subskills due for unannounced spaced review, ordered by urgency."""
+    """Return earlier subskills due for unannounced spaced review, ordered by urgency."""
     now = now or datetime.now(timezone.utc)
     due: list[dict[str, Any]] = []
 
@@ -756,12 +838,19 @@ def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[s
         if sub.level < 2:
             continue
 
+        ever_taught = (sub.total_passes + sub.total_partials + sub.total_fails) > 0
+        # Don't interrupt early focus with reviews of untaught diagnostic-placed L2 subskills
+        if not ever_taught and sub.level < 3:
+            continue
+
         stage = min(sub.review_stage, len(TURN_INTERVALS) - 1)
         last_turn = sub.last_reviewed_turn if sub.last_reviewed_turn is not None else (sub.last_checked_turn or 0)
         turns_since = max(0, session.turn - last_turn)
         turn_threshold = TURN_INTERVALS[stage]
+        if not ever_taught:
+            turn_threshold = max(turn_threshold, 10)
         if sub.lapses > 0:
-            turn_threshold = min(turn_threshold, 4)
+            turn_threshold = min(turn_threshold, 6)
 
         last_dt = _parse_iso(sub.last_reviewed_at or sub.last_checked_at)
         days_since = (now - last_dt).total_seconds() / 86400.0 if last_dt else 0.0
@@ -979,6 +1068,8 @@ def apply_user_requested_override(
     elif action == "pass_final":
         session.final_assessment.active = False
         session.phase = "completed"
+        if session.active_branch and session.active_branch not in session.completed_branches:
+            session.completed_branches.append(session.active_branch)
         entry["new_phase"] = "completed"
 
     elif action == "rule":
@@ -1095,16 +1186,17 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
 
     if session.phase == "completed":
         other_branches = [
-            bid for bid in session.branches if bid != session.active_branch
+            bid for bid in session.branches if bid not in session.completed_branches and bid != session.active_branch
         ]
         return {
             "action": "COMPLETED",
             "phase": "completed",
             "other_branches": other_branches,
+            "completed_branches": list(session.completed_branches),
             "recommendation": (
                 "Active scope mastered and final mixed assessment passed! "
                 + (
-                    f"Next branches available: {', '.join(other_branches)}."
+                    f"Remaining branches: {', '.join(other_branches)}."
                     if other_branches
                     else "Run 'summary' or 'report' for weakest areas and spaced-review plan."
                 )
@@ -1149,10 +1241,10 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
             ),
         }
 
-    # Check if an unannounced stealth review is due
+    # Check if an unannounced stealth review is due (periodic, not disruptive)
     reviews = due_reviews(session, now=now)
     turns_since_stealth = session.turn - session.last_stealth_review_turn
-    if reviews and (turns_since_stealth >= 3 or reviews[0]["days_since"] >= 1.0):
+    if reviews and (turns_since_stealth >= 6 or reviews[0]["days_since"] >= 1.0):
         top = reviews[0]
         active_theses = [
             t for t in session.theses if t.subskill_id == top["subskill_id"] and t.status == "active"

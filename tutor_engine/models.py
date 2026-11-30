@@ -77,7 +77,7 @@ OPEN_EVALUATIVE_KINDS = {
 }
 
 # Expanding spaced-review intervals (turns and calendar days)
-TURN_INTERVALS = [4, 7, 12, 20, 32]
+TURN_INTERVALS = [7, 12, 18, 28, 40]
 DAY_INTERVALS = [1, 3, 7, 14, 30]
 
 
@@ -217,6 +217,7 @@ class Session:
     turn: int = 0
     active_branch: Optional[str] = None
     branches: dict[str, str] = field(default_factory=dict)  # branch_id -> display name
+    completed_branches: list[str] = field(default_factory=list)
     current_focus: Optional[str] = None
     last_stealth_review_turn: int = 0
     subskills: list[Subskill] = field(default_factory=list)
@@ -259,6 +260,7 @@ class Session:
             "turn": self.turn,
             "active_branch": self.active_branch,
             "branches": self.branches,
+            "completed_branches": self.completed_branches,
             "current_focus": self.current_focus,
             "last_stealth_review_turn": self.last_stealth_review_turn,
             "subskills": [s.to_dict() for s in self.subskills],
@@ -286,6 +288,7 @@ class Session:
             turn=data.get("turn", 0),
             active_branch=data.get("active_branch"),
             branches=data.get("branches", {}),
+            completed_branches=data.get("completed_branches", []),
             current_focus=data.get("current_focus"),
             last_stealth_review_turn=data.get("last_stealth_review_turn", 0),
             subskills=[Subskill.from_dict(s) for s in data.get("subskills", [])],

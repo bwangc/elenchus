@@ -33,6 +33,7 @@ from .renderer import (
 from .report import generate_html_report
 from .rules import (
     add_misconception,
+    add_subskill,
     add_thesis,
     apply_diagnostic_placement,
     apply_user_requested_override,
@@ -42,7 +43,9 @@ from .rules import (
     record_check,
     record_diagnostic_question,
     record_explanation,
+    remove_subskill,
     resolve_misconception,
+    select_default_focus,
     start_final_assessment,
     update_thesis,
 )
@@ -150,6 +153,11 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         f"Phase: diagnostic | Mode: {session.mode}{mode_note} | "
         f"Target: {session.target_level}/5 | Subskills: {len(session.active_subskills())}"
     )
+    if not session.branches and len(session.subskills) >= 7:
+        print(
+            "Tip: 7+ flat subskills — consider splitting into a 2-level branch tree (--branch, "
+            "3-5 subskills per branch) if they span foundational + advanced tiers."
+        )
     print("Next: tell the user you will ask 3-5 diagnostic questions (one at a time, easy to hard) without teaching.")
     return 0
 
@@ -305,10 +313,11 @@ def _cmd_branch(args: argparse.Namespace, store: SessionStore) -> int:
     session.active_branch = args.branch
     active = session.active_subskills()
     already_diagnosed = any(s.diagnostic_level is not None for s in active)
-    if already_diagnosed:
+    if args.branch in session.completed_branches:
+        session.phase = "completed"
+        session.current_focus = None
+    elif already_diagnosed:
         session.phase = "teaching"
-        from .rules import select_default_focus
-
         session.current_focus = select_default_focus(session)
     else:
         session.phase = "diagnostic"
@@ -316,6 +325,31 @@ def _cmd_branch(args: argparse.Namespace, store: SessionStore) -> int:
     store.save(session, event={"type": "branch", "active_branch": args.branch, "phase": session.phase})
     print(f"Switched active branch to '{args.branch}' ({session.branches[args.branch]}), phase={session.phase}.")
     print(render_skill_map(session))
+    return 0
+
+
+def _cmd_subskill(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.sub_action == "add":
+        sid = sanitize_slug(args.id)
+        sub = add_subskill(
+            session=session,
+            subskill_id=sid,
+            name=args.name,
+            level=args.level,
+            branch=args.branch,
+            description=args.description or "",
+            level5_criteria=args.level5_criteria or "",
+            position=args.position,
+        )
+        store.save(session, event={"type": "subskill_add", "subskill_id": sub.id, "name": sub.name, "level": sub.level})
+        print(f"Added subskill '{sub.id}' ({sub.name}) at level {sub.level}/5.")
+        print(render_skill_map(session))
+    elif args.sub_action == "remove":
+        removed = remove_subskill(session, args.id)
+        store.save(session, event={"type": "subskill_remove", "subskill_id": removed.id})
+        print(f"Removed subskill '{removed.id}' ({removed.name}).")
+        print(render_skill_map(session))
     return 0
 
 
@@ -651,6 +685,22 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("slug")
     sp.add_argument("branch")
     sp.set_defaults(func=_cmd_branch)
+
+    sp = sub.add_parser("subskill", help="Add or remove subskills mid-session")
+    ss_sub = sp.add_subparsers(dest="sub_action", required=True)
+    ss_add = ss_sub.add_parser("add", help="Add a subskill to the session")
+    ss_add.add_argument("slug")
+    ss_add.add_argument("id", help="Subskill identifier (e.g. probability-foundations)")
+    ss_add.add_argument("name", help="Human-readable subskill name")
+    ss_add.add_argument("--level", type=int, choices=range(0, 6), default=0)
+    ss_add.add_argument("--branch", default=None, help="Branch id (defaults to active branch)")
+    ss_add.add_argument("--position", choices=["start", "end"], default="end")
+    ss_add.add_argument("--description", default="")
+    ss_add.add_argument("--level5-criteria", default="")
+    ss_rm = ss_sub.add_parser("remove", help="Remove a subskill from the session")
+    ss_rm.add_argument("slug")
+    ss_rm.add_argument("id")
+    sp.set_defaults(func=_cmd_subskill)
 
     sp = sub.add_parser("difficulty", help="Adjust session difficulty (easier|normal|harder)")
     sp.add_argument("slug")

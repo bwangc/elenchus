@@ -8,8 +8,16 @@ import re
 import zlib
 from typing import Optional
 
-from .models import LEVEL_LABELS, Session, Subskill
-from .rules import calibration_stats, due_reviews, missing_promotion_requirements, weakest_areas
+from .models import LEVEL_LABELS, Misconception, Session, Subskill, utc_now_iso
+from .rules import (
+    calibration_stats,
+    detect_mode,
+    due_reviews,
+    missing_promotion_requirements,
+    select_default_focus,
+    weakest_areas,
+)
+from .storage import sanitize_slug
 
 SOLID = "\u2588"  # █
 LIGHT = "\u2591"  # ░
@@ -47,7 +55,12 @@ def render_skill_map(session: Session, include_legend: bool = False, all_branche
     for sub in items:
         if all_branches and sub.branch and sub.branch != last_branch:
             bname = session.branches.get(sub.branch, sub.branch)
-            marker = " [active]" if sub.branch == session.active_branch else ""
+            tags: list[str] = []
+            if sub.branch in session.completed_branches:
+                tags.append("completed")
+            if sub.branch == session.active_branch:
+                tags.append("active")
+            marker = f" [{', '.join(tags)}]" if tags else ""
             lines.append(f"[{bname}]{marker}")
             last_branch = sub.branch
 
@@ -232,11 +245,190 @@ def export_save_block(session: Session) -> str:
 
 
 def parse_save_block(text: str) -> Session:
-    """Restore a Session from an exported 'save state' block."""
+    """Restore a Session from either a STATE_TOKEN_V1 block or a plain-text SKILL.md save block."""
     match = re.search(r"STATE_TOKEN_V1:\s*([A-Za-z0-9_\-=]+)", text)
-    if not match:
-        raise ValueError("Could not find STATE_TOKEN_V1 in pasted save block.")
-    token = match.group(1).strip()
-    raw = zlib.decompress(base64.urlsafe_b64decode(token.encode("ascii")))
-    data = json.loads(raw.decode("utf-8"))
-    return Session.from_dict(data)
+    if match:
+        token = match.group(1).strip()
+        raw = zlib.decompress(base64.urlsafe_b64decode(token.encode("ascii")))
+        data = json.loads(raw.decode("utf-8"))
+        return Session.from_dict(data)
+
+    return _parse_plain_text_save_block(text)
+
+
+def _parse_plain_text_save_block(text: str) -> Session:
+    """Fallback parser for human-readable SKILL.md save blocks (e.g. pasted from another chat)."""
+    lines = [line.rstrip() for line in text.splitlines()]
+
+    topic = ""
+    slug_hint: Optional[str] = None
+    mode_hint: Optional[str] = None
+    target_level = 4
+    difficulty = "normal"
+
+    for line in lines:
+        m_topic = re.match(r"^\s*Topic:\s*(.+)$", line, flags=re.IGNORECASE)
+        if m_topic:
+            raw_topic = m_topic.group(1).strip()
+            # Strip trailing "overall: ######.... 58%" if copied from an ASCII skill map
+            raw_topic = re.sub(r"\s+overall:\s*.*$", "", raw_topic, flags=re.IGNORECASE).strip()
+            m_meta = re.search(r"\(([^)]*)\)\s*$", raw_topic)
+            if m_meta:
+                meta = m_meta.group(1)
+                m_slug = re.search(r"slug:\s*([a-zA-Z0-9_-]+)", meta)
+                m_mode = re.search(r"mode:\s*(exact|open)", meta)
+                if m_slug:
+                    slug_hint = m_slug.group(1)
+                if m_mode:
+                    mode_hint = m_mode.group(1)
+                if m_slug or m_mode:
+                    raw_topic = raw_topic[: m_meta.start()].strip()
+            topic = raw_topic
+            break
+
+    m_target = re.search(r"Target:\s*([45])\s*/\s*5", text, flags=re.IGNORECASE)
+    if m_target:
+        target_level = int(m_target.group(1))
+    m_diff = re.search(r"Difficulty:\s*(easier|normal|harder)", text, flags=re.IGNORECASE)
+    if m_diff:
+        difficulty = m_diff.group(1).lower()
+    if mode_hint is None:
+        m_mode_line = re.search(r"Mode:\s*(exact|open)", text, flags=re.IGNORECASE)
+        if m_mode_line:
+            mode_hint = m_mode_line.group(1).lower()
+
+    subskills: list[Subskill] = []
+    seen_ids: set[str] = set()
+    focus_id: Optional[str] = None
+    misconceptions: list[Misconception] = []
+    covered_notes: list[str] = []
+
+    now = utc_now_iso()
+    section = "map"
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or set(stripped) <= {"-", "=", "*"}:
+            continue
+        lower = stripped.lower()
+        if lower.startswith(("open misconceptions:", "misconceptions:")):
+            section = "misconceptions"
+            continue
+        if lower.startswith(("resolved misconceptions:",)):
+            section = "resolved_misconceptions"
+            continue
+        if lower.startswith(("covered:", "notes:", "what has been covered:")):
+            section = "covered"
+            continue
+        if lower.startswith(("skill map:", "skills:", "subskills:")):
+            section = "map"
+            continue
+        if lower.startswith(("topic:", "phase:", "target:", "difficulty:", "mode:", "active branch:")):
+            continue
+
+        if section == "misconceptions" and stripped.startswith(("-", "*")):
+            body = stripped.lstrip("-* ").strip()
+            m_tag = re.match(r"^\[([a-zA-Z0-9_-]+)\]\s*(.+)$", body)
+            sub_ref = m_tag.group(1) if m_tag else (subskills[0].id if subskills else "general")
+            desc = m_tag.group(2) if m_tag else body
+            misconceptions.append(
+                Misconception(
+                    id=f"mc-{len(misconceptions) + 1:03d}",
+                    subskill_id=sub_ref,
+                    description=desc,
+                    detected_at=now,
+                    detected_turn=0,
+                )
+            )
+            continue
+
+        if section == "covered" and stripped.startswith(("-", "*")):
+            covered_notes.append(stripped.lstrip("-* ").strip())
+            continue
+
+        if section == "map":
+            parsed = _parse_plain_subskill_line(stripped)
+            if parsed is None:
+                continue
+            sid, name, lvl, is_focus = parsed
+            base_sid = sanitize_slug(sid)
+            unique_sid = base_sid
+            counter = 2
+            while unique_sid in seen_ids:
+                unique_sid = f"{base_sid}-{counter}"
+                counter += 1
+            seen_ids.add(unique_sid)
+            subskills.append(
+                Subskill(
+                    id=unique_sid,
+                    name=name,
+                    level=lvl,
+                    diagnostic_level=lvl,
+                    last_checked_turn=0,
+                    last_checked_at=now,
+                    last_reviewed_turn=0,
+                    last_reviewed_at=now,
+                    review_stage=1 if lvl >= 3 else 0,
+                )
+            )
+            if is_focus:
+                focus_id = unique_sid
+
+    if not subskills:
+        raise ValueError(
+            "Could not parse STATE_TOKEN_V1 or any '<subskill> ... <0-5>/5' skill lines from pasted save block."
+        )
+
+    if not topic:
+        topic = "Resumed Session"
+    slug = sanitize_slug(slug_hint or topic)
+    resolved_mode = mode_hint or detect_mode(topic, [s.name for s in subskills])
+
+    # Fix any misconception subskill_id that doesn't match parsed subskills
+    valid_ids = {s.id for s in subskills}
+    for mc in misconceptions:
+        if mc.subskill_id not in valid_ids:
+            mc.subskill_id = subskills[0].id
+
+    session = Session(
+        slug=slug,
+        topic=topic,
+        created_at=now,
+        updated_at=now,
+        mode=resolved_mode,
+        target_level=target_level,
+        phase="teaching",
+        difficulty=difficulty,
+        current_focus=focus_id,
+        subskills=subskills,
+        misconceptions=misconceptions,
+        covered_notes=covered_notes,
+    )
+    if session.current_focus is None:
+        session.current_focus = select_default_focus(session)
+    return session
+
+
+def _parse_plain_subskill_line(line: str) -> Optional[tuple[str, str, int, bool]]:
+    """Parse a single plain-text skill line into (id_hint, name, level, is_focus)."""
+    cleaned = re.sub(r"^[-*•]\s+", "", line).strip()
+    is_focus = bool(re.search(r"<-\s*(current\s+)?focus", cleaned, flags=re.IGNORECASE))
+
+    # Format 1: "subskill A   [████████░░]  4/5  * independent" (or [#.] ASCII bars)
+    m_bar = re.match(r"^(.+?)\s+\[[█░#.\-\s]{4,12}\]\s+([0-5])\s*/\s*5\b", cleaned)
+    if m_bar:
+        name = m_bar.group(1).strip()
+        return name, name, int(m_bar.group(2)), is_focus
+
+    # Format 2: "subskill_id: Subskill Name = 3/5 (...)"
+    m_id_eq = re.match(r"^([a-zA-Z0-9_-]+)\s*:\s*(.+?)\s*=\s*([0-5])\s*/\s*5\b", cleaned)
+    if m_id_eq:
+        return m_id_eq.group(1).strip(), m_id_eq.group(2).strip(), int(m_id_eq.group(3)), is_focus
+
+    # Format 3: "Subskill Name: 3/5" or "Subskill Name (3/5)" or "Subskill Name - 3/5" or "Subskill Name = 3/5"
+    m_simple = re.match(r"^(.+?)\s*(?::|=|—|–|-|\()\s*([0-5])\s*/\s*5\)?", cleaned)
+    if m_simple:
+        name = m_simple.group(1).strip()
+        return name, name, int(m_simple.group(2)), is_focus
+
+    return None

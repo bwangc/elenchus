@@ -1,39 +1,64 @@
 {
   "topic": "Quantitative Probability, Expectation & Decision Theory",
-  "description": "First-principles probabilistic reasoning under uncertainty: conditioning, martingales, symmetry, sizing, and calibration.",
+  "mode": "exact",
+  "description": "First-principles probabilistic reasoning under uncertainty, split into core probability mechanics and quantitative decision theory / stochastic processes.",
+  "branches": {
+    "core-probability": "Core Probability & Expectation",
+    "decision-and-stochastics": "Decision Theory & Stochastic Processes"
+  },
   "subskills": [
     {
+      "id": "probability-foundations",
+      "branch": "core-probability",
+      "name": "Probability foundations & joint tables",
+      "description": "Sample spaces, joint vs marginal vs conditional probability, independence vs dependence, and basic expectation/variance definitions.",
+      "level5_criteria": "Derive core identities (law of total probability, Var(X)=E[X^2]-E[X]^2, Cov(X,Y)) from definitions and construct an example of uncorrelated yet dependent random variables."
+    },
+    {
       "id": "conditioning-indicators",
+      "branch": "core-probability",
       "name": "Conditioning & indicator decomposition",
-      "description": "Linearity of expectation without independence, law of total expectation/variance, and recursive first-step analysis.",
+      "description": "Linearity of expectation without independence, indicator random variables, law of total expectation, and recursive first-step analysis.",
       "level5_criteria": "Solve a non-trivial hitting-time or coupon/pattern expectation via indicators or conditioning, and catch a subtle conditioning fallacy (e.g. inspection paradox or Borel-type conditioning)."
     },
     {
       "id": "symmetry-order-stats",
+      "branch": "core-probability",
       "name": "Symmetry & order statistics",
       "description": "Exchangeability, ballot theorem / reflection principle, uniform spacing intuition, and rank-order expectations.",
       "level5_criteria": "Derive the expected value and distribution intuition of the k-th order statistic of n uniforms by symmetry without heavy integration, and spot where exchangeability fails."
     },
     {
-      "id": "martingales-ost",
-      "name": "Martingales & Optional Stopping",
-      "description": "Martingale property, stopping times vs non-stopping times, Optional Stopping Theorem conditions, and gambler's ruin / pattern times.",
-      "level5_criteria": "Apply OST to compute hitting probabilities/times AND construct an explicit counterexample (like the doubling strategy) showing which OST hypothesis breaks."
+      "id": "bayesian-updating",
+      "branch": "core-probability",
+      "name": "Bayesian updating & odds",
+      "description": "Natural frequencies, base-rate neglect, odds-form Bayes rule, likelihood ratios, and sequential belief updating.",
+      "level5_criteria": "Chain sequential likelihood-ratio updates cleanly in log-odds form and diagnose when conditional independence assumptions break sequential naive Bayes."
     },
     {
-      "id": "bayesian-updating",
-      "name": "Bayesian updating & adverse selection",
-      "description": "Odds-form Bayes rule, log-likelihood ratios, sequential updating, winner's curse, and conditioning on being filled.",
+      "id": "adverse-selection",
+      "branch": "decision-and-stochastics",
+      "name": "Adverse selection & winner's curse",
+      "description": "Conditioning on being filled, common-value auctions, winner's curse, and Bayesian updating against informed counterparties.",
       "level5_criteria": "Compute posterior EV conditioned on an adversarial counterparty choosing to trade against you, and explain why naive prior EV loses money systematically."
     },
     {
       "id": "variance-kelly",
+      "branch": "decision-and-stochastics",
       "name": "Variance, Sharpe & Kelly sizing",
       "description": "Geometric vs arithmetic growth, full vs fractional Kelly, correlation effects across simultaneous bets, and parameter uncertainty.",
       "level5_criteria": "Prove why overbetting past 2x Kelly yields negative long-run growth even on a +EV bet, and derive how estimation error in edge shifts optimal sizing toward fractional Kelly."
     },
     {
+      "id": "martingales-ost",
+      "branch": "decision-and-stochastics",
+      "name": "Martingales & Optional Stopping",
+      "description": "Martingale property, stopping times vs non-stopping times, Optional Stopping Theorem conditions, and gambler's ruin / pattern times.",
+      "level5_criteria": "Apply OST to compute hitting probabilities/times AND construct an explicit counterexample (like the doubling strategy) showing which OST hypothesis breaks."
+    },
+    {
       "id": "tail-bounds-calibration",
+      "branch": "decision-and-stochastics",
       "name": "Tail risk, heavy tails & calibration",
       "description": "Markov/Chebyshev/Chernoff intuition, fat tails vs Gaussian assumptions, Brier scoring, and confidence interval calibration.",
       "level5_criteria": "Explain why a 90% confidence interval rule is miscalibrated if 30% of outcomes fall outside, and diagnose where Gaussian variance understates tail loss under power-law/mixture distributions."

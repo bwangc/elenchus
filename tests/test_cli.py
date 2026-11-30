@@ -190,6 +190,36 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("phase=teaching", out)
 
+        # Mid-session subskill add and remove via CLI
+        code, out, _ = self.run_cli(
+            "subskill", "add", "ocaml", "ocaml-basics", "OCaml syntax & types", "--level", "2", "--position", "start"
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Added subskill 'ocaml-basics'", out)
+        code, out, _ = self.run_cli("subskill", "remove", "ocaml", "ocaml-basics")
+        self.assertEqual(code, 0)
+        self.assertIn("Removed subskill 'ocaml-basics'", out)
+
+        # Complete branch 1 via pass-final override and verify completed_branches tracking
+        code, out, _ = self.run_cli(
+            "override",
+            "pass-final",
+            "ocaml",
+            "--approved-by-user",
+            "--reason",
+            "Completed branch 1 for branch-tracking test",
+        )
+        self.assertEqual(code, 0)
+        code, out, _ = self.run_cli("map", "ocaml", "--all-branches")
+        self.assertEqual(code, 0)
+        self.assertIn("[completed, active]", out)
+        code, out, _ = self.run_cli("branch", "ocaml", "modules-and-gadts")
+        self.assertEqual(code, 0)
+        self.assertIn("phase=diagnostic", out)
+        code, out, _ = self.run_cli("branch", "ocaml", "core-types")
+        self.assertEqual(code, 0)
+        self.assertIn("phase=completed", out)
+
     def test_open_mode_cli_auto_detect_thesis_and_history_curriculum(self) -> None:
         # Auto-detect open mode on custom history topic
         code, out, _ = self.run_cli(

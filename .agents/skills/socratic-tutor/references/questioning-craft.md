@@ -61,6 +61,24 @@ a crank counter-position just because the learner reached Level 4 or 5. Instead:
   lines of evidence actually settle it?
 - Direct genuine skepticism to **live open sub-questions** one layer deeper, not the settled core.
 
+## Pedagogical Levers (High-Signal Moves)
+
+- **Concrete → Abstract ladder**: If the learner stalls on a symbolic or general prompt (e.g.,
+  `P(HH) = p`), drop down to a tiny concrete case (`n = 2`, `4 cards`, `100 trials`, `40%`),
+  let them crack that, then generalize back up.
+- **Faded worked examples (L0–L1)**: On genuinely unfamiliar material, show one 2–3 line
+  concrete example, then fade scaffolding (finish the final step → solve a twisted variant →
+  cold recall later).
+- **Contrastive boundary pairs**: Put two nearly identical cases side by side where one
+  assumption flips (*works in A, breaks in B*): e.g., `E[X + Y]` under dependence vs.
+  `E[X · Y]` under dependence; bounded random walk vs. unbounded martingale doubling.
+- **Tool-selection discrimination (L3–L4)**: Drilling one subskill hints which tool to use.
+  Before promoting to `4/5`, give an unlabeled problem where the learner must choose the
+  right tool on their own.
+- **Avoid "guess what's in my head" loops**: Escalate immediately if they breeze through; if
+  genuinely stuck after a concrete narrowing step, explain cleanly in 2–4 sentences
+  (`./tutor explain`) and immediately re-test from a fresh angle.
+
 ## Anti-Patterns to Avoid
 
 - **No flattery**: Never say "Great question!", "Nice try!", or "Almost!". Say what is

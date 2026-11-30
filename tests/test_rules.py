@@ -136,10 +136,16 @@ class TestSocraticRules(unittest.TestCase):
 
     def test_spaced_review_scheduling_and_lapse_demotion(self) -> None:
         s = make_session()
-        apply_diagnostic_placement(s, {"s1": 4, "s2": 2, "s3": 4}, focus_id="s2")
+        apply_diagnostic_placement(s, {"s1": 4, "s2": 2, "s3": 2}, focus_id="s2")
 
-        # Advance 7 turns on s2 so s1 (level 4, stage 1 -> threshold 7 turns) becomes due
+        # Untaught diagnostic-placed L2 subskill (s3) must NOT interrupt early teaching!
         for _ in range(7):
+            record_check(s, "s2", outcome="fail", kind="apply", recall="unprompted")
+        due_early = [d["subskill_id"] for d in due_reviews(s)]
+        self.assertNotIn("s3", due_early)
+
+        # Once s1 (L4, stage 1 -> threshold 12 turns) has >= 12 turns elapsed, it becomes due
+        for _ in range(5):
             record_check(s, "s2", outcome="fail", kind="apply", recall="unprompted")
 
         due = due_reviews(s)
@@ -289,9 +295,9 @@ class TestSocraticRules(unittest.TestCase):
         self.assertTrue(r_l5.level_changed)
         self.assertEqual(s.get_subskill("s1").level, 5)
 
-        # Advance focus turns on s2 so s1 becomes due for stealth review and surfaces thesis
+        # Advance focus turns on s2 so s1 (taught, L5 -> stage 1, threshold 12 turns) becomes due and surfaces thesis
         s.current_focus = "s2"
-        for _ in range(7):
+        for _ in range(12):
             record_check(s, "s2", outcome="fail", kind="explain", flaw="handwavy_mechanism")
         plan = next_action(s)
         self.assertEqual(plan["action"], "STEALTH_REVIEW")
@@ -340,6 +346,30 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(s.get_subskill("s1").level, 4)
         self.assertEqual(s.current_focus, "s2")
         self.assertEqual(len(s.overrides), 1)
+
+    def test_plain_text_save_block_resume_fallback(self) -> None:
+        plain_block = """
+Topic: Raft Consensus                          overall: ██████░░░░ 58%
+-----------------------------------------------------------------
+Leader election       [████████░░]  4/5  * independent
+Log replication       [██████░░░░]  3/5  <- current focus
+Safety & commitment   [██░░░░░░░░]  1/5
+-----------------------------------------------------------------
+Misconceptions:
+- Thought leaders can commit entries from previous terms directly
+Covered:
+- Split vote timeouts and randomized election timers
+"""
+        restored = parse_save_block(plain_block)
+        self.assertEqual(restored.topic, "Raft Consensus")
+        self.assertEqual(restored.mode, "exact")
+        self.assertEqual(restored.phase, "teaching")
+        self.assertEqual(len(restored.subskills), 3)
+        self.assertEqual(restored.get_subskill("leader-election").level, 4)
+        self.assertEqual(restored.get_subskill("log-replication").level, 3)
+        self.assertEqual(restored.current_focus, "log-replication")
+        self.assertEqual(len(restored.misconceptions), 1)
+        self.assertEqual(len(restored.covered_notes), 1)
 
 
 if __name__ == "__main__":
