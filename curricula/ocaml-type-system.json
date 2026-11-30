@@ -1,0 +1,66 @@
+{
+  "topic": "OCaml Type System & Module Machinery",
+  "description": "Deep mastery of OCaml's static type system, from let-polymorphism and the value restriction to GADTs, variance, and functors.",
+  "branches": {
+    "core-types": "Core Type System & Polymorphism",
+    "modules-and-gadts": "Modules, Functors & GADTs"
+  },
+  "subskills": [
+    {
+      "id": "hm-inference",
+      "branch": "core-types",
+      "name": "Hindley-Milner & let-polymorphism",
+      "description": "Unification, generalization at let-bindings vs lambda-bindings, and why lambda arguments are monomorphic.",
+      "level5_criteria": "Explain why `(fun f -> (f 1, f true))` fails while `let f x = x in (f 1, f true)` succeeds, and construct a minimal polymorphic recursion counterexample requiring an explicit type annotation."
+    },
+    {
+      "id": "value-restriction",
+      "branch": "core-types",
+      "name": "Value restriction & weak type vars",
+      "description": "Why mutable state breaks naive let-polymorphism, syntactic values vs non-values, relaxed value restriction, and eta-expansion.",
+      "level5_criteria": "Derive a soundness bug if `ref None` were generalized, explain why `'_weak1` appears on partial application, and explain when the relaxed value restriction still allows generalization (covariant positions)."
+    },
+    {
+      "id": "variance-subtyping",
+      "branch": "core-types",
+      "name": "Variance & structural subtyping",
+      "description": "Covariant (+'a), contravariant (-'a), invariant ('a), function arrow variance, mutable ref invariance, and coercions (`:>`).",
+      "level5_criteria": "Prove why `'a ref` must be invariant, determine variance of higher-order types like `(('a -> int) -> int)`, and explain why OCaml requires explicit `:>` coercion rather than implicit subtyping."
+    },
+    {
+      "id": "poly-variants",
+      "branch": "core-types",
+      "name": "Polymorphic variants & row types",
+      "description": "Open `[> ...]` vs closed `[< ...]` row types, extensibility trade-offs, and error-message / performance pitfalls.",
+      "level5_criteria": "Predict exact inferred types for open/closed pattern matches, explain why polymorphic variants weaken exhaustiveness/typo checking, and identify when nominal variants are strictly preferable."
+    },
+    {
+      "id": "gadts",
+      "branch": "modules-and-gadts",
+      "name": "GADTs & locally abstract types",
+      "description": "Type refinement in pattern matching, existential types, `type a.` annotations, and exhaustiveness refutation clauses (`.`).",
+      "level5_criteria": "Explain why a GADT match fails without `(type a)` or `a .` polymorphic recursion, encode an existential heterogeneous list, and diagnose an escaping existential type variable error."
+    },
+    {
+      "id": "functors",
+      "branch": "modules-and-gadts",
+      "name": "Functors & sharing constraints",
+      "description": "Abstract types, `with type t = ...` vs destructive `:=`, applicative vs generative functors `() -> ...`.",
+      "level5_criteria": "Predict when two functor applications produce compatible abstract types (applicative path equality vs generative), and fix a broken signature using destructive substitution without duplicate type definitions."
+    },
+    {
+      "id": "phantom-types",
+      "branch": "modules-and-gadts",
+      "name": "Phantom types & zero-cost invariants",
+      "description": "Encoding state machines, read/write capabilities, or validated invariants in abstract module signatures with zero runtime overhead.",
+      "level5_criteria": "Design an airtight phantom-type API (including variance annotation so users cannot forge capabilities via coercion) and spot a subtle soundness hole in a flawed phantom signature."
+    },
+    {
+      "id": "first-class-modules",
+      "branch": "modules-and-gadts",
+      "name": "First-class modules & unpacking",
+      "description": "Packing/unpacking `(module M : S)` values at runtime, locally abstract types for unpacking, and existential bridges.",
+      "level5_criteria": "Combine first-class modules with locally abstract types to dispatch across heterogeneous implementations without leaking abstract types, and compare trade-offs vs records of closures."
+    }
+  ]
+}

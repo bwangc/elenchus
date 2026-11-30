@@ -1,0 +1,95 @@
+# `./tutor` CLI Reference
+
+All commands run from the workspace root (`./tutor <command> ...`). State is atomically
+saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.jsonl`.
+
+## Discovery & Setup
+
+```bash
+./tutor curricula                                     # List Jane Street starter curricula
+./tutor list                                          # List existing sessions
+./tutor init <slug> --curriculum <id> [--target 4|5] [--mode auto|exact|open]
+./tutor init <slug> --topic "Title" --target 4 [--mode auto|exact|open] \
+  --subskill "s1:Subskill A" --subskill "s2:Subskill B"
+./tutor mode <slug> exact|open                        # Override auto-detected mode anytime
+./tutor init <slug> --topic "Broad Topic" \
+  --branch "b1:Branch One" --branch "b2:Branch Two" \
+  --subskill "b1/s1:Subskill 1" --subskill "b2/s2:Subskill 2"
+```
+
+## Diagnostic Phase
+
+```bash
+./tutor diagnostic-q <slug> <subskill> --outcome pass|partial|fail --band easy|medium|hard --summary "..."
+./tutor place <slug> s1=2 s2=0 s3=3 [--focus s2]
+```
+
+## Teaching Loop
+
+```bash
+./tutor next <slug> [--json]                          # Mentor-only next-move advisor (stealth reviews, missing evidence)
+./tutor check <slug> <subskill> \
+  --outcome pass|partial|fail \
+  --kind recall|predict|explain|apply|flaw_find|connect|debug|edge_case|adversarial|teach_back|exercise|integrative|steelman|crux|source_critique|synthesis \
+  --recall unprompted|prompted|post_explanation \
+  [--review] \
+  [--devil-advocate not_tested|held|caved] \
+  [--confidence 0.85] \
+  [--flaw factual_error|handwavy_mechanism|missed_counterevidence|miscalibrated|no_crux] \
+  --note "what they actually showed"
+./tutor explain <slug> <subskill> --reason after_failures|user_override|new_material --note "..."
+./tutor focus <slug> <subskill>                       # Override current focus
+./tutor branch <slug> <branch_id>                     # Switch branch in a 2-level topic tree
+./tutor difficulty <slug> easier|normal|harder        # Adjust difficulty
+```
+
+## Misconceptions & Exercises
+
+```bash
+./tutor misconception add <slug> <subskill> "Assumed x86-TSO prevents store-load reordering"
+./tutor misconception resolve <slug> mc-001 --note "Correctly analyzed store-buffering litmus test"
+./tutor misconception list <slug> [--only-open]
+
+./tutor thesis add <slug> <subskill> "Claim..." [--confidence 0.7] [--crux "Evidence that would shift me"]
+./tutor thesis update <slug> th-001 [--claim "..."] [--confidence 0.5] [--status active|revised|abandoned] [--note "..."]
+./tutor thesis list <slug> [--only-active]
+
+./tutor exercise create <slug> <subskill> <name> --lang python|sh|sql|c|ocaml|txt|essay|debrief --prompt "..."
+./tutor exercise run <slug> <name>                    # Executes verify.py / verify.sh and prints real stdout/stderr
+```
+
+## Maps, Final Assessment, Save/Resume & Dashboard
+
+```bash
+./tutor map <slug> [--legend] [--all-branches]        # Exact SKILL.md ASCII map (user-facing)
+./tutor map <slug> --verbose                          # Internal mentor view (evidence, due reviews, calibration)
+./tutor final-start <slug>                            # Unlock final mixed assessment (requires all active >= target)
+./tutor summary <slug>                                # Final map + weakest/most-fragile areas + calibration
+./tutor report <slug>                                 # Generate self-contained HTML dashboard in state/
+./tutor history <slug> [--limit 20]                   # Recent check log
+./tutor save <slug>                                   # Emit compact pasteable SKILL.md save block
+./tutor resume [--file path]                          # Restore session from stdin or file save block
+```
+
+## Judgment-Call Overrides (Requires explicit user request OR tutor proposal + user approval)
+
+```bash
+./tutor override level <slug> <subskill> <0-5> --approved-by-user [--proposed-by-tutor] --reason "..."
+./tutor override skip-review <slug> <subskill> --approved-by-user [--proposed-by-tutor] --reason "..."
+./tutor override pass-final <slug> --approved-by-user [--proposed-by-tutor] --reason "..."
+./tutor override rule <slug> [--subskill <id>] --approved-by-user [--proposed-by-tutor] --reason "..."
+./tutor override list <slug>
+```
+
+## Enforced Promotion Invariants (Built Into `tutor_engine/rules.py`)
+
+- **Levels 0→1, 1→2, 2→3**: `>= 2` independent passing checks since last level change, at
+  least `1` with `recall=unprompted`, and `devil_advocate != caved`.
+- **Level 3→4 (independent)**: Same + at least `1` applied kind (`predict`, `explain`,
+  `apply`, `flaw_find`, `connect`, `debug`, `exercise`, `edge_case`, `adversarial`, `teach_back`).
+- **Level 4→5 (mastery)**: Same + at least `1` `edge_case`/`adversarial` (or `devil_advocate=held`)
+  pass AND at least `1` `teach_back` pass.
+- **Anti-parroting guard**: Checks logged within 2 turns of `./tutor explain` on the same
+  subskill are automatically downgraded from `unprompted` to `post_explanation`.
+- **Spaced review lapse**: Any `fail` or `partial` on `--review` drops the subskill by 1
+  level, clears current evidence, resets the review interval, and switches focus back to it.

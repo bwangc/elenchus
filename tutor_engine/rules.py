@@ -1,0 +1,1212 @@
+"""Strict evaluation, spaced-review scheduling, and mastery rules from Jane Street's SKILL.md."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from .models import (
+    APPLIED_KINDS,
+    DAY_INTERVALS,
+    LEVEL_LABELS,
+    TURN_INTERVALS,
+    VALID_DEVIL_ADVOCATE,
+    VALID_DIFFICULTIES,
+    VALID_KINDS,
+    VALID_MODES,
+    VALID_OPEN_FLAWS,
+    VALID_OUTCOMES,
+    VALID_RECALL_MODES,
+    VALID_THESIS_STATUSES,
+    CheckRecord,
+    FinalAssessmentState,
+    Misconception,
+    Session,
+    Subskill,
+    Thesis,
+    utc_now_iso,
+)
+
+_OPEN_KEYWORDS = {
+    "history",
+    "historical",
+    "historiography",
+    "empire",
+    "republic",
+    "dynasty",
+    "war",
+    "revolution",
+    "treaty",
+    "colonial",
+    "colonialism",
+    "geopolitics",
+    "diplomacy",
+    "politics",
+    "political",
+    "policy",
+    "philosophy",
+    "philosophical",
+    "ethics",
+    "moral",
+    "epistemology",
+    "literature",
+    "literary",
+    "novel",
+    "poetry",
+    "rhetoric",
+    "persuasion",
+    "writing",
+    "essay",
+    "law",
+    "legal",
+    "constitutional",
+    "jurisprudence",
+    "strategy",
+    "leadership",
+    "management",
+    "negotiation",
+    "decision-making",
+    "psychology",
+    "sociology",
+    "anthropology",
+    "religion",
+    "theology",
+    "art",
+    "cinema",
+    "film",
+    "culture",
+    "cultural",
+    "biography",
+    "macroeconomics",
+    "economic history",
+    "parenting",
+    "communication",
+    "investing",
+    "life",
+}
+
+_EXACT_KEYWORDS = {
+    "ocaml",
+    "python",
+    "rust",
+    "c++",
+    "java",
+    "javascript",
+    "typescript",
+    "sql",
+    "linux",
+    "kernel",
+    "networking",
+    "tcp",
+    "udp",
+    "epoll",
+    "cpu",
+    "cache",
+    "memory",
+    "lock-free",
+    "concurrency",
+    "algorithm",
+    "algorithms",
+    "compiler",
+    "type system",
+    "gadt",
+    "gadts",
+    "functor",
+    "math",
+    "mathematics",
+    "calculus",
+    "algebra",
+    "probability",
+    "statistics",
+    "stochastic",
+    "martingale",
+    "options",
+    "microstructure",
+    "derivatives",
+    "physics",
+    "chemistry",
+    "biology",
+    "circuit",
+    "fpga",
+    "verilog",
+    "distributed",
+    "raft",
+    "paxos",
+    "consensus",
+    "cryptography",
+    "database",
+    "databases",
+    "machine learning",
+    "deep learning",
+    "guitar",
+    "music theory",
+    "fretboard",
+    "harmony",
+    "chess",
+}
+
+
+def detect_mode(topic: str, subskill_names: Optional[list[str]] = None) -> str:
+    """Auto-detect 'open' (interpretive/contested) vs 'exact' (verifiable/formal) tutoring mode."""
+    corpus = " ".join([topic] + (subskill_names or [])).lower()
+    tokens = set(re.findall(r"[a-z0-9+_-]+", corpus))
+
+    def _score(keywords: set[str]) -> int:
+        score = 0
+        for kw in keywords:
+            if " " in kw:
+                if kw in corpus:
+                    score += 2
+            elif kw in tokens:
+                score += 1
+        return score
+
+    open_score = _score(_OPEN_KEYWORDS)
+    exact_score = _score(_EXACT_KEYWORDS)
+    if open_score > exact_score:
+        return "open"
+    return "exact"
+
+
+def skepticism_tier(level: int, mode: str, difficulty: str) -> tuple[str, str]:
+    """Return (tier_name, mentor_guidance) calibrating skepticism to level & user goal."""
+    if mode != "open":
+        if level <= 1 and difficulty != "harder":
+            return ("foundational", "Focus on building core mechanics before adversarial twists.")
+        if level >= 4 or difficulty == "harder":
+            return ("deep", "Use edge cases, subtle flaws, and occasional devil's advocate.")
+        return ("standard", "Probe predictions, mechanisms, and concrete applications.")
+
+    if level <= 2 and difficulty != "harder":
+        return (
+            "none",
+            "Skepticism tier: NONE (L0-2). Build the factual, chronological, and basic causal map first. "
+            "No adversarial nitpicking.",
+        )
+    if level == 3 and difficulty != "harder":
+        return (
+            "light",
+            "Skepticism tier: LIGHT (L3). Sanity-check clear factual or causal gaps only; "
+            "reward honest 'I don't know' calibration.",
+        )
+    if level == 4 and difficulty != "harder":
+        return (
+            "proportionate",
+            "Skepticism tier: PROPORTIONATE (L4). Good-faith Skeptical Peer bar: raise at most 1-2 "
+            "highest-leverage rival explanations (never obscure trivia or infinite nitpicks). "
+            "No fake both-sidesism: if consensus is overwhelming, test what decisive evidence grounds it "
+            "(source_critique) or focus debate on genuine open sub-questions. Compare alternatives rather "
+            "than demanding 100% proof; reward honest uncertainty.",
+        )
+    return (
+        "deep",
+        "Skepticism tier: DEEP (L5 / harder). Full Skeptical Peer cross-examination unlocked: "
+        "probe rival schools, boundary conditions, and falsifying cruxes — EXCEPT on overwhelming-consensus "
+        "points, where you test decisive independent lines of evidence (source_critique) rather than "
+        "manufacturing fringe counter-arguments.",
+    )
+
+
+def _parse_iso(ts: Optional[str]) -> Optional[datetime]:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        return None
+
+
+@dataclass
+class CheckResult:
+    check: CheckRecord
+    level_changed: bool
+    old_level: int
+    new_level: int
+    guidance: list[str] = field(default_factory=list)
+    missing_for_next_level: list[str] = field(default_factory=list)
+    phase_changed: bool = False
+    new_phase: str = ""
+
+
+def missing_promotion_requirements(
+    subskill: Subskill,
+    target_level: Optional[int] = None,
+    mode: str = "exact",
+) -> list[str]:
+    """Return exact unmet requirements to advance subskill by +1 level."""
+    if subskill.level >= 5:
+        return []
+
+    next_level = subskill.level + 1
+    valid_ev = [e for e in subskill.evidence_since_level if e.get("devil_advocate") != "caved"]
+    missing: list[str] = []
+
+    if len(valid_ev) < 2:
+        missing.append(f"{len(valid_ev)}/2 independent passing checks since level {subskill.level}")
+
+    has_unprompted = any(e.get("recall") == "unprompted" for e in valid_ev)
+    if not has_unprompted:
+        missing.append("at least 1 unprompted recall pass (not immediately after explanation)")
+
+    if next_level == 4:
+        has_applied = any(e.get("kind") in APPLIED_KINDS for e in valid_ev)
+        if not has_applied:
+            if mode == "open":
+                missing.append(
+                    "at least 1 analytical check (explain/apply/steelman/source_critique/synthesis/flaw_find)"
+                )
+            else:
+                missing.append("at least 1 applied check (predict/explain/apply/flaw_find/debug/exercise)")
+
+    if next_level == 5:
+        if mode == "open":
+            has_counter = any(
+                e.get("kind") in {"edge_case", "adversarial", "steelman", "source_critique"}
+                or e.get("devil_advocate") == "held"
+                for e in valid_ev
+            )
+            has_teach_or_crux = any(e.get("kind") in {"teach_back", "crux", "synthesis"} for e in valid_ev)
+            if not has_counter:
+                missing.append(
+                    "1 steelman, adversarial, or source_critique (decisive evidence basis) pass for level 5"
+                )
+            if not has_teach_or_crux:
+                missing.append("1 teach_back, crux, or synthesis pass (clear framing of evidence/views) for level 5")
+        else:
+            has_edge_or_adv = any(
+                e.get("kind") in {"edge_case", "adversarial"} or e.get("devil_advocate") == "held"
+                for e in valid_ev
+            )
+            has_teach = any(e.get("kind") == "teach_back" for e in valid_ev)
+            if not has_edge_or_adv:
+                missing.append("1 edge_case or adversarial (devil's advocate) pass for level 5")
+            if not has_teach:
+                missing.append("1 teach_back pass (clear explanation you'd trust them to teach) for level 5")
+
+    return missing
+
+
+def record_diagnostic_question(
+    session: Session,
+    subskill_id: str,
+    outcome: str,
+    summary: str,
+    difficulty_band: str = "medium",
+) -> dict[str, Any]:
+    if session.phase != "diagnostic":
+        raise ValueError(f"Session is in phase '{session.phase}', not 'diagnostic'.")
+    if outcome not in VALID_OUTCOMES:
+        raise ValueError(f"Invalid outcome '{outcome}'. Must be one of {VALID_OUTCOMES}.")
+    # Validate subskill exists
+    session.get_subskill(subskill_id)
+
+    session.turn += 1
+    entry = {
+        "turn": session.turn,
+        "timestamp": utc_now_iso(),
+        "subskill_id": subskill_id,
+        "outcome": outcome,
+        "difficulty_band": difficulty_band,
+        "summary": summary,
+    }
+    session.diagnostic_log.append(entry)
+    return entry
+
+
+def apply_diagnostic_placement(
+    session: Session,
+    placements: dict[str, int],
+    focus_id: Optional[str] = None,
+) -> list[str]:
+    """Place initial levels 0-5 from diagnostic and move to teaching phase."""
+    now = utc_now_iso()
+    notes: list[str] = []
+
+    for subskill_id, level in placements.items():
+        if not (0 <= level <= 5):
+            raise ValueError(f"Level for '{subskill_id}' must be 0..5, got {level}.")
+        sub = session.get_subskill(subskill_id)
+        sub.level = level
+        sub.diagnostic_level = level
+        sub.evidence_since_level = []
+        sub.consecutive_failures = 0
+        sub.last_checked_turn = session.turn
+        sub.last_checked_at = now
+        sub.last_reviewed_turn = session.turn
+        sub.last_reviewed_at = now
+        sub.review_stage = 1 if level >= 3 else 0
+
+    for sub in session.active_subskills():
+        if sub.diagnostic_level is None:
+            sub.diagnostic_level = sub.level
+            sub.last_checked_turn = session.turn
+            sub.last_checked_at = now
+            sub.last_reviewed_turn = session.turn
+            sub.last_reviewed_at = now
+
+    session.phase = "teaching"
+
+    if focus_id is not None:
+        session.get_subskill(focus_id)
+        session.current_focus = focus_id
+    else:
+        session.current_focus = select_default_focus(session)
+
+    active_ids = {s.id for s in session.active_subskills()}
+    branch_diag_count = sum(1 for d in session.diagnostic_log if d.get("subskill_id") in active_ids)
+    if branch_diag_count < 3:
+        notes.append(
+            f"Note: only {branch_diag_count} diagnostic questions logged for the active scope "
+            "(SKILL.md recommends 3-5 probing questions spanning easy to hard)."
+        )
+
+    return notes
+
+
+def select_default_focus(session: Session) -> Optional[str]:
+    """Choose lowest-level active subskill below target (ties keep curriculum order)."""
+    candidates = [s for s in session.active_subskills() if s.level < session.target_level]
+    if not candidates:
+        return None
+    # Prefer foundational lowest level first, breaking ties by curriculum order
+    candidates.sort(key=lambda s: s.level)
+    return candidates[0].id
+
+
+def record_explanation(
+    session: Session,
+    subskill_id: str,
+    note: str = "",
+    reason: str = "after_failures",
+) -> dict[str, Any]:
+    """Record a direct explanation ('just tell me' or after 2-3 failed attempts)."""
+    sub = session.get_subskill(subskill_id)
+    session.turn += 1
+    sub.just_explained_turn = session.turn
+    sub.consecutive_failures = 0
+    if note:
+        sub.notes.append(f"[turn {session.turn} explained ({reason})]: {note}")
+        session.covered_notes.append(f"{subskill_id}: {note}")
+    return {
+        "turn": session.turn,
+        "subskill_id": subskill_id,
+        "reason": reason,
+        "note": note,
+        "guidance": (
+            "Explanation logged. Immediately re-test the same idea from a different angle "
+            "(it will count as post_explanation, not unprompted recall)."
+        ),
+    }
+
+
+def record_check(
+    session: Session,
+    subskill_id: str,
+    outcome: str,
+    kind: str = "apply",
+    recall: str = "unprompted",
+    is_review: bool = False,
+    devil_advocate: str = "not_tested",
+    confidence: Optional[float] = None,
+    flaw: Optional[str] = None,
+    note: str = "",
+) -> CheckResult:
+    """Log an evaluated user response and strictly enforce SKILL.md level rules."""
+    if session.phase == "diagnostic":
+        raise ValueError(
+            "Session is still in 'diagnostic' phase. Log diagnostic probes with "
+            "'diagnostic-q' and finish placement with 'place' before teaching checks."
+        )
+    if outcome not in VALID_OUTCOMES:
+        raise ValueError(f"Invalid outcome '{outcome}'. Must be one of {VALID_OUTCOMES}.")
+    if kind not in VALID_KINDS:
+        raise ValueError(f"Invalid kind '{kind}'. Must be one of {VALID_KINDS}.")
+    if recall not in VALID_RECALL_MODES:
+        raise ValueError(f"Invalid recall '{recall}'. Must be one of {VALID_RECALL_MODES}.")
+    if devil_advocate not in VALID_DEVIL_ADVOCATE:
+        raise ValueError(
+            f"Invalid devil_advocate '{devil_advocate}'. Must be one of {VALID_DEVIL_ADVOCATE}."
+        )
+    if confidence is not None and not (0.0 <= confidence <= 1.0):
+        raise ValueError(f"Confidence must be in [0.0, 1.0], got {confidence}.")
+    if flaw is not None and flaw not in VALID_OPEN_FLAWS:
+        raise ValueError(f"Invalid flaw '{flaw}'. Must be one of {VALID_OPEN_FLAWS}.")
+
+    sub = session.get_subskill(subskill_id)
+    session.turn += 1
+    now = utc_now_iso()
+    old_level = sub.level
+    guidance: list[str] = []
+    auto_adjusted_recall = False
+    phase_changed = False
+
+    # Anti-parroting guard: cannot claim unprompted recall right after an explanation
+    effective_recall = recall
+    if (
+        effective_recall == "unprompted"
+        and sub.just_explained_turn is not None
+        and (session.turn - sub.just_explained_turn) <= 2
+    ):
+        effective_recall = "post_explanation"
+        auto_adjusted_recall = True
+        guidance.append(
+            "GUARDRAIL: Recall downgraded from 'unprompted' to 'post_explanation' because "
+            f"'{sub.id}' was explained on turn {sub.just_explained_turn} (current turn {session.turn}). "
+            "Test again after intervening turns for unprompted recall."
+        )
+
+    if is_review:
+        session.last_stealth_review_turn = session.turn
+
+    if devil_advocate == "held":
+        sub.devil_advocate_held += 1
+    elif devil_advocate == "caved":
+        sub.devil_advocate_caved += 1
+
+    # Update tallies
+    if outcome == "pass":
+        sub.total_passes += 1
+    elif outcome == "partial":
+        sub.total_partials += 1
+    else:
+        sub.total_fails += 1
+
+    sub.last_checked_turn = session.turn
+    sub.last_checked_at = now
+    if note:
+        sub.notes.append(f"[turn {session.turn} {outcome}/{kind}]: {note}")
+
+    # Phase-specific logic: final_assessment vs teaching
+    if session.phase == "final_assessment":
+        fa = session.final_assessment
+        if outcome == "pass" and devil_advocate != "caved":
+            sub.consecutive_failures = 0
+            sub.last_reviewed_turn = session.turn
+            sub.last_reviewed_at = now
+            if sub.id not in fa.passed_subskills:
+                fa.passed_subskills.append(sub.id)
+            if kind == "integrative":
+                fa.integrative_passed = True
+
+            # Check if final assessment is complete
+            active_ids = {s.id for s in session.active_subskills()}
+            remaining = sorted(active_ids - set(fa.passed_subskills))
+            if not remaining and fa.integrative_passed:
+                fa.active = False
+                session.phase = "completed"
+                phase_changed = True
+                guidance.append(
+                    "FINAL ASSESSMENT PASSED! All subskills and integrative problem verified. "
+                    "Show final skill map and weakest-areas summary."
+                )
+            else:
+                if remaining:
+                    guidance.append(f"Final assessment remaining subskills: {', '.join(remaining)}")
+                if not fa.integrative_passed:
+                    guidance.append("Final assessment still needs 1 passing integrative problem.")
+        else:
+            # Failed final assessment -> drop level below target, back to teaching loop!
+            if sub.id not in fa.failed_subskills:
+                fa.failed_subskills.append(sub.id)
+            sub.level = max(0, min(sub.level - 1, session.target_level - 1))
+            sub.evidence_since_level = []
+            sub.review_stage = 0
+            sub.lapses += 1
+            sub.consecutive_failures = 1
+            fa.active = False
+            session.phase = "teaching"
+            session.current_focus = sub.id
+            phase_changed = True
+            guidance.append(
+                f"FINAL ASSESSMENT FAILED on '{sub.id}'. Level dropped {old_level} -> {sub.level}. "
+                "Returning to teaching loop on this subskill."
+            )
+    else:
+        # Teaching phase (or post-completion maintenance)
+        if is_review:
+            if outcome == "pass" and devil_advocate != "caved":
+                sub.consecutive_failures = 0
+                sub.last_reviewed_turn = session.turn
+                sub.last_reviewed_at = now
+                sub.review_stage = min(len(TURN_INTERVALS) - 1, sub.review_stage + 1)
+                guidance.append(
+                    f"Spaced review PASSED on '{sub.id}'. Next interval expanded to "
+                    f"{TURN_INTERVALS[sub.review_stage]} turns / {DAY_INTERVALS[sub.review_stage]}d."
+                )
+                # Passing a spaced review also counts as strong unprompted recall evidence
+                if sub.level < 5:
+                    sub.evidence_since_level.append(
+                        {
+                            "turn": session.turn,
+                            "kind": kind,
+                            "recall": effective_recall,
+                            "devil_advocate": devil_advocate,
+                            "is_review": True,
+                        }
+                    )
+            else:
+                # Failed or partial spaced review -> lower level and revisit!
+                sub.level = max(0, sub.level - 1)
+                sub.evidence_since_level = []
+                sub.review_stage = 0
+                sub.lapses += 1
+                sub.consecutive_failures += 1
+                sub.last_reviewed_turn = session.turn
+                sub.last_reviewed_at = now
+                session.current_focus = sub.id
+                guidance.append(
+                    f"SPACED REVIEW LAPSE on '{sub.id}' ({outcome}). "
+                    f"Level lowered {old_level} -> {sub.level} and focus switched to '{sub.id}' to revisit."
+                )
+        else:
+            if outcome == "pass":
+                if devil_advocate == "caved":
+                    sub.consecutive_failures += 1
+                    guidance.append(
+                        "User got the right answer initially but CAVED under devil's advocate. "
+                        "Does NOT count toward promotion — probe why they doubted it and re-test later."
+                    )
+                else:
+                    sub.consecutive_failures = 0
+                    sub.last_reviewed_turn = session.turn
+                    sub.last_reviewed_at = now
+                    sub.evidence_since_level.append(
+                        {
+                            "turn": session.turn,
+                            "kind": kind,
+                            "recall": effective_recall,
+                            "devil_advocate": devil_advocate,
+                            "is_review": False,
+                        }
+                    )
+                    if sub.level < 5:
+                        missing = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
+                        if not missing:
+                            sub.level += 1
+                            sub.evidence_since_level = []
+                            sub.review_stage = max(sub.review_stage, 1 if sub.level >= 3 else 0)
+                            guidance.append(
+                                f"LEVEL UP: '{sub.id}' promoted {old_level} -> {sub.level} "
+                                f"({LEVEL_LABELS[sub.level]}). Render updated ASCII skill map!"
+                            )
+                            # Advance focus if current focus reached target
+                            if sub.id == session.current_focus and sub.level >= session.target_level:
+                                next_focus = select_default_focus(session)
+                                session.current_focus = next_focus
+                                if next_focus is None:
+                                    guidance.append(
+                                        f"ALL ACTIVE SUBSKILLS REACHED TARGET ({session.target_level}/5)! "
+                                        "Run 'final-start' to launch the final mixed assessment."
+                                    )
+                                else:
+                                    guidance.append(f"Auto-advanced focus to '{next_focus}'.")
+            elif outcome == "partial":
+                sub.consecutive_failures += 1
+                guidance.append(
+                    "PARTIAL answer is NOT a pass (SKILL.md). Probe specifically for the missing "
+                    "piece without attributing unexpressed insight."
+                )
+                if sub.consecutive_failures >= 2:
+                    guidance.append(
+                        f"Consecutive non-passes: {sub.consecutive_failures}. "
+                        "If stuck after 2-3 attempts, brief explanation is now permitted via 'explain', "
+                        "followed immediately by re-testing from a different angle."
+                    )
+            else:  # fail
+                sub.consecutive_failures += 1
+                if sub.consecutive_failures < 2:
+                    guidance.append(
+                        "WRONG answer (attempt 1). Do NOT give the answer — ask a narrower question "
+                        "that exposes the contradiction in their reasoning."
+                    )
+                else:
+                    guidance.append(
+                        f"WRONG answer (attempt {sub.consecutive_failures}). "
+                        "After 2-3 failed attempts you may give a brief explanation (log with 'explain'), "
+                        "then immediately re-test the same idea from a different angle."
+                    )
+
+    # Also check promotion after a passing review in teaching phase if level < 5
+    if (
+        session.phase != "final_assessment"
+        and is_review
+        and outcome == "pass"
+        and devil_advocate != "caved"
+        and sub.level < 5
+    ):
+        if not missing_promotion_requirements(sub, session.target_level, mode=session.mode):
+            sub.level += 1
+            sub.evidence_since_level = []
+            guidance.append(
+                f"LEVEL UP via spaced review: '{sub.id}' promoted {old_level} -> {sub.level} "
+                f"({LEVEL_LABELS[sub.level]}). Render updated ASCII skill map!"
+            )
+
+    if session.mode == "open" and outcome in ("fail", "partial") and flaw is None:
+        guidance.append(
+            "ANTI-ORTHODOXY GUARD: In 'open' mode, tag non-passes with --flaw "
+            f"({'|'.join(VALID_OPEN_FLAWS)}) — never fail a take merely for disagreeing with consensus."
+        )
+
+    if confidence is not None and confidence >= 0.8 and outcome != "pass":
+        guidance.append(
+            f"CALIBRATION ALERT: High-confidence miss ({int(confidence * 100)}% confident, outcome={outcome}). "
+            "Great moment to log the underlying misconception."
+        )
+
+    check = CheckRecord(
+        id=f"chk-{len(session.checks) + 1:04d}",
+        turn=session.turn,
+        timestamp=now,
+        subskill_id=sub.id,
+        phase=session.phase,
+        outcome=outcome,
+        kind=kind,
+        recall=effective_recall,
+        is_review=is_review,
+        devil_advocate=devil_advocate,
+        confidence=confidence,
+        flaw=flaw,
+        note=note,
+        level_before=old_level,
+        level_after=sub.level,
+        auto_adjusted_recall=auto_adjusted_recall,
+    )
+    session.checks.append(check)
+
+    return CheckResult(
+        check=check,
+        level_changed=(sub.level != old_level),
+        old_level=old_level,
+        new_level=sub.level,
+        guidance=guidance,
+        missing_for_next_level=missing_promotion_requirements(sub, session.target_level, mode=session.mode),
+        phase_changed=phase_changed,
+        new_phase=session.phase,
+    )
+
+
+def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[str, Any]]:
+    """Return subskills due for unannounced spaced review, ordered by urgency."""
+    now = now or datetime.now(timezone.utc)
+    due: list[dict[str, Any]] = []
+
+    for sub in session.active_subskills():
+        if sub.id == session.current_focus:
+            continue
+        if sub.level < 2:
+            continue
+
+        stage = min(sub.review_stage, len(TURN_INTERVALS) - 1)
+        last_turn = sub.last_reviewed_turn if sub.last_reviewed_turn is not None else (sub.last_checked_turn or 0)
+        turns_since = max(0, session.turn - last_turn)
+        turn_threshold = TURN_INTERVALS[stage]
+        if sub.lapses > 0:
+            turn_threshold = min(turn_threshold, 4)
+
+        last_dt = _parse_iso(sub.last_reviewed_at or sub.last_checked_at)
+        days_since = (now - last_dt).total_seconds() / 86400.0 if last_dt else 0.0
+        day_threshold = DAY_INTERVALS[stage]
+
+        is_turn_due = turns_since >= turn_threshold
+        is_day_due = days_since >= day_threshold
+        if is_turn_due or is_day_due:
+            urgency = (
+                (days_since / max(day_threshold, 1)) * 2.0
+                + (turns_since / max(turn_threshold, 1))
+                + sub.lapses * 0.75
+            )
+            due.append(
+                {
+                    "subskill_id": sub.id,
+                    "name": sub.name,
+                    "level": sub.level,
+                    "turns_since": turns_since,
+                    "turn_threshold": turn_threshold,
+                    "days_since": round(days_since, 2),
+                    "day_threshold": day_threshold,
+                    "lapses": sub.lapses,
+                    "urgency": round(urgency, 2),
+                }
+            )
+
+    due.sort(key=lambda item: item["urgency"], reverse=True)
+    return due
+
+
+def start_final_assessment(session: Session, force: bool = False) -> FinalAssessmentState:
+    active = session.active_subskills()
+    below = [s for s in active if s.level < session.target_level]
+    if below and not force:
+        details = ", ".join(f"{s.id}={s.level}/{session.target_level}" for s in below)
+        raise ValueError(
+            f"Cannot start final assessment yet — subskills below target ({session.target_level}/5): {details}."
+        )
+    prev_attempts = session.final_assessment.attempt_number
+    session.final_assessment = FinalAssessmentState(
+        active=True,
+        started_at=utc_now_iso(),
+        attempt_number=prev_attempts + 1,
+        passed_subskills=[],
+        integrative_passed=False,
+        failed_subskills=[],
+    )
+    session.phase = "final_assessment"
+    return session.final_assessment
+
+
+def add_misconception(session: Session, subskill_id: str, description: str) -> Misconception:
+    session.get_subskill(subskill_id)
+    mid = f"mc-{len(session.misconceptions) + 1:03d}"
+    mc = Misconception(
+        id=mid,
+        subskill_id=subskill_id,
+        description=description.strip(),
+        detected_at=utc_now_iso(),
+        detected_turn=session.turn,
+    )
+    session.misconceptions.append(mc)
+    return mc
+
+
+def resolve_misconception(session: Session, misconception_id: str, note: str = "") -> Misconception:
+    for mc in session.misconceptions:
+        if mc.id == misconception_id:
+            mc.status = "resolved"
+            mc.resolved_at = utc_now_iso()
+            mc.resolved_turn = session.turn
+            mc.resolution_note = note.strip()
+            return mc
+    raise KeyError(f"Unknown misconception '{misconception_id}'.")
+
+
+def add_thesis(
+    session: Session,
+    subskill_id: str,
+    claim: str,
+    confidence: Optional[float] = None,
+    crux: str = "",
+) -> Thesis:
+    """Record a learner's substantive take/thesis in open-ended domains."""
+    session.get_subskill(subskill_id)
+    if confidence is not None and not (0.0 <= confidence <= 1.0):
+        raise ValueError(f"Confidence must be in [0.0, 1.0], got {confidence}.")
+    now = utc_now_iso()
+    tid = f"th-{len(session.theses) + 1:03d}"
+    th = Thesis(
+        id=tid,
+        subskill_id=subskill_id,
+        claim=claim.strip(),
+        created_at=now,
+        created_turn=session.turn,
+        updated_at=now,
+        confidence=confidence,
+        crux=crux.strip(),
+        status="active",
+        history=[],
+    )
+    session.theses.append(th)
+    return th
+
+
+def update_thesis(
+    session: Session,
+    thesis_id: str,
+    claim: Optional[str] = None,
+    confidence: Optional[float] = None,
+    crux: Optional[str] = None,
+    status: Optional[str] = None,
+    note: str = "",
+) -> Thesis:
+    """Update a learner's thesis/confidence/crux when evidence causes a revision."""
+    if confidence is not None and not (0.0 <= confidence <= 1.0):
+        raise ValueError(f"Confidence must be in [0.0, 1.0], got {confidence}.")
+    if status is not None and status not in VALID_THESIS_STATUSES:
+        raise ValueError(f"Invalid status '{status}'. Must be one of {VALID_THESIS_STATUSES}.")
+    for th in session.theses:
+        if th.id == thesis_id:
+            now = utc_now_iso()
+            th.history.append(
+                {
+                    "turn": session.turn,
+                    "timestamp": now,
+                    "prev_claim": th.claim,
+                    "prev_confidence": th.confidence,
+                    "prev_crux": th.crux,
+                    "prev_status": th.status,
+                    "note": note.strip(),
+                }
+            )
+            if claim is not None:
+                th.claim = claim.strip()
+            if confidence is not None:
+                th.confidence = confidence
+            if crux is not None:
+                th.crux = crux.strip()
+            if status is not None:
+                th.status = status
+            th.updated_at = now
+            return th
+    raise KeyError(f"Unknown thesis '{thesis_id}'.")
+
+
+def apply_user_requested_override(
+    session: Session,
+    action: str,
+    requested_by_user: bool,
+    reason: str,
+    subskill_id: Optional[str] = None,
+    new_level: Optional[int] = None,
+    initiated_by: str = "user",
+) -> dict[str, Any]:
+    """Apply an explicit judgment-call rule override ONLY with user approval (user-requested or tutor-proposed + user-approved)."""
+    if not requested_by_user:
+        raise ValueError(
+            "Override refused: judgment-call overrides require explicit user approval "
+            "(pass --approved-by-user or --requested-by-user after the user requests or approves it)."
+        )
+    if initiated_by not in ("user", "tutor_proposed"):
+        raise ValueError("initiated_by must be 'user' or 'tutor_proposed'.")
+    if not reason or not reason.strip():
+        raise ValueError("Override refused: a non-empty --reason explaining the judgment call is required.")
+
+    now = utc_now_iso()
+    session.turn += 1
+    entry: dict[str, Any] = {
+        "id": f"ovr-{len(session.overrides) + 1:03d}",
+        "turn": session.turn,
+        "timestamp": now,
+        "action": action,
+        "requested_by_user": True,
+        "approved_by_user": True,
+        "initiated_by": initiated_by,
+        "reason": reason.strip(),
+    }
+
+    if action == "level":
+        if not subskill_id or new_level is None:
+            raise ValueError("Override 'level' requires subskill_id and new_level (0..5).")
+        if not (0 <= new_level <= 5):
+            raise ValueError(f"Level must be 0..5, got {new_level}.")
+        sub = session.get_subskill(subskill_id)
+        old_level = sub.level
+        sub.level = new_level
+        sub.evidence_since_level = []
+        sub.consecutive_failures = 0
+        sub.last_checked_turn = session.turn
+        sub.last_checked_at = now
+        sub.last_reviewed_turn = session.turn
+        sub.last_reviewed_at = now
+        if session.phase == "diagnostic":
+            if sub.diagnostic_level is None:
+                sub.diagnostic_level = new_level
+            session.phase = "teaching"
+        if sub.id == session.current_focus and sub.level >= session.target_level:
+            session.current_focus = select_default_focus(session)
+        elif session.current_focus is None:
+            session.current_focus = select_default_focus(session)
+        sub.notes.append(f"[turn {session.turn} override {old_level}->{new_level}]: {reason.strip()}")
+        entry.update({"subskill_id": sub.id, "old_level": old_level, "new_level": new_level})
+
+    elif action == "skip_review":
+        if not subskill_id:
+            raise ValueError("Override 'skip_review' requires subskill_id.")
+        sub = session.get_subskill(subskill_id)
+        sub.last_reviewed_turn = session.turn
+        sub.last_reviewed_at = now
+        session.last_stealth_review_turn = session.turn
+        entry["subskill_id"] = sub.id
+
+    elif action == "pass_final":
+        session.final_assessment.active = False
+        session.phase = "completed"
+        entry["new_phase"] = "completed"
+
+    elif action == "rule":
+        if subskill_id:
+            session.get_subskill(subskill_id)
+            entry["subskill_id"] = subskill_id
+
+    else:
+        raise ValueError(f"Unknown override action '{action}'.")
+
+    session.overrides.append(entry)
+    return entry
+
+
+def calibration_stats(session: Session) -> dict[str, Any]:
+    """Compute Jane Street-style epistemic calibration metrics from confidence-tagged checks."""
+    samples = [c for c in session.checks if c.confidence is not None]
+    if not samples:
+        return {"count": 0}
+
+    brier_sum = 0.0
+    conf_sum = 0.0
+    acc_sum = 0.0
+    overconfident_misses = 0
+    underconfident_hits = 0
+
+    for c in samples:
+        assert c.confidence is not None
+        y = 1.0 if (c.outcome == "pass" and c.devil_advocate != "caved") else 0.0
+        brier_sum += (c.confidence - y) ** 2
+        conf_sum += c.confidence
+        acc_sum += y
+        if c.confidence >= 0.8 and y == 0.0:
+            overconfident_misses += 1
+        if c.confidence <= 0.4 and y == 1.0:
+            underconfident_hits += 1
+
+    n = len(samples)
+    mean_conf = conf_sum / n
+    accuracy = acc_sum / n
+    return {
+        "count": n,
+        "brier_score": round(brier_sum / n, 4),
+        "mean_confidence": round(mean_conf, 3),
+        "accuracy": round(accuracy, 3),
+        "calibration_bias": round(mean_conf - accuracy, 3),  # >0 overconfident, <0 underconfident
+        "overconfident_misses": overconfident_misses,
+        "underconfident_hits": underconfident_hits,
+    }
+
+
+def weakest_areas(session: Session) -> list[dict[str, Any]]:
+    """Rank subskills from weakest/most-fragile to strongest for final summary."""
+    rows: list[dict[str, Any]] = []
+    for sub in session.active_subskills():
+        total = sub.total_passes + sub.total_partials + sub.total_fails
+        error_rate = ((sub.total_fails + 0.5 * sub.total_partials) / total) if total else 0.0
+        open_mcs = [m for m in session.misconceptions if m.subskill_id == sub.id and m.status == "open"]
+        all_mcs = [m for m in session.misconceptions if m.subskill_id == sub.id]
+        fragility = (
+            (5 - sub.level) * 2.0
+            + sub.lapses * 2.5
+            + error_rate * 3.0
+            + len(open_mcs) * 2.0
+            + sub.devil_advocate_caved * 1.5
+        )
+        rows.append(
+            {
+                "subskill_id": sub.id,
+                "name": sub.name,
+                "level": sub.level,
+                "lapses": sub.lapses,
+                "error_rate": round(error_rate, 2),
+                "total_checks": total,
+                "misconceptions_caught": len(all_mcs),
+                "open_misconceptions": len(open_mcs),
+                "devil_advocate_caved": sub.devil_advocate_caved,
+                "fragility_score": round(fragility, 2),
+            }
+        )
+    rows.sort(key=lambda r: r["fragility_score"], reverse=True)
+    return rows
+
+
+def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, Any]:
+    """Compute the single highest-value next pedagogical move for the tutor."""
+    now = now or datetime.now(timezone.utc)
+    open_mcs = [m for m in session.misconceptions if m.status == "open"]
+
+    if session.phase == "diagnostic":
+        active_ids = {s.id for s in session.active_subskills()}
+        done = sum(1 for d in session.diagnostic_log if d.get("subskill_id") in active_ids)
+        if done < 3:
+            bands = ["easy", "medium", "hard", "edge-case", "transfer"]
+            next_band = bands[min(done, len(bands) - 1)]
+            return {
+                "action": "DIAGNOSTIC_QUESTION",
+                "phase": "diagnostic",
+                "diagnostic_count": done,
+                "recommendation": (
+                    f"Ask diagnostic question #{done + 1} (difficulty: {next_band}) without teaching. "
+                    "Stop immediately after the question."
+                ),
+            }
+        return {
+            "action": "DIAGNOSTIC_OR_PLACE",
+            "phase": "diagnostic",
+            "diagnostic_count": done,
+            "recommendation": (
+                f"{done} diagnostic questions logged. Either ask 1 more harder probe (up to 5 total) "
+                "or run 'place' to assign initial 0-5 levels and display the initial ASCII skill map."
+            ),
+        }
+
+    if session.phase == "completed":
+        other_branches = [
+            bid for bid in session.branches if bid != session.active_branch
+        ]
+        return {
+            "action": "COMPLETED",
+            "phase": "completed",
+            "other_branches": other_branches,
+            "recommendation": (
+                "Active scope mastered and final mixed assessment passed! "
+                + (
+                    f"Next branches available: {', '.join(other_branches)}."
+                    if other_branches
+                    else "Run 'summary' or 'report' for weakest areas and spaced-review plan."
+                )
+            ),
+        }
+
+    if session.phase == "final_assessment":
+        fa = session.final_assessment
+        active_ids = [s.id for s in session.active_subskills()]
+        remaining = [sid for sid in active_ids if sid not in fa.passed_subskills]
+        if remaining:
+            return {
+                "action": "FINAL_ASSESSMENT_QUESTION",
+                "phase": "final_assessment",
+                "subskill_id": remaining[0],
+                "remaining_subskills": remaining,
+                "integrative_passed": fa.integrative_passed,
+                "recommendation": (
+                    f"Ask a mixed-assessment question testing '{remaining[0]}' "
+                    f"(remaining subskills: {len(remaining)}, integrative_passed={fa.integrative_passed})."
+                ),
+            }
+        return {
+            "action": "FINAL_INTEGRATIVE_PROBLEM",
+            "phase": "final_assessment",
+            "integrative_passed": fa.integrative_passed,
+            "recommendation": (
+                "All individual subskills passed! Pose ONE integrative problem combining 2+ subskills "
+                "(log with --kind integrative)."
+            ),
+        }
+
+    # Teaching phase: check if all active subskills reached target
+    active = session.active_subskills()
+    if active and all(s.level >= session.target_level for s in active):
+        return {
+            "action": "START_FINAL_ASSESSMENT",
+            "phase": "teaching",
+            "recommendation": (
+                f"Every active subskill is at >= {session.target_level}/5! "
+                "Run 'final-start' and begin the final mixed assessment."
+            ),
+        }
+
+    # Check if an unannounced stealth review is due
+    reviews = due_reviews(session, now=now)
+    turns_since_stealth = session.turn - session.last_stealth_review_turn
+    if reviews and (turns_since_stealth >= 3 or reviews[0]["days_since"] >= 1.0):
+        top = reviews[0]
+        active_theses = [
+            t for t in session.theses if t.subskill_id == top["subskill_id"] and t.status == "active"
+        ]
+        thesis_hint = ""
+        if active_theses:
+            th = active_theses[-1]
+            conf_str = f" ({int(th.confidence * 100)}%)" if th.confidence is not None else ""
+            thesis_hint = (
+                f" Learner's prior thesis [{th.id}]{conf_str}: \"{th.claim}\". "
+                "Test whether their model stays coherent on a fresh case or high-leverage counter-example."
+            )
+        return {
+            "action": "STEALTH_REVIEW",
+            "phase": "teaching",
+            "mode": session.mode,
+            "subskill_id": top["subskill_id"],
+            "review_info": top,
+            "active_theses": [t.to_dict() for t in active_theses],
+            "recommendation": (
+                f"UNANNOUNCED SPACED REVIEW on '{top['subskill_id']}' ({top['name']}, currently {top['level']}/5; "
+                f"last checked {top['turns_since']} turns / {top['days_since']}d ago). "
+                "Weave in ONE recall/application question WITHOUT warning the user it's a review. "
+                f"Log with --review.{thesis_hint}"
+            ),
+        }
+
+    # Otherwise teach current focus
+    if not session.current_focus or session.get_subskill(session.current_focus).level >= session.target_level:
+        session.current_focus = select_default_focus(session)
+
+    focus_id = session.current_focus
+    assert focus_id is not None
+    sub = session.get_subskill(focus_id)
+    missing = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
+    sub_open_mcs = [m for m in open_mcs if m.subskill_id == sub.id]
+    sub_theses = [t for t in session.theses if t.subskill_id == sub.id and t.status == "active"]
+    skep_tier, skep_guidance = skepticism_tier(sub.level, session.mode, session.difficulty)
+
+    # Suggest question style based on level, missing evidence, difficulty, and devil's advocate pacing
+    recent_sub_checks = [c for c in session.checks if c.subskill_id == sub.id][-3:]
+    just_passed = bool(recent_sub_checks and recent_sub_checks[-1].outcome == "pass")
+    allow_devil = not (session.mode == "open" and skep_tier == "none")
+    suggest_devil = (
+        allow_devil
+        and just_passed
+        and recent_sub_checks[-1].devil_advocate == "not_tested"
+        and (session.difficulty == "harder" or (session.turn % 3 == 0))
+    )
+
+    if sub.consecutive_failures >= 2:
+        move = (
+            f"User has {sub.consecutive_failures} consecutive misses on '{sub.id}'. "
+            "You may give a concise 2-4 sentence explanation (log via 'explain'), "
+            "then immediately ask a re-test question from a different angle."
+        )
+    elif sub.level == 4 and session.target_level == 5:
+        move = (
+            f"Target is 5/5 mastery on '{sub.id}'. Missing: {'; '.join(missing)}. "
+            + (f"Level-5 criterion: {sub.level5_criteria}" if sub.level5_criteria else "")
+        )
+    elif sub_open_mcs:
+        move = (
+            f"Target open misconception [{sub_open_mcs[0].id}]: {sub_open_mcs[0].description}. "
+            "Ask a concrete prediction or flaw-finding question that tests whether it's truly resolved."
+        )
+    else:
+        if session.mode == "open":
+            style_hint = {
+                "easier": "Ask a concrete chronological, actor-incentive, or cause-and-effect question.",
+                "normal": (
+                    "Ask about causal mechanisms, competing explanations, or concrete historical/real-world cases. "
+                    "Do NOT penalize heterodox takes — audit factual floor, mechanism, and calibration."
+                ),
+                "harder": "Probe the strongest rival school, boundary conditions, primary-source limits, or falsifying crux.",
+            }[session.difficulty]
+        else:
+            style_hint = {
+                "easier": "Use a concrete, small-scale example or prediction question.",
+                "normal": "Prefer predict-outcome, explain-why, flaw-finding, or practical exercise.",
+                "harder": "Use an edge-case, adversarial, multi-step transfer, or runnable code/math exercise.",
+            }[session.difficulty]
+        move = (
+            f"Focus on '{sub.id}' ({sub.name}, {sub.level}/{session.target_level}). "
+            f"Missing for level {min(5, sub.level + 1)}: {'; '.join(missing)}. {style_hint}"
+        )
+
+    if session.mode == "open":
+        move += f" {skep_guidance}"
+
+    if suggest_devil:
+        if session.mode == "open":
+            move += " Consider raising ONE high-leverage counter-example (comparative, not trivia) to test conviction."
+        else:
+            move += " Consider playing devil's advocate ('are you sure? what about X?') to test conviction."
+
+    return {
+        "action": "TEACH_FOCUS",
+        "phase": "teaching",
+        "mode": session.mode,
+        "skepticism_tier": skep_tier,
+        "subskill_id": sub.id,
+        "level": sub.level,
+        "target_level": session.target_level,
+        "difficulty": session.difficulty,
+        "missing_for_next_level": missing,
+        "open_misconceptions": [m.to_dict() for m in sub_open_mcs],
+        "active_theses": [t.to_dict() for t in sub_theses],
+        "suggest_devil_advocate": suggest_devil,
+        "recommendation": move,
+    }

@@ -1,0 +1,42 @@
+{
+  "topic": "Low-Latency Linux Networking & Kernel Bypass",
+  "description": "End-to-end packet path from wire to userspace: NIC rings, kernel stack, multicast, event loops, kernel bypass, and tail latency.",
+  "subskills": [
+    {
+      "id": "nic-dma-napi",
+      "name": "NIC RX/TX rings, DMA & NAPI",
+      "description": "Descriptor rings, DMA into host memory, hard/soft IRQs, interrupt coalescing vs latency, and NAPI polling budgets.",
+      "level5_criteria": "Explain the latency vs throughput trade-off of interrupt moderation (`rx-usecs`) and trace where packets drop when `softirq` falls behind."
+    },
+    {
+      "id": "tcp-stack",
+      "name": "TCP internals & latency traps",
+      "description": "Nagle's algorithm + delayed ACK interaction, congestion windows (cwnd/IW10), TIME_WAIT, SO_REUSEADDR/PORT, and bufferbloat.",
+      "level5_criteria": "Diagnose a mysterious 40ms latency spike caused by Nagle + delayed ACK interaction, and explain why disabling `TCP_NODELAY` or mis-sizing `rmem/wmem` changes tail behavior."
+    },
+    {
+      "id": "multicast-udp",
+      "name": "UDP multicast & drop pathology",
+      "description": "IGMP joins, L2 multicast MAC mapping, kernel socket receive buffers (`SO_RCVBUF`), microbursts, and gap detection/recovery.",
+      "level5_criteria": "Differentiate NIC ring drops (`rx_missed_errors`) from kernel socket buffer overflows (`RcvbufErrors`) and explain why microbursts overflow buffers even when average bitrate is tiny."
+    },
+    {
+      "id": "epoll-iouring",
+      "name": "epoll & io_uring mechanics",
+      "description": "Level-triggered vs edge-triggered epoll, thundering herd, syscall overhead, io_uring submission/completion rings, and SQPOLL.",
+      "level5_criteria": "Construct a starvation/hang bug in edge-triggered epoll (partial read without `EAGAIN`) and explain where `io_uring` eliminates syscalls vs where kernel stack cost still dominates."
+    },
+    {
+      "id": "kernel-bypass",
+      "name": "Kernel bypass & busy polling",
+      "description": "User-space packet I/O (DPDK/Onload/ef_vi), zero-copy, dedicated core pinning, isolcpus, NUMA locality, and PCIe overhead.",
+      "level5_criteria": "Compare kernel bypass vs tuned `SO_BUSY_POLL`, quantify why cross-NUMA NIC DMA hurts tail latency, and identify failure modes when a busy-polling thread gets preempted."
+    },
+    {
+      "id": "tail-debugging",
+      "name": "Timestamping & tail-latency triage",
+      "description": "Hardware NIC timestamps (`SO_TIMESTAMPING`), PTP clock sync, packet captures without observer effect, and jitter attribution.",
+      "level5_criteria": "Given wire timestamps vs application receive timestamps, isolate whether a 50us spike occurred on the switch, NIC, kernel scheduler, or GC/application pause."
+    }
+  ]
+}

@@ -1,0 +1,300 @@
+"""Data models for the Socratic Tutor state tracker."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+LEVEL_LABELS: dict[int, str] = {
+    0: "unaware",
+    1: "heard of it",
+    2: "can follow along",
+    3: "can do with help",
+    4: "can do independently",
+    5: "can teach it / handle edge cases",
+}
+
+VALID_OUTCOMES = ("pass", "partial", "fail")
+VALID_MODES = ("exact", "open")
+VALID_OPEN_FLAWS = (
+    "factual_error",
+    "handwavy_mechanism",
+    "missed_counterevidence",
+    "miscalibrated",
+    "no_crux",
+)
+VALID_THESIS_STATUSES = ("active", "revised", "abandoned")
+VALID_KINDS = (
+    "recall",
+    "predict",
+    "explain",
+    "apply",
+    "flaw_find",
+    "connect",
+    "debug",
+    "edge_case",
+    "adversarial",
+    "teach_back",
+    "exercise",
+    "integrative",
+    "steelman",
+    "crux",
+    "source_critique",
+    "synthesis",
+)
+VALID_RECALL_MODES = ("unprompted", "prompted", "post_explanation")
+VALID_DEVIL_ADVOCATE = ("not_tested", "held", "caved")
+VALID_DIFFICULTIES = ("easier", "normal", "harder")
+VALID_PHASES = ("diagnostic", "teaching", "final_assessment", "completed")
+
+# Non-trivial kinds required for level 4 ("can do independently")
+APPLIED_KINDS = {
+    "predict",
+    "explain",
+    "apply",
+    "flaw_find",
+    "connect",
+    "debug",
+    "edge_case",
+    "adversarial",
+    "teach_back",
+    "exercise",
+    "integrative",
+    "steelman",
+    "crux",
+    "source_critique",
+    "synthesis",
+}
+
+OPEN_EVALUATIVE_KINDS = {
+    "steelman",
+    "crux",
+    "source_critique",
+    "synthesis",
+    "adversarial",
+    "flaw_find",
+}
+
+# Expanding spaced-review intervals (turns and calendar days)
+TURN_INTERVALS = [4, 7, 12, 20, 32]
+DAY_INTERVALS = [1, 3, 7, 14, 30]
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+@dataclass
+class CheckRecord:
+    id: str
+    turn: int
+    timestamp: str
+    subskill_id: str
+    phase: str
+    outcome: str  # pass | partial | fail
+    kind: str
+    recall: str  # unprompted | prompted | post_explanation
+    is_review: bool = False
+    devil_advocate: str = "not_tested"  # not_tested | held | caved
+    confidence: Optional[float] = None  # 0.0 - 1.0 optional calibration estimate
+    flaw: Optional[str] = None  # open-mode structured flaw tag
+    note: str = ""
+    level_before: int = 0
+    level_after: int = 0
+    auto_adjusted_recall: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "CheckRecord":
+        return cls(**data)
+
+
+@dataclass
+class Thesis:
+    id: str
+    subskill_id: str
+    claim: str
+    created_at: str
+    created_turn: int
+    updated_at: str
+    confidence: Optional[float] = None
+    crux: str = ""
+    status: str = "active"  # active | revised | abandoned
+    history: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Thesis":
+        return cls(**data)
+
+
+@dataclass
+class Misconception:
+    id: str
+    subskill_id: str
+    description: str
+    detected_at: str
+    detected_turn: int
+    status: str = "open"  # open | resolved
+    resolved_at: Optional[str] = None
+    resolved_turn: Optional[int] = None
+    resolution_note: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Misconception":
+        return cls(**data)
+
+
+@dataclass
+class Subskill:
+    id: str
+    name: str
+    branch: Optional[str] = None
+    description: str = ""
+    level: int = 0
+    diagnostic_level: Optional[int] = None
+    # Passing check IDs earned since the most recent level change
+    evidence_since_level: list[dict[str, Any]] = field(default_factory=list)
+    consecutive_failures: int = 0
+    just_explained_turn: Optional[int] = None
+    last_checked_turn: Optional[int] = None
+    last_checked_at: Optional[str] = None
+    last_reviewed_turn: Optional[int] = None
+    last_reviewed_at: Optional[str] = None
+    review_stage: int = 0  # index into TURN_INTERVALS / DAY_INTERVALS
+    lapses: int = 0
+    total_passes: int = 0
+    total_partials: int = 0
+    total_fails: int = 0
+    devil_advocate_held: int = 0
+    devil_advocate_caved: int = 0
+    notes: list[str] = field(default_factory=list)
+    level5_criteria: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Subskill":
+        return cls(**data)
+
+
+@dataclass
+class FinalAssessmentState:
+    active: bool = False
+    started_at: Optional[str] = None
+    attempt_number: int = 0
+    passed_subskills: list[str] = field(default_factory=list)
+    integrative_passed: bool = False
+    failed_subskills: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "FinalAssessmentState":
+        return cls(**data)
+
+
+@dataclass
+class Session:
+    slug: str
+    topic: str
+    created_at: str
+    updated_at: str
+    mode: str = "exact"  # exact | open
+    target_level: int = 4  # 4 = independent (default), 5 = full mastery
+    phase: str = "diagnostic"  # diagnostic | teaching | final_assessment | completed
+    difficulty: str = "normal"  # easier | normal | harder
+    turn: int = 0
+    active_branch: Optional[str] = None
+    branches: dict[str, str] = field(default_factory=dict)  # branch_id -> display name
+    current_focus: Optional[str] = None
+    last_stealth_review_turn: int = 0
+    subskills: list[Subskill] = field(default_factory=list)
+    diagnostic_log: list[dict[str, Any]] = field(default_factory=list)
+    checks: list[CheckRecord] = field(default_factory=list)
+    misconceptions: list[Misconception] = field(default_factory=list)
+    theses: list[Thesis] = field(default_factory=list)
+    overrides: list[dict[str, Any]] = field(default_factory=list)
+    final_assessment: FinalAssessmentState = field(default_factory=FinalAssessmentState)
+    covered_notes: list[str] = field(default_factory=list)
+    exercises: list[dict[str, Any]] = field(default_factory=list)
+
+    def get_subskill(self, subskill_id: str) -> Subskill:
+        for s in self.subskills:
+            if s.id == subskill_id:
+                return s
+        raise KeyError(f"Unknown subskill '{subskill_id}'. Available: {[s.id for s in self.subskills]}")
+
+    def active_subskills(self) -> list[Subskill]:
+        if self.active_branch:
+            return [s for s in self.subskills if s.branch == self.active_branch]
+        return list(self.subskills)
+
+    def overall_pct(self, scope: str = "active") -> int:
+        items = self.active_subskills() if scope == "active" else self.subskills
+        if not items:
+            return 0
+        return round(sum(s.level for s in items) / (len(items) * 5) * 100)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "slug": self.slug,
+            "topic": self.topic,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "mode": self.mode,
+            "target_level": self.target_level,
+            "phase": self.phase,
+            "difficulty": self.difficulty,
+            "turn": self.turn,
+            "active_branch": self.active_branch,
+            "branches": self.branches,
+            "current_focus": self.current_focus,
+            "last_stealth_review_turn": self.last_stealth_review_turn,
+            "subskills": [s.to_dict() for s in self.subskills],
+            "diagnostic_log": self.diagnostic_log,
+            "checks": [c.to_dict() for c in self.checks],
+            "misconceptions": [m.to_dict() for m in self.misconceptions],
+            "theses": [t.to_dict() for t in self.theses],
+            "overrides": self.overrides,
+            "final_assessment": self.final_assessment.to_dict(),
+            "covered_notes": self.covered_notes,
+            "exercises": self.exercises,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Session":
+        return cls(
+            slug=data["slug"],
+            topic=data["topic"],
+            created_at=data["created_at"],
+            updated_at=data["updated_at"],
+            mode=data.get("mode", "exact"),
+            target_level=data.get("target_level", 4),
+            phase=data.get("phase", "diagnostic"),
+            difficulty=data.get("difficulty", "normal"),
+            turn=data.get("turn", 0),
+            active_branch=data.get("active_branch"),
+            branches=data.get("branches", {}),
+            current_focus=data.get("current_focus"),
+            last_stealth_review_turn=data.get("last_stealth_review_turn", 0),
+            subskills=[Subskill.from_dict(s) for s in data.get("subskills", [])],
+            diagnostic_log=data.get("diagnostic_log", []),
+            checks=[CheckRecord.from_dict(c) for c in data.get("checks", [])],
+            misconceptions=[Misconception.from_dict(m) for m in data.get("misconceptions", [])],
+            theses=[Thesis.from_dict(t) for t in data.get("theses", [])],
+            overrides=data.get("overrides", []),
+            final_assessment=FinalAssessmentState.from_dict(data.get("final_assessment", {})),
+            covered_notes=data.get("covered_notes", []),
+            exercises=data.get("exercises", []),
+        )

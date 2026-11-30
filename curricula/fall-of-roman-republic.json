@@ -1,0 +1,43 @@
+{
+  "topic": "Fall of the Roman Republic",
+  "mode": "open",
+  "description": "Causal mechanics, institutional breakdown, and competing historiographical explanations from the Gracchi (133 BCE) to Augustus (27 BCE).",
+  "subskills": [
+    {
+      "id": "gracchi-norms",
+      "name": "Agrarian crisis & Gracchi norm-breaking",
+      "description": "Conquest wealth, Italian land concentration, Tiberius & Gaius Gracchus, tribunate vetoes, and the first political street violence.",
+      "level5_criteria": "Steelman both the populares case (land/manpower crisis requiring bypass of senatorial obstruction) and the optimates case (re-election & deposing a tribune broke the unwritten constitutional checks), and name what evidence separates them."
+    },
+    {
+      "id": "marius-client-armies",
+      "name": "Marius, recruitment & client armies",
+      "description": "Shift from property-qualified citizen levies to landless volunteers dependent on generals for retirement land grants.",
+      "level5_criteria": "Explain the principal-agent shift from Senate to commanding general AND engage the modern revisionist view that Marian reforms were gradual rather than a single 107 BCE decree."
+    },
+    {
+      "id": "sulla-precedent",
+      "name": "Sulla, marches on Rome & proscriptions",
+      "description": "Social War, Sulla's 88 and 82 BCE marches on Rome, dictatorship to 'restore' the Senate, and why institutional patches failed.",
+      "level5_criteria": "Explain the paradox of Sulla using unconstitutional military force to strengthen the Senate—and why his voluntary abdication still left the Republic permanently more fragile."
+    },
+    {
+      "id": "triumvirate-gridlock",
+      "name": "First Triumvirate & senatorial gridlock",
+      "description": "Pompey, Crassus, Caesar, Cato's obstructionism, extraordinary provincial commands, and how short-term vetoes forged rival coalitions.",
+      "level5_criteria": "Evaluate whether senatorial hardliners (Cato/Bibulus) rationally defended republican norms or triggered the exact coalition they feared, comparing counterfactuals."
+    },
+    {
+      "id": "caesar-structural-vs-agency",
+      "name": "Caesar, civil war & structure vs agency",
+      "description": "Rubicon crossing, immunity from prosecution, clementia, dictator perpetuo, and the Ides of March.",
+      "level5_criteria": "Weigh structural explanations (Gruen/Brunt: empire outgrew city-state institutions) against contingency/agency explanations (without Caesar's specific choices, could the Republic have muddled through?), stating a concrete crux."
+    },
+    {
+      "id": "augustan-settlement",
+      "name": "Augustus & why the Republic didn't return",
+      "description": "Second Triumvirate, Actium, principate constitutional facade (tribunician power + maius imperium), and elite/provincial exhaustion.",
+      "level5_criteria": "Explain why assassinating Caesar failed to restore the Republic while Augustus's legal fictions succeeded for centuries, accounting for both elite incentives and provincial administration."
+    }
+  ]
+}

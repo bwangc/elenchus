@@ -1,0 +1,783 @@
+"""Command-line interface for the Jane Street Socratic Tutor engine."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Optional
+
+from .curricula import list_curricula, load_curriculum_session
+from .exercises import create_exercise, run_exercise
+from .models import (
+    VALID_DEVIL_ADVOCATE,
+    VALID_DIFFICULTIES,
+    VALID_KINDS,
+    VALID_MODES,
+    VALID_OPEN_FLAWS,
+    VALID_OUTCOMES,
+    VALID_RECALL_MODES,
+    VALID_THESIS_STATUSES,
+    Session,
+    Subskill,
+    utc_now_iso,
+)
+from .renderer import (
+    export_save_block,
+    parse_save_block,
+    render_skill_map,
+    render_summary,
+    render_verbose_status,
+)
+from .report import generate_html_report
+from .rules import (
+    add_misconception,
+    add_thesis,
+    apply_diagnostic_placement,
+    apply_user_requested_override,
+    detect_mode,
+    next_action,
+    record_check,
+    record_diagnostic_question,
+    record_explanation,
+    resolve_misconception,
+    start_final_assessment,
+    update_thesis,
+)
+from .storage import SessionStore, sanitize_slug
+
+
+def _parse_kv(raw: str, sep: str = ":") -> tuple[str, str]:
+    if sep not in raw:
+        raise ValueError(f"Expected 'id{sep}Name' format, got {raw!r}.")
+    left, right = raw.split(sep, 1)
+    return left.strip(), right.strip()
+
+
+def _cmd_curricula(args: argparse.Namespace, store: SessionStore) -> int:
+    items = list_curricula(args.curricula_dir)
+    if not items:
+        print("No curricula found.")
+        return 0
+    for item in items:
+        branches = f" ({len(item['branches'])} branches)" if item["branches"] else ""
+        print(
+            f"  {item['id']:<30} [{item['mode']:<5}] {item['topic']} — "
+            f"{item['subskill_count']} subskills{branches}"
+        )
+        if item["description"]:
+            print(f"    {item['description']}")
+    return 0
+
+
+def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
+    slug = sanitize_slug(args.slug)
+    if store.exists(slug) and not args.overwrite:
+        print(f"Error: session '{slug}' already exists. Pass --overwrite or pick another slug.", file=sys.stderr)
+        return 1
+
+    mode_auto = args.mode == "auto"
+    if args.curriculum:
+        session = load_curriculum_session(
+            curriculum_id=args.curriculum,
+            slug=slug,
+            target_level=args.target,
+            mode=args.mode,
+            active_branch=args.active_branch,
+            curricula_dir=args.curricula_dir,
+        )
+    else:
+        if not args.topic:
+            print("Error: --topic is required unless --curriculum is provided.", file=sys.stderr)
+            return 1
+        if not args.subskill:
+            print("Error: provide at least one --subskill 'id:Name' (4-10 recommended).", file=sys.stderr)
+            return 1
+
+        branches: dict[str, str] = {}
+        for b_raw in args.branch or []:
+            bid, bname = _parse_kv(b_raw, ":")
+            branches[sanitize_slug(bid)] = bname
+
+        subskills: list[Subskill] = []
+        seen_ids: set[str] = set()
+        for s_raw in args.subskill:
+            left, name = _parse_kv(s_raw, ":")
+            branch: Optional[str] = None
+            if "/" in left:
+                b_part, sid_part = left.split("/", 1)
+                branch = sanitize_slug(b_part)
+                sid = sanitize_slug(sid_part)
+                if branch not in branches:
+                    branches[branch] = branch.replace("-", " ").title()
+            else:
+                sid = sanitize_slug(left)
+            if sid in seen_ids:
+                raise ValueError(f"Duplicate subskill id: {sid}")
+            seen_ids.add(sid)
+            subskills.append(Subskill(id=sid, name=name, branch=branch))
+
+        active_branch = args.active_branch
+        if branches and not active_branch:
+            active_branch = next(iter(branches.keys()))
+
+        resolved_mode = detect_mode(args.topic, [s.name for s in subskills]) if mode_auto else args.mode
+        now = utc_now_iso()
+        session = Session(
+            slug=slug,
+            topic=args.topic,
+            created_at=now,
+            updated_at=now,
+            mode=resolved_mode,
+            target_level=args.target,
+            phase="diagnostic",
+            difficulty="normal",
+            active_branch=active_branch,
+            branches=branches,
+            subskills=subskills,
+        )
+
+    path = store.save(
+        session,
+        event={"type": "init", "topic": session.topic, "mode": session.mode, "target_level": session.target_level},
+    )
+    other_mode = "exact" if session.mode == "open" else "open"
+    mode_note = f" (auto-detected; override via './tutor mode {session.slug} {other_mode}')" if mode_auto else ""
+    print(f"Initialized session '{session.slug}' ({session.topic}) -> {path}")
+    print(
+        f"Phase: diagnostic | Mode: {session.mode}{mode_note} | "
+        f"Target: {session.target_level}/5 | Subskills: {len(session.active_subskills())}"
+    )
+    print("Next: tell the user you will ask 3-5 diagnostic questions (one at a time, easy to hard) without teaching.")
+    return 0
+
+
+def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
+    sessions = store.list_sessions()
+    if not sessions:
+        print("No sessions yet. Run './tutor curricula' or './tutor init <slug> ...' to start.")
+        return 0
+    for s in sessions:
+        print(
+            f"  {s.slug:<28} {s.overall_pct():>3}%  "
+            f"[{s.phase:<16}]  mode={s.mode:<5}  target={s.target_level}/5  turns={s.turn:<3}  {s.topic}"
+        )
+    return 0
+
+
+def _cmd_map(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.verbose:
+        print(render_verbose_status(session))
+    else:
+        print(render_skill_map(session, include_legend=args.legend, all_branches=args.all_branches))
+    return 0
+
+
+def _cmd_next(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    plan = next_action(session)
+    if args.json:
+        print(json.dumps(plan, indent=2))
+    else:
+        tier = f", skepticism={plan['skepticism_tier']}" if plan.get("skepticism_tier") else ""
+        print(f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{tier})")
+        print(f"GUIDANCE: {plan['recommendation']}")
+        if plan.get("missing_for_next_level"):
+            print("MISSING FOR NEXT LEVEL:")
+            for item in plan["missing_for_next_level"]:
+                print(f"  - {item}")
+        if plan.get("open_misconceptions"):
+            print("OPEN MISCONCEPTIONS:")
+            for mc in plan["open_misconceptions"]:
+                print(f"  - [{mc['id']}] {mc['description']}")
+        if plan.get("active_theses"):
+            print("ACTIVE THESES:")
+            for th in plan["active_theses"]:
+                conf = f" ({int(th['confidence'] * 100)}%)" if th.get("confidence") is not None else ""
+                print(f"  - [{th['id']}]{conf} {th['claim']}")
+    return 0
+
+
+def _cmd_diagnostic_q(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    entry = record_diagnostic_question(
+        session=session,
+        subskill_id=args.subskill,
+        outcome=args.outcome,
+        summary=args.summary,
+        difficulty_band=args.band,
+    )
+    store.save(session, event={"type": "diagnostic_q", **entry})
+    print(
+        f"Logged diagnostic Q#{len(session.diagnostic_log)} on '{args.subskill}': "
+        f"outcome={args.outcome} ({args.band})"
+    )
+    plan = next_action(session)
+    print(f"NEXT: {plan['recommendation']}")
+    return 0
+
+
+def _cmd_place(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    placements: dict[str, int] = {}
+    for pair in args.levels:
+        sid, lvl_str = _parse_kv(pair, "=")
+        placements[sid] = int(lvl_str)
+
+    notes = apply_diagnostic_placement(session, placements=placements, focus_id=args.focus)
+    store.save(session, event={"type": "place", "placements": placements, "focus": session.current_focus})
+    for n in notes:
+        print(n)
+    print(render_skill_map(session, include_legend=True))
+    print(f"Proposed starting focus: {session.current_focus} (let the user override).")
+    return 0
+
+
+def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    res = record_check(
+        session=session,
+        subskill_id=args.subskill,
+        outcome=args.outcome,
+        kind=args.kind,
+        recall=args.recall,
+        is_review=args.review,
+        devil_advocate=args.devil_advocate,
+        confidence=args.confidence,
+        flaw=args.flaw,
+        note=args.note or "",
+    )
+    store.save(session, event={"type": "check", **res.check.to_dict()})
+
+    flaw_str = f" flaw={res.check.flaw}" if res.check.flaw else ""
+    print(
+        f"Check {res.check.id} logged [turn {res.check.turn}]: "
+        f"{res.check.subskill_id} outcome={res.check.outcome} kind={res.check.kind} "
+        f"recall={res.check.recall}{flaw_str} level={res.old_level}->{res.new_level}"
+    )
+    for g in res.guidance:
+        print(f"  * {g}")
+    if res.missing_for_next_level and res.new_level < 5:
+        print(f"  Remaining for level {res.new_level + 1}: " + "; ".join(res.missing_for_next_level))
+    if res.level_changed or res.phase_changed:
+        print("")
+        print(render_skill_map(session))
+    return 0
+
+
+def _cmd_explain(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    info = record_explanation(session, subskill_id=args.subskill, note=args.note or "", reason=args.reason)
+    store.save(session, event={"type": "explain", **info})
+    print(f"Logged explanation on '{args.subskill}' (turn {info['turn']}, reason={args.reason}).")
+    print(f"GUIDANCE: {info['guidance']}")
+    return 0
+
+
+def _cmd_focus(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    session.get_subskill(args.subskill)
+    session.current_focus = args.subskill
+    store.save(session, event={"type": "focus", "subskill_id": args.subskill})
+    print(render_skill_map(session))
+    return 0
+
+
+def _cmd_branch(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.branch not in session.branches:
+        raise ValueError(f"Unknown branch '{args.branch}'. Available: {list(session.branches.keys())}")
+    session.active_branch = args.branch
+    active = session.active_subskills()
+    already_diagnosed = any(s.diagnostic_level is not None for s in active)
+    if already_diagnosed:
+        session.phase = "teaching"
+        from .rules import select_default_focus
+
+        session.current_focus = select_default_focus(session)
+    else:
+        session.phase = "diagnostic"
+        session.current_focus = None
+    store.save(session, event={"type": "branch", "active_branch": args.branch, "phase": session.phase})
+    print(f"Switched active branch to '{args.branch}' ({session.branches[args.branch]}), phase={session.phase}.")
+    print(render_skill_map(session))
+    return 0
+
+
+def _cmd_difficulty(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.level not in VALID_DIFFICULTIES:
+        raise ValueError(f"Difficulty must be one of {VALID_DIFFICULTIES}.")
+    session.difficulty = args.level
+    store.save(session, event={"type": "difficulty", "difficulty": args.level})
+    print(f"Difficulty set to '{args.level}' for '{session.slug}'.")
+    return 0
+
+
+def _cmd_mode(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.mode not in VALID_MODES:
+        raise ValueError(f"Mode must be one of {VALID_MODES}.")
+    session.mode = args.mode
+    store.save(session, event={"type": "mode", "mode": args.mode})
+    print(f"Mode set to '{args.mode}' for '{session.slug}'.")
+    return 0
+
+
+def _cmd_thesis(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.th_action == "add":
+        th = add_thesis(
+            session,
+            subskill_id=args.subskill,
+            claim=args.claim,
+            confidence=args.confidence,
+            crux=args.crux or "",
+        )
+        store.save(session, event={"type": "thesis_add", **th.to_dict()})
+        conf = f" ({int(th.confidence * 100)}%)" if th.confidence is not None else ""
+        print(f"Logged thesis {th.id} on '{th.subskill_id}'{conf}: {th.claim}")
+    elif args.th_action == "update":
+        th = update_thesis(
+            session,
+            thesis_id=args.id,
+            claim=args.claim,
+            confidence=args.confidence,
+            crux=args.crux,
+            status=args.status,
+            note=args.note or "",
+        )
+        store.save(session, event={"type": "thesis_update", **th.to_dict()})
+        print(f"Updated thesis {th.id} ({th.status}): {th.claim}")
+    elif args.th_action == "list":
+        items = session.theses
+        if args.only_active:
+            items = [t for t in items if t.status == "active"]
+        if not items:
+            print("No theses recorded.")
+            return 0
+        for th in items:
+            conf = f" [{int(th.confidence * 100)}%]" if th.confidence is not None else ""
+            crux = f" | crux: {th.crux}" if th.crux else ""
+            print(f"  [{th.id}] ({th.status:<9}) {th.subskill_id}{conf}: {th.claim}{crux}")
+    return 0
+
+
+def _cmd_override(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.ovr_action == "list":
+        if not session.overrides:
+            print("No user-requested overrides recorded.")
+            return 0
+        for ovr in session.overrides:
+            target = f" ({ovr['subskill_id']})" if ovr.get("subskill_id") else ""
+            lvl = (
+                f" L{ovr['old_level']}->{ovr['new_level']}"
+                if "old_level" in ovr and "new_level" in ovr
+                else ""
+            )
+            print(f"  [{ovr['id']}] t{ovr['turn']} {ovr['action']}{target}{lvl}: {ovr['reason']}")
+        return 0
+
+    action_map = {
+        "level": "level",
+        "skip-review": "skip_review",
+        "pass-final": "pass_final",
+        "rule": "rule",
+    }
+    entry = apply_user_requested_override(
+        session=session,
+        action=action_map[args.ovr_action],
+        requested_by_user=args.approved_by_user,
+        reason=args.reason,
+        subskill_id=getattr(args, "subskill", None),
+        new_level=getattr(args, "level", None),
+        initiated_by="tutor_proposed" if args.proposed_by_tutor else "user",
+    )
+    store.save(session, event={"type": "override", **entry})
+    origin = "tutor-proposed, user-approved" if entry["initiated_by"] == "tutor_proposed" else "requested by user"
+    print(f"Override {entry['id']} applied ({entry['action']}, {origin}): {entry['reason']}")
+    if entry["action"] in ("level", "pass_final"):
+        print("")
+        print(render_skill_map(session))
+    return 0
+
+
+def _cmd_misconception(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.mc_action == "add":
+        mc = add_misconception(session, args.subskill, args.description)
+        store.save(session, event={"type": "misconception_add", **mc.to_dict()})
+        print(f"Logged misconception {mc.id} on '{mc.subskill_id}': {mc.description}")
+    elif args.mc_action == "resolve":
+        mc = resolve_misconception(session, args.id, note=args.note or "")
+        store.save(session, event={"type": "misconception_resolve", **mc.to_dict()})
+        print(f"Resolved misconception {mc.id} on '{mc.subskill_id}'.")
+    elif args.mc_action == "list":
+        items = session.misconceptions
+        if args.only_open:
+            items = [m for m in items if m.status == "open"]
+        if not items:
+            print("No misconceptions recorded.")
+            return 0
+        for mc in items:
+            print(f"  [{mc.id}] ({mc.status:<8}) {mc.subskill_id}: {mc.description}")
+    return 0
+
+
+def _cmd_final_start(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    fa = start_final_assessment(session, force=args.force)
+    store.save(session, event={"type": "final_start", "attempt": fa.attempt_number})
+    print(f"Started final mixed assessment (attempt #{fa.attempt_number}).")
+    print(render_skill_map(session))
+    plan = next_action(session)
+    print(f"NEXT: {plan['recommendation']}")
+    return 0
+
+
+def _cmd_summary(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    print(render_summary(session))
+    return 0
+
+
+def _cmd_save(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    print(export_save_block(session))
+    return 0
+
+
+def _cmd_resume(args: argparse.Namespace, store: SessionStore) -> int:
+    if args.file:
+        text = Path(args.file).read_text(encoding="utf-8")
+    else:
+        text = sys.stdin.read()
+    session = parse_save_block(text)
+    if args.slug:
+        session.slug = sanitize_slug(args.slug)
+    path = store.save(session, event={"type": "resume"})
+    print(f"Restored session '{session.slug}' ({session.topic}) -> {path}")
+    print(render_skill_map(session))
+    plan = next_action(session)
+    print(f"NEXT: {plan['recommendation']}")
+    return 0
+
+
+def _cmd_exercise(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.ex_action == "create":
+        rec = create_exercise(
+            session=session,
+            subskill_id=args.subskill,
+            name=args.name,
+            lang=args.lang,
+            prompt=args.prompt or "",
+            exercises_dir=args.exercises_dir,
+        )
+        store.save(session, event={"type": "exercise_create", "name": rec["name"], "subskill_id": args.subskill})
+        print(f"Created exercise '{rec['name']}' in {rec['dir']}")
+        print(f"  Starter : {rec['starter']}")
+        print(f"  Verifier: {rec['verifier']}")
+    elif args.ex_action == "run":
+        res = run_exercise(session, args.name, timeout_seconds=args.timeout, exercises_dir=args.exercises_dir)
+        store.save(
+            session,
+            event={"type": "exercise_run", "name": args.name, "passed": res["passed"], "exit_code": res["exit_code"]},
+        )
+        status = "PASSED" if res["passed"] else f"FAILED (exit {res['exit_code']})"
+        print(f"Exercise '{args.name}': {status}")
+        if res["stdout"]:
+            print("--- stdout ---")
+            print(res["stdout"].rstrip())
+        if res["stderr"]:
+            print("--- stderr ---")
+            print(res["stderr"].rstrip())
+        return 0 if res["passed"] else 2
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    out = Path(args.out) if args.out else (store.state_dir / f"{session.slug}-dashboard.html")
+    path = generate_html_report(session, out)
+    print(f"Generated mastery dashboard -> {path}")
+    return 0
+
+
+def _cmd_history(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    checks = session.checks[-args.limit :]
+    if not checks:
+        print("No check history yet.")
+        return 0
+    for c in checks:
+        rev = " [REVIEW]" if c.is_review else ""
+        da = f" [DA:{c.devil_advocate}]" if c.devil_advocate != "not_tested" else ""
+        conf = f" conf={int(c.confidence * 100)}%" if c.confidence is not None else ""
+        flaw = f" flaw={c.flaw}" if c.flaw else ""
+        lvl = f" L{c.level_before}->{c.level_after}" if c.level_before != c.level_after else f" L{c.level_after}"
+        print(f"  t{c.turn:<3} {c.subskill_id:<22} {c.outcome:<7} {c.kind:<12} ({c.recall}){rev}{da}{flaw}{conf}{lvl}")
+        if c.note:
+            print(f"       {c.note}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="tutor",
+        description="Jane Street Socratic Tutor — strict mastery tracker & spaced-review engine.",
+    )
+    p.add_argument("--state-dir", default=None, help="Override state directory (default: ./state)")
+    p.add_argument("--curricula-dir", default=None, help="Override curricula directory (default: ./curricula)")
+    p.add_argument("--exercises-dir", default=None, help="Override exercises directory (default: ./exercises)")
+
+    sub = p.add_subparsers(dest="command", required=True)
+
+    sp = sub.add_parser("curricula", help="List available Jane Street starter curricula")
+    sp.set_defaults(func=_cmd_curricula)
+
+    sp = sub.add_parser("init", help="Initialize a new Socratic tutoring session")
+    sp.add_argument("slug", help="Session slug (e.g. ocaml-gadts)")
+    sp.add_argument("--topic", help="Human-readable topic title")
+    sp.add_argument("--curriculum", help="Load subskill tree from curricula/<id>.json")
+    sp.add_argument("--target", type=int, choices=[4, 5], default=4, help="Target mastery level (default: 4)")
+    sp.add_argument(
+        "--mode",
+        choices=["auto", *VALID_MODES],
+        default="auto",
+        help="Evaluation mode: auto (default), exact (verifiable), or open (interpretive/contested)",
+    )
+    sp.add_argument("--branch", action="append", help="Branch definition 'id:Display Name' (repeatable)")
+    sp.add_argument("--active-branch", default=None, help="Initial active branch id")
+    sp.add_argument(
+        "--subskill",
+        action="append",
+        help="Subskill 'id:Display Name' or 'branch/id:Display Name' (repeatable)",
+    )
+    sp.add_argument("--overwrite", action="store_true", help="Overwrite an existing session")
+    sp.set_defaults(func=_cmd_init)
+
+    sp = sub.add_parser("list", help="List all tutoring sessions")
+    sp.set_defaults(func=_cmd_list)
+
+    sp = sub.add_parser("map", help="Render the SKILL.md ASCII skill map")
+    sp.add_argument("slug")
+    sp.add_argument("--legend", action="store_true", help="Include 0-5 level legend")
+    sp.add_argument("--all-branches", action="store_true", help="Show all branches in a 2-level tree")
+    sp.add_argument("--verbose", action="store_true", help="Show mentor-side evidence, misconceptions & due reviews")
+    sp.set_defaults(func=_cmd_map)
+
+    sp = sub.add_parser("next", help="Get the next recommended pedagogical action (mentor view)")
+    sp.add_argument("slug")
+    sp.add_argument("--json", action="store_true", help="Output structured JSON")
+    sp.set_defaults(func=_cmd_next)
+
+    sp = sub.add_parser("diagnostic-q", help="Log a diagnostic probe question")
+    sp.add_argument("slug")
+    sp.add_argument("subskill")
+    sp.add_argument("--outcome", required=True, choices=VALID_OUTCOMES)
+    sp.add_argument("--band", default="medium", choices=["easy", "medium", "hard", "edge-case"])
+    sp.add_argument("--summary", default="", help="Brief note of what the user knew/missed")
+    sp.set_defaults(func=_cmd_diagnostic_q)
+
+    sp = sub.add_parser("place", help="Apply diagnostic 0-5 placements and begin teaching")
+    sp.add_argument("slug")
+    sp.add_argument("levels", nargs="+", help="Assignments like subskill_id=2")
+    sp.add_argument("--focus", default=None, help="Override initial focus subskill")
+    sp.set_defaults(func=_cmd_place)
+
+    sp = sub.add_parser("check", help="Record an evaluated learner response & enforce promotion rules")
+    sp.add_argument("slug")
+    sp.add_argument("subskill")
+    sp.add_argument("--outcome", required=True, choices=VALID_OUTCOMES)
+    sp.add_argument("--kind", default="apply", choices=VALID_KINDS)
+    sp.add_argument("--recall", default="unprompted", choices=VALID_RECALL_MODES)
+    sp.add_argument("--review", action="store_true", help="Mark this check as an unannounced spaced review")
+    sp.add_argument("--devil-advocate", default="not_tested", choices=VALID_DEVIL_ADVOCATE)
+    sp.add_argument("--confidence", type=float, default=None, help="Optional learner confidence in [0.0, 1.0]")
+    sp.add_argument(
+        "--flaw",
+        default=None,
+        choices=VALID_OPEN_FLAWS,
+        help="Structured flaw tag for non-passes in 'open' mode (enforces anti-orthodoxy)",
+    )
+    sp.add_argument("--note", default="", help="What the learner actually demonstrated or missed")
+    sp.set_defaults(func=_cmd_check)
+
+    sp = sub.add_parser("explain", help="Log a direct explanation ('just tell me' or after 2-3 misses)")
+    sp.add_argument("slug")
+    sp.add_argument("subskill")
+    sp.add_argument(
+        "--reason",
+        default="after_failures",
+        choices=["user_override", "after_failures", "new_material"],
+    )
+    sp.add_argument("--note", default="", help="Brief summary of concept explained")
+    sp.set_defaults(func=_cmd_explain)
+
+    sp = sub.add_parser("focus", help="Set current focus subskill")
+    sp.add_argument("slug")
+    sp.add_argument("subskill")
+    sp.set_defaults(func=_cmd_focus)
+
+    sp = sub.add_parser("branch", help="Switch active branch in a 2-level topic tree")
+    sp.add_argument("slug")
+    sp.add_argument("branch")
+    sp.set_defaults(func=_cmd_branch)
+
+    sp = sub.add_parser("difficulty", help="Adjust session difficulty (easier|normal|harder)")
+    sp.add_argument("slug")
+    sp.add_argument("level", choices=VALID_DIFFICULTIES)
+    sp.set_defaults(func=_cmd_difficulty)
+
+    sp = sub.add_parser("mode", help="Switch evaluation mode (exact|open)")
+    sp.add_argument("slug")
+    sp.add_argument("mode", choices=VALID_MODES)
+    sp.set_defaults(func=_cmd_mode)
+
+    sp = sub.add_parser("thesis", help="Track learner theses, confidence, and falsifying cruxes (open mode)")
+    th_sub = sp.add_subparsers(dest="th_action", required=True)
+    th_add = th_sub.add_parser("add", help="Record a learner thesis/position")
+    th_add.add_argument("slug")
+    th_add.add_argument("subskill")
+    th_add.add_argument("claim")
+    th_add.add_argument("--confidence", type=float, default=None, help="Confidence in [0.0, 1.0]")
+    th_add.add_argument("--crux", default="", help="What evidence would change their mind")
+    th_upd = th_sub.add_parser("update", help="Update an existing thesis after new evidence")
+    th_upd.add_argument("slug")
+    th_upd.add_argument("id")
+    th_upd.add_argument("--claim", default=None)
+    th_upd.add_argument("--confidence", type=float, default=None)
+    th_upd.add_argument("--crux", default=None)
+    th_upd.add_argument("--status", default=None, choices=VALID_THESIS_STATUSES)
+    th_upd.add_argument("--note", default="", help="Reason for update")
+    th_ls = th_sub.add_parser("list", help="List recorded theses")
+    th_ls.add_argument("slug")
+    th_ls.add_argument("--only-active", action="store_true")
+    sp.set_defaults(func=_cmd_thesis)
+
+    sp = sub.add_parser(
+        "override",
+        help="Judgment-call rule override (requires explicit user request or approval)",
+    )
+    ovr_sub = sp.add_subparsers(dest="ovr_action", required=True)
+
+    def _add_override_flags(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--approved-by-user",
+            "--requested-by-user",
+            dest="approved_by_user",
+            action="store_true",
+            help="Confirm the user explicitly requested or approved this override",
+        )
+        p.add_argument(
+            "--proposed-by-tutor",
+            action="store_true",
+            help="Mark that the tutor proposed this override and the user approved it",
+        )
+        p.add_argument("--reason", required=True, help="Why the override was requested/approved")
+
+    ovr_lvl = ovr_sub.add_parser("level", help="Override a subskill's 0-5 level by judgment call")
+    ovr_lvl.add_argument("slug")
+    ovr_lvl.add_argument("subskill")
+    ovr_lvl.add_argument("level", type=int, choices=range(0, 6))
+    _add_override_flags(ovr_lvl)
+
+    ovr_skip = ovr_sub.add_parser("skip-review", help="Defer a due spaced review with user approval")
+    ovr_skip.add_argument("slug")
+    ovr_skip.add_argument("subskill")
+    _add_override_flags(ovr_skip)
+
+    ovr_fin = ovr_sub.add_parser("pass-final", help="Complete active scope by judgment call with user approval")
+    ovr_fin.add_argument("slug")
+    _add_override_flags(ovr_fin)
+
+    ovr_rule = ovr_sub.add_parser("rule", help="Log a general user-approved judgment-call override")
+    ovr_rule.add_argument("slug")
+    ovr_rule.add_argument("--subskill", default=None)
+    _add_override_flags(ovr_rule)
+
+    ovr_ls = ovr_sub.add_parser("list", help="List logged overrides")
+    ovr_ls.add_argument("slug")
+    sp.set_defaults(func=_cmd_override)
+
+    sp = sub.add_parser("misconception", help="Track and resolve learner misconceptions")
+    mc_sub = sp.add_subparsers(dest="mc_action", required=True)
+    mc_add = mc_sub.add_parser("add", help="Record a newly detected misconception")
+    mc_add.add_argument("slug")
+    mc_add.add_argument("subskill")
+    mc_add.add_argument("description")
+    mc_res = mc_sub.add_parser("resolve", help="Mark a misconception resolved after verified check")
+    mc_res.add_argument("slug")
+    mc_res.add_argument("id")
+    mc_res.add_argument("--note", default="")
+    mc_ls = mc_sub.add_parser("list", help="List misconceptions")
+    mc_ls.add_argument("slug")
+    mc_ls.add_argument("--only-open", action="store_true")
+    sp.set_defaults(func=_cmd_misconception)
+
+    sp = sub.add_parser("final-start", help="Launch final mixed assessment once all subskills reach target")
+    sp.add_argument("slug")
+    sp.add_argument("--force", action="store_true", help="Override target-level gate (not recommended)")
+    sp.set_defaults(func=_cmd_final_start)
+
+    sp = sub.add_parser("summary", help="Show weakest areas, misconceptions, and calibration summary")
+    sp.add_argument("slug")
+    sp.set_defaults(func=_cmd_summary)
+
+    sp = sub.add_parser("save", help="Emit compact SKILL.md 'save state' block")
+    sp.add_argument("slug")
+    sp.set_defaults(func=_cmd_save)
+
+    sp = sub.add_parser("resume", help="Restore a session from a pasted 'save state' block")
+    sp.add_argument("--file", default=None, help="Read save block from file instead of stdin")
+    sp.add_argument("--slug", default=None, help="Optional override slug")
+    sp.set_defaults(func=_cmd_resume)
+
+    sp = sub.add_parser("exercise", help="Scaffold or verify practical runnable exercises")
+    ex_sub = sp.add_subparsers(dest="ex_action", required=True)
+    ex_c = ex_sub.add_parser("create", help="Create a runnable exercise directory")
+    ex_c.add_argument("slug")
+    ex_c.add_argument("subskill")
+    ex_c.add_argument("name")
+    ex_c.add_argument(
+        "--lang",
+        default="python",
+        choices=["python", "sh", "sql", "c", "ocaml", "txt", "essay", "debrief"],
+    )
+    ex_c.add_argument("--prompt", default="")
+    ex_r = ex_sub.add_parser("run", help="Run the exercise verifier and capture actual output")
+    ex_r.add_argument("slug")
+    ex_r.add_argument("name")
+    ex_r.add_argument("--timeout", type=int, default=15)
+    sp.set_defaults(func=_cmd_exercise)
+
+    sp = sub.add_parser("report", help="Generate self-contained HTML mastery & calibration dashboard")
+    sp.add_argument("slug")
+    sp.add_argument("--out", default=None, help="Output HTML file path")
+    sp.set_defaults(func=_cmd_report)
+
+    sp = sub.add_parser("history", help="Show recent check history")
+    sp.add_argument("slug")
+    sp.add_argument("--limit", type=int, default=20)
+    sp.set_defaults(func=_cmd_history)
+
+    return p
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    store = SessionStore(state_dir=args.state_dir)
+    try:
+        return args.func(args, store)
+    except (FileNotFoundError, KeyError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

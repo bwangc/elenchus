@@ -1,0 +1,42 @@
+{
+  "topic": "Modern CPU Architecture & Lock-Free Concurrency",
+  "description": "Mechanical sympathy for low-latency systems: caches, coherence, pipelines, memory models, and lock-free synchronization.",
+  "subskills": [
+    {
+      "id": "cache-hierarchy",
+      "name": "Cache hierarchy & line geometry",
+      "description": "L1/L2/L3 latency, 64B cache lines, set-associativity, conflict misses, spatial locality, and hardware prefetching.",
+      "level5_criteria": "Diagnose a power-of-two stride slowdown caused by cache set thrashing and design an AoS-to-SoA layout transformation with accurate latency estimates."
+    },
+    {
+      "id": "mesi-false-sharing",
+      "name": "MESI coherence & false sharing",
+      "description": "Modified/Exclusive/Shared/Invalid states, RFO traffic, store buffers, invalidation queues, and false sharing across cores.",
+      "level5_criteria": "Trace the exact cache-line state transitions when two cores increment adjacent 8-byte counters, and explain why padding fixes false sharing while hurting single-threaded working-set density."
+    },
+    {
+      "id": "pipeline-branch",
+      "name": "Pipelining, OoO & branch prediction",
+      "description": "Superscalar execution, ROB, dependency chains, branch misprediction penalties, and branchless vs predictable branches.",
+      "level5_criteria": "Explain when a branchless `cmov` is SLOWER than a branch (long data dependency chain vs highly predictable branch) and analyze throughput vs latency bottlenecks."
+    },
+    {
+      "id": "memory-ordering",
+      "name": "Memory models & acquire/release",
+      "description": "x86-TSO vs ARM weak ordering, store-load reordering, acquire/release pairs, relaxed atomics, and seq_cst costs.",
+      "level5_criteria": "Construct a store-buffering litmus test that fails on x86 without `mfence` / `seq_cst`, and prove why acquire-release is sufficient for SPSC ring buffers but insufficient for Dekker's algorithm."
+    },
+    {
+      "id": "lock-free-aba",
+      "name": "Lock-free algorithms & reclamation",
+      "description": "CAS loops, wait-free vs lock-free progress guarantees, ABA problem, tagged pointers, epoch-based reclamation, and hazard pointers.",
+      "level5_criteria": "Construct a concrete interleaving that triggers ABA corruption in a Treiber stack and explain why naive `free()` in lock-free readers causes use-after-free even with atomic CAS."
+    },
+    {
+      "id": "microbenchmarking",
+      "name": "Latency measurement & benchmark traps",
+      "description": "rdtsc serialization, tail latency (p99/p99.9) vs mean, coordinated omission, dead-code elimination, and CPU frequency scaling.",
+      "level5_criteria": "Spot at least three subtle flaws in a naive C/Python latency benchmark (e.g., unserialized rdtsc, compiler hoisting, coordinated omission) and propose an exact fix."
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "topic": "Options Pricing & Market Microstructure",
+  "description": "No-arbitrage derivatives intuition, dynamic hedging P&L, volatility surfaces, order books, and market-making economics.",
+  "branches": {
+    "options": "Options Pricing & Hedging",
+    "microstructure": "Market Microstructure & Quoting"
+  },
+  "subskills": [
+    {
+      "id": "put-call-parity",
+      "branch": "options",
+      "name": "Put-call parity & no-arb bounds",
+      "description": "Synthetic forwards, dividends/borrow/rates effects, American early-exercise boundaries, and box/conversion/reversal arbs.",
+      "level5_criteria": "Explain exactly when an American call on a non-dividend stock vs an American put should be exercised early, and price the impact of hard-to-borrow stock on synthetic forward & put-call parity."
+    },
+    {
+      "id": "delta-gamma-theta",
+      "branch": "options",
+      "name": "Delta-gamma hedging & gamma/theta P&L",
+      "description": "Realized vs implied volatility P&L equation, discrete hedging variance, path dependence, and gamma scalping mechanics.",
+      "level5_criteria": "Derive daily delta-hedged P&L ~ 0.5 * Gamma * (dS^2 - sigma_imp^2 S^2 dt), explain why realized vol != implied vol alone isn't enough if gamma moves away from spot, and analyze hedging frequency trade-offs."
+    },
+    {
+      "id": "vol-surface",
+      "branch": "options",
+      "name": "Vol surface, skew, vega & pin risk",
+      "description": "Skew/smile drivers, sticky-strike vs sticky-delta, vanna/volga intuition, calendar spreads, and expiration pin risk.",
+      "level5_criteria": "Explain how sticky-strike vs sticky-delta changes effective delta in a skewed market, and describe the P&L risk of being short ATM options minutes before expiry (pin risk)."
+    },
+    {
+      "id": "lob-mechanics",
+      "branch": "microstructure",
+      "name": "Limit order books & queue priority",
+      "description": "Price-time vs pro-rata matching, queue position value, order types (IOC/FOK/post-only/iceberg), and maker-taker fees.",
+      "level5_criteria": "Quantify the value of front-of-queue vs back-of-queue at the BBO and explain how maker-taker vs inverted fee venues distort displayed spreads and queue dynamics."
+    },
+    {
+      "id": "adverse-selection",
+      "branch": "microstructure",
+      "name": "Adverse selection & toxic flow",
+      "description": "Glosten-Milgrom intuition, informed vs uninformed flow, markouts, latency arbitrage, and stale-quote pickoff.",
+      "level5_criteria": "Compute break-even half-spread given probability of informed flow and jump size, and distinguish genuine alpha from adverse selection using post-trade markout curves."
+    },
+    {
+      "id": "inventory-quoting",
+      "branch": "microstructure",
+      "name": "Inventory risk & optimal quoting",
+      "description": "Reservation price skewing, spread widening vs midpoint shifting (Avellaneda-Stoikov intuition), and cross-asset hedging.",
+      "level5_criteria": "Explain why a long-inventory market maker lowers BOTH bid and ask (skewing reservation price) rather than only lowering the ask, and analyze how inventory risk scales with horizon and volatility."
+    }
+  ]
+}
