@@ -64,6 +64,12 @@ Before replying to a learner's answer:
      [--review] [--devil-advocate held|caved|not_tested] [--confidence 0.8] \
      --note "concise evidence of what they actually demonstrated or missed"
    ```
+   - **2+ checks is a minimum floor, NOT an auto-promotion**: `./tutor check` tracks the
+     hard floor (`>= 2` independent passes, `>= 1` unprompted, L4/L5 gates) and reports
+     `PROMOTION ELIGIBLE` once it is met. Only pass `--promote` (or run
+     `./tutor promote <slug> <subskill> --reason "..."`) when you judge the learner has
+     genuinely demonstrated that level across the subskill—if 2 passes only covered one
+     narrow slice of a broader subskill, keep probing!
    - A vague or partially correct answer is **`partial`**, never `pass`. Do not attribute any
      insight the learner did not actually express.
    - **In `open` mode (history, philosophy, policy, strategy, life)**:

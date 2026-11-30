@@ -38,6 +38,7 @@ from .rules import (
     apply_user_requested_override,
     detect_mode,
     next_action,
+    promote_subskill,
     record_check,
     record_diagnostic_question,
     record_explanation,
@@ -248,6 +249,7 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
         confidence=args.confidence,
         flaw=args.flaw,
         note=args.note or "",
+        promote=args.promote,
     )
     store.save(session, event={"type": "check", **res.check.to_dict()})
 
@@ -264,6 +266,17 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
     if res.level_changed or res.phase_changed:
         print("")
         print(render_skill_map(session))
+    return 0
+
+
+def _cmd_promote(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    info = promote_subskill(session, subskill_id=args.subskill, reason=args.reason or "")
+    store.save(session, event={"type": "promote", **info})
+    for g in info["guidance"]:
+        print(f"  * {g}")
+    print("")
+    print(render_skill_map(session))
     return 0
 
 
@@ -604,8 +617,19 @@ def build_parser() -> argparse.ArgumentParser:
         choices=VALID_OPEN_FLAWS,
         help="Structured flaw tag for non-passes in 'open' mode (enforces anti-orthodoxy)",
     )
+    sp.add_argument(
+        "--promote",
+        action="store_true",
+        help="Promote subskill by +1 if the minimum floor is met and tutor judges promotion warranted",
+    )
     sp.add_argument("--note", default="", help="What the learner actually demonstrated or missed")
     sp.set_defaults(func=_cmd_check)
+
+    sp = sub.add_parser("promote", help="Promote a subskill by +1 once minimum floor is met and tutor judges it warranted")
+    sp.add_argument("slug")
+    sp.add_argument("subskill")
+    sp.add_argument("--reason", default="", help="Why the learner has genuinely earned the next level")
+    sp.set_defaults(func=_cmd_promote)
 
     sp = sub.add_parser("explain", help="Log a direct explanation ('just tell me' or after 2-3 misses)")
     sp.add_argument("slug")

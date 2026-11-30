@@ -36,7 +36,9 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
   [--devil-advocate not_tested|held|caved] \
   [--confidence 0.85] \
   [--flaw factual_error|handwavy_mechanism|missed_counterevidence|miscalibrated|no_crux] \
+  [--promote] \
   --note "what they actually showed"
+./tutor promote <slug> <subskill> --reason "..."      # Promote +1 once minimum floor is met AND tutor judges it warranted
 ./tutor explain <slug> <subskill> --reason after_failures|user_override|new_material --note "..."
 ./tutor focus <slug> <subskill>                       # Override current focus
 ./tutor branch <slug> <branch_id>                     # Switch branch in a 2-level topic tree

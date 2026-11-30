@@ -404,6 +404,52 @@ def record_explanation(
     }
 
 
+def promote_subskill(session: Session, subskill_id: str, reason: str = "") -> dict[str, Any]:
+    """Promote a subskill by +1 ONLY if the strict SKILL.md minimum floor is satisfied (tutor judgment call)."""
+    if session.phase == "diagnostic":
+        raise ValueError("Cannot promote during diagnostic phase; use 'place' first.")
+    sub = session.get_subskill(subskill_id)
+    if sub.level >= 5:
+        raise ValueError(f"Subskill '{sub.id}' is already at maximum level 5/5.")
+
+    missing = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
+    if missing:
+        raise ValueError(
+            f"Cannot promote '{sub.id}' from {sub.level} -> {sub.level + 1}: "
+            f"minimum floor not met ({'; '.join(missing)})."
+        )
+
+    old_level = sub.level
+    sub.level += 1
+    sub.evidence_since_level = []
+    sub.review_stage = max(sub.review_stage, 1 if sub.level >= 3 else 0)
+    note_txt = reason.strip() or "Demonstrated mastery for this level across independent checks"
+    sub.notes.append(f"[turn {session.turn} promoted {old_level}->{sub.level}]: {note_txt}")
+
+    guidance = [
+        f"LEVEL UP: '{sub.id}' promoted {old_level} -> {sub.level} "
+        f"({LEVEL_LABELS[sub.level]}). Render updated ASCII skill map!"
+    ]
+    if sub.id == session.current_focus and sub.level >= session.target_level:
+        next_focus = select_default_focus(session)
+        session.current_focus = next_focus
+        if next_focus is None:
+            guidance.append(
+                f"ALL ACTIVE SUBSKILLS REACHED TARGET ({session.target_level}/5)! "
+                "Run 'final-start' to launch the final mixed assessment."
+            )
+        else:
+            guidance.append(f"Auto-advanced focus to '{next_focus}'.")
+
+    return {
+        "subskill_id": sub.id,
+        "old_level": old_level,
+        "new_level": sub.level,
+        "reason": note_txt,
+        "guidance": guidance,
+    }
+
+
 def record_check(
     session: Session,
     subskill_id: str,
@@ -415,6 +461,7 @@ def record_check(
     confidence: Optional[float] = None,
     flaw: Optional[str] = None,
     note: str = "",
+    promote: bool = False,
 ) -> CheckResult:
     """Log an evaluated user response and strictly enforce SKILL.md level rules."""
     if session.phase == "diagnostic":
@@ -587,24 +634,23 @@ def record_check(
                     if sub.level < 5:
                         missing = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
                         if not missing:
-                            sub.level += 1
-                            sub.evidence_since_level = []
-                            sub.review_stage = max(sub.review_stage, 1 if sub.level >= 3 else 0)
+                            if promote:
+                                promo = promote_subskill(session, sub.id, reason=note)
+                                guidance.extend(promo["guidance"])
+                            else:
+                                guidance.append(
+                                    f"PROMOTION ELIGIBLE ({sub.level} -> {sub.level + 1}, "
+                                    f"{LEVEL_LABELS[sub.level + 1]}): minimum floor met "
+                                    f"({len(sub.evidence_since_level)} checks). Run './tutor promote "
+                                    f"{session.slug} {sub.id} --reason \"...\"' ONLY if you judge the learner "
+                                    f"has genuinely demonstrated '{LEVEL_LABELS[sub.level + 1]}' across this "
+                                    "subskill — otherwise keep probing."
+                                )
+                        elif promote:
                             guidance.append(
-                                f"LEVEL UP: '{sub.id}' promoted {old_level} -> {sub.level} "
-                                f"({LEVEL_LABELS[sub.level]}). Render updated ASCII skill map!"
+                                f"PROMOTION BLOCKED: minimum floor not yet met for level {sub.level + 1} "
+                                f"({'; '.join(missing)})."
                             )
-                            # Advance focus if current focus reached target
-                            if sub.id == session.current_focus and sub.level >= session.target_level:
-                                next_focus = select_default_focus(session)
-                                session.current_focus = next_focus
-                                if next_focus is None:
-                                    guidance.append(
-                                        f"ALL ACTIVE SUBSKILLS REACHED TARGET ({session.target_level}/5)! "
-                                        "Run 'final-start' to launch the final mixed assessment."
-                                    )
-                                else:
-                                    guidance.append(f"Auto-advanced focus to '{next_focus}'.")
             elif outcome == "partial":
                 sub.consecutive_failures += 1
                 guidance.append(
@@ -631,7 +677,7 @@ def record_check(
                         "then immediately re-test the same idea from a different angle."
                     )
 
-    # Also check promotion after a passing review in teaching phase if level < 5
+    # Also check promotion eligibility after a passing review in teaching phase if level < 5
     if (
         session.phase != "final_assessment"
         and is_review
@@ -639,12 +685,20 @@ def record_check(
         and devil_advocate != "caved"
         and sub.level < 5
     ):
-        if not missing_promotion_requirements(sub, session.target_level, mode=session.mode):
-            sub.level += 1
-            sub.evidence_since_level = []
+        missing_rev = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
+        if not missing_rev:
+            if promote:
+                promo = promote_subskill(session, sub.id, reason=note or "Promoted after passing spaced review")
+                guidance.extend(promo["guidance"])
+            else:
+                guidance.append(
+                    f"PROMOTION ELIGIBLE via spaced review ({sub.level} -> {sub.level + 1}): "
+                    f"run './tutor promote {session.slug} {sub.id} --reason \"...\"' if you judge it warranted."
+                )
+        elif promote:
             guidance.append(
-                f"LEVEL UP via spaced review: '{sub.id}' promoted {old_level} -> {sub.level} "
-                f"({LEVEL_LABELS[sub.level]}). Render updated ASCII skill map!"
+                f"PROMOTION BLOCKED: minimum floor not yet met for level {sub.level + 1} "
+                f"({'; '.join(missing_rev)})."
             )
 
     if session.mode == "open" and outcome in ("fail", "partial") and flaw is None:
@@ -1181,9 +1235,17 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
                 "normal": "Prefer predict-outcome, explain-why, flaw-finding, or practical exercise.",
                 "harder": "Use an edge-case, adversarial, multi-step transfer, or runnable code/math exercise.",
             }[session.difficulty]
+        missing_txt = (
+            f"Missing for level {min(5, sub.level + 1)}: {'; '.join(missing)}."
+            if missing
+            else (
+                f"Minimum floor met for level {min(5, sub.level + 1)} ({LEVEL_LABELS[min(5, sub.level + 1)]}); "
+                "either keep probing untested parts of this subskill or run 'promote' if genuinely earned."
+            )
+        )
         move = (
             f"Focus on '{sub.id}' ({sub.name}, {sub.level}/{session.target_level}). "
-            f"Missing for level {min(5, sub.level + 1)}: {'; '.join(missing)}. {style_hint}"
+            f"{missing_txt} {style_hint}"
         )
 
     if session.mode == "open":

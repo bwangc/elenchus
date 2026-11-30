@@ -141,6 +141,16 @@ class TestTutorCLI(unittest.TestCase):
             "Defended why eta-expansion restores polymorphism",
         )
         self.assertEqual(code, 0)
+        self.assertIn("PROMOTION ELIGIBLE", out)
+
+        code, out, _ = self.run_cli(
+            "promote",
+            "ocaml",
+            "value-restriction",
+            "--reason",
+            "Demonstrated soundness bug and eta-expansion unprompted",
+        )
+        self.assertEqual(code, 0)
         self.assertIn("LEVEL UP", out)
 
         # Verify JSON next output

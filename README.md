@@ -50,10 +50,14 @@ Anytime during a session, use the `SKILL.md` commands:
 
 ## Rules Enforced Programmatically by `./tutor`
 
-1. **No grade inflation**: Raising a subskill requires `>= 2` independent passing checks since
-   the last level change, at least `1` unprompted recall check, and no caving under devil's
-   advocate. Level 4 requires applied demonstration; Level 5 requires **both** an
-   `edge_case`/`adversarial` pass **and** a `teach_back` pass.
+1. **Strict minimum floor + tutor judgment (no auto-inflation)**: Raising a subskill requires
+   `>= 2` independent passing checks since the last level change, at least `1` unprompted
+   recall check, and no caving under devil's advocate—and that `2+` is only the **minimum
+   floor**, never an automatic rubber stamp. The tutor explicitly calls `./tutor promote`
+   (or `--promote`) only when the learner has genuinely demonstrated the next level across
+   the subskill (and the CLI blocks premature promotions below the floor). Level 4 requires
+   applied demonstration; Level 5 requires **both** an `edge_case`/`adversarial` (or
+   `source_critique` on consensus topics) pass **and** a `teach_back` pass.
 2. **Anti-parroting guard**: After `./tutor explain` (whether from `"just tell me"` or after
    2–3 failed attempts), an immediate follow-up check within 2 turns is automatically
    downgraded to `post_explanation` so parroting an explanation never earns unprompted credit.

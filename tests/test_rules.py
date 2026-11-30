@@ -16,6 +16,7 @@ from tutor_engine.rules import (
     detect_mode,
     due_reviews,
     next_action,
+    promote_subskill,
     record_check,
     record_diagnostic_question,
     record_explanation,
@@ -59,16 +60,24 @@ class TestSocraticRules(unittest.TestCase):
         s = make_session()
         apply_diagnostic_placement(s, {"s1": 2, "s2": 4, "s3": 4}, focus_id="s1")
 
-        # Two prompted passes must NOT promote
-        r1 = record_check(s, "s1", outcome="pass", kind="apply", recall="prompted")
+        # Two prompted passes must NOT promote even when tutor passes promote=True
+        r1 = record_check(s, "s1", outcome="pass", kind="apply", recall="prompted", promote=True)
         self.assertFalse(r1.level_changed)
-        r2 = record_check(s, "s1", outcome="pass", kind="apply", recall="prompted")
+        r2 = record_check(s, "s1", outcome="pass", kind="apply", recall="prompted", promote=True)
         self.assertFalse(r2.level_changed)
         self.assertEqual(s.get_subskill("s1").level, 2)
+        with self.assertRaises(ValueError):
+            promote_subskill(s, "s1", reason="too early")
 
-        # Adding 1 unprompted pass now meets >=2 independent + >=1 unprompted -> promotes 2 -> 3
+        # Adding 1 unprompted pass WITHOUT promote=True marks eligible but does NOT auto-promote!
         r3 = record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted")
-        self.assertTrue(r3.level_changed)
+        self.assertFalse(r3.level_changed)
+        self.assertTrue(any("PROMOTION ELIGIBLE" in g for g in r3.guidance))
+        self.assertEqual(s.get_subskill("s1").level, 2)
+
+        # Explicit tutor judgment call now promotes 2 -> 3
+        promo = promote_subskill(s, "s1", reason="Demonstrated full level-3 capability across subskill")
+        self.assertEqual(promo["new_level"], 3)
         self.assertEqual(s.get_subskill("s1").level, 3)
 
     def test_partial_is_never_a_pass_and_caving_under_da_blocks_promotion(self) -> None:
@@ -101,8 +110,8 @@ class TestSocraticRules(unittest.TestCase):
         self.assertTrue(r2.check.auto_adjusted_recall)
         self.assertEqual(s.get_subskill("s1").level, 2)
 
-        # Turn 3 after explanation -> now genuine unprompted recall allowed -> promotes!
-        r3 = record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted")
+        # Turn 3 after explanation -> now genuine unprompted recall allowed -> promotes when tutor judges ready!
+        r3 = record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted", promote=True)
         self.assertFalse(r3.check.auto_adjusted_recall)
         self.assertTrue(r3.level_changed)
         self.assertEqual(s.get_subskill("s1").level, 3)
@@ -111,17 +120,17 @@ class TestSocraticRules(unittest.TestCase):
         s = make_session(target_level=5)
         apply_diagnostic_placement(s, {"s1": 4, "s2": 5, "s3": 5}, focus_id="s1")
 
-        # Two normal apply passes must NOT reach level 5
-        record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted")
-        record_check(s, "s1", outcome="pass", kind="predict", recall="unprompted")
+        # Two normal apply passes must NOT reach level 5 even with promote=True
+        record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted", promote=True)
+        record_check(s, "s1", outcome="pass", kind="predict", recall="unprompted", promote=True)
         self.assertEqual(s.get_subskill("s1").level, 4)
 
         # Edge case pass alone is still missing teach_back
-        record_check(s, "s1", outcome="pass", kind="edge_case", recall="unprompted")
+        record_check(s, "s1", outcome="pass", kind="edge_case", recall="unprompted", promote=True)
         self.assertEqual(s.get_subskill("s1").level, 4)
 
         # Adding teach_back unlocks 5/5!
-        r_teach = record_check(s, "s1", outcome="pass", kind="teach_back", recall="unprompted")
+        r_teach = record_check(s, "s1", outcome="pass", kind="teach_back", recall="unprompted", promote=True)
         self.assertTrue(r_teach.level_changed)
         self.assertEqual(s.get_subskill("s1").level, 5)
 
@@ -165,7 +174,7 @@ class TestSocraticRules(unittest.TestCase):
 
         # Promote s3 to 4
         record_check(s, "s3", outcome="pass", kind="predict", recall="unprompted")
-        record_check(s, "s3", outcome="pass", kind="apply", recall="unprompted")
+        record_check(s, "s3", outcome="pass", kind="apply", recall="unprompted", promote=True)
         self.assertEqual(s.get_subskill("s3").level, 4)
         self.assertEqual(next_action(s)["action"], "START_FINAL_ASSESSMENT")
 
@@ -181,7 +190,7 @@ class TestSocraticRules(unittest.TestCase):
 
         # Re-earn s2 to 4
         record_check(s, "s2", outcome="pass", kind="flaw_find", recall="unprompted")
-        record_check(s, "s2", outcome="pass", kind="apply", recall="unprompted")
+        record_check(s, "s2", outcome="pass", kind="apply", recall="unprompted", promote=True)
         self.assertEqual(s.get_subskill("s2").level, 4)
 
         # Restart final assessment and pass every subskill + integrative problem
@@ -273,10 +282,10 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(len(th.history), 1)
         self.assertAlmostEqual(th.confidence or 0.0, 0.6)
 
-        # Open mode Level 5 unlocked via steelman + crux
+        # Open mode Level 5 unlocked via steelman + crux + explicit promote
         record_check(s, "s1", outcome="pass", kind="steelman", recall="unprompted")
         self.assertEqual(s.get_subskill("s1").level, 4)
-        r_l5 = record_check(s, "s1", outcome="pass", kind="crux", recall="unprompted")
+        r_l5 = record_check(s, "s1", outcome="pass", kind="crux", recall="unprompted", promote=True)
         self.assertTrue(r_l5.level_changed)
         self.assertEqual(s.get_subskill("s1").level, 5)
 
@@ -303,7 +312,7 @@ class TestSocraticRules(unittest.TestCase):
         # On overwhelming-consensus topics, source_critique + teach_back reaches L5 without fake both-sidesism
         record_check(s, "s1", outcome="pass", kind="source_critique", recall="unprompted")
         self.assertEqual(s.get_subskill("s1").level, 4)
-        r = record_check(s, "s1", outcome="pass", kind="teach_back", recall="unprompted")
+        r = record_check(s, "s1", outcome="pass", kind="teach_back", recall="unprompted", promote=True)
         self.assertTrue(r.level_changed)
         self.assertEqual(s.get_subskill("s1").level, 5)
 
