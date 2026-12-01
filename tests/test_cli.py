@@ -400,6 +400,16 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("Layer 0 (foundations):", out)
         self.assertIn("Summary:", out)
 
+        # Interactive HTML knowledge graph widget export
+        graph_html_path = self.state_dir / "rome-graph.html"
+        code, out, _ = self.run_cli("graph", "rome", "--html", str(graph_html_path))
+        self.assertEqual(code, 0)
+        graph_html = graph_html_path.read_text(encoding="utf-8")
+        self.assertIn("L0 · Root", graph_html)
+        self.assertIn("Advanced Display (FIRe)", graph_html)
+        self.assertIn("contextmenu", graph_html)
+        self.assertIn("republican-constitution", graph_html)
+
         # Attempting to add a cycle on existing DAG fails cleanly
         code, _, err = self.run_cli("prereq", "add", "rome", "republican-constitution", "gracchi-norms")
         self.assertEqual(code, 1)

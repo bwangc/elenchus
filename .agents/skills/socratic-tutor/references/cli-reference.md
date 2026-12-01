@@ -71,6 +71,7 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ./tutor map <slug> [--all-branches]                   # Exact SKILL.md ASCII map (user-facing)
 ./tutor map <slug> --verbose                          # Internal mentor view (evidence, due reviews, calibration)
 ./tutor graph <slug> [--all-branches]                 # Mentor knowledge graph (layers, prereqs, frontier status)
+./tutor graph <slug> --html <path|->                  # Generate interactive HTML card-DAG widget (right-click for FIRe)
 ./tutor final-start <slug>                            # Unlock final mixed assessment (requires all active >= target)
 ./tutor summary <slug>                                # Final map + weakest/most-fragile areas + calibration
 ./tutor report <slug>                                 # Generate self-contained HTML dashboard in state/

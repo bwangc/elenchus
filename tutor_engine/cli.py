@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from .exercises import create_exercise, run_exercise
+from .graph_widget import render_interactive_graph_html
 from .models import (
     VALID_DEVIL_ADVOCATE,
     VALID_DIFFICULTIES,
@@ -169,6 +170,16 @@ def _cmd_map(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
+    if args.html:
+        html_doc = render_interactive_graph_html(session)
+        if args.html == "-":
+            print(html_doc)
+        else:
+            out = Path(args.html)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(html_doc, encoding="utf-8")
+            print(f"Generated interactive knowledge graph -> {out}")
+        return 0
     print(render_knowledge_graph(session, all_branches=args.all_branches))
     return 0
 
@@ -661,9 +672,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--verbose", action="store_true", help="Show mentor-side evidence, misconceptions & due reviews")
     sp.set_defaults(func=_cmd_map)
 
-    sp = sub.add_parser("graph", help="Render mentor knowledge graph, topological layers, and frontier status")
+    sp = sub.add_parser("graph", help="Render knowledge graph (ASCII or interactive HTML widget)")
     sp.add_argument("slug")
-    sp.add_argument("--all-branches", action="store_true", help="Show all branches in the DAG")
+    sp.add_argument("--all-branches", action="store_true", help="Show all branches in ASCII DAG")
+    sp.add_argument(
+        "--html",
+        default=None,
+        help="Write interactive HTML knowledge graph to path (or '-' for stdout)",
+    )
     sp.set_defaults(func=_cmd_graph)
 
     sp = sub.add_parser("next", help="Get the next recommended pedagogical action (mentor view)")

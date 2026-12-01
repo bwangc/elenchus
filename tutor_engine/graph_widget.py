@@ -1,0 +1,694 @@
+"""Interactive Antigravity-themed SVG knowledge graph widget generator for any Session DAG."""
+
+from __future__ import annotations
+
+import json
+import textwrap
+from typing import Any
+
+from .graph import (
+    encompassing_weights_for,
+    frontier_classification,
+    topological_layers,
+)
+from .models import Session, Subskill
+from .rules import _topic_learning_speed
+
+CHART_VARS = [
+    "var(--chart-1)",
+    "var(--chart-2)",
+    "var(--chart-3)",
+    "var(--chart-4)",
+    "var(--chart-5)",
+    "var(--chart-6)",
+]
+
+
+def _split_two_lines(name: str, line1_max: int = 13, line2_max: int = 16) -> tuple[str, str]:
+    """Split a subskill name cleanly onto 1 or 2 compact card lines with room for the level badge."""
+    clean = " ".join(name.strip().split())
+    if len(clean) <= line1_max:
+        return clean, ""
+    wrapped = textwrap.wrap(clean, width=line1_max, break_long_words=False)
+    if len(wrapped) == 1:
+        return wrapped[0], ""
+    line1 = wrapped[0]
+    rest = " ".join(wrapped[1:])
+    if len(rest) > line2_max:
+        rest = rest[: line2_max - 1].rstrip(" ,&-") + "…"
+    return line1, rest
+
+
+def _short_branch_label(index: int, branch_name: str) -> str:
+    """Create a concise branch filter pill label like 'B1 Electrostatics'."""
+    head = branch_name.split(",")[0].split("&")[0].strip()
+    words = head.split()
+    compact = " ".join(words[:2]) if words else branch_name
+    if len(compact) > 16:
+        compact = words[0][:15]
+    return f"B{index + 1} {compact}"
+
+
+def build_graph_payload(session: Session) -> dict[str, Any]:
+    """Compute auto-laid-out DAG coordinates, branch metadata, and node telemetry for any Session."""
+    layers = topological_layers(session, scope="all")
+    statuses = frontier_classification(session, scope="all")
+    by_id = {s.id: s for s in session.subskills}
+
+    # Build branch metadata
+    branch_ids = list(session.branches.keys()) if session.branches else []
+    for s in session.subskills:
+        if s.branch and s.branch not in branch_ids:
+            branch_ids.append(s.branch)
+
+    branches_out: list[dict[str, Any]] = []
+    if branch_ids:
+        for idx, bid in enumerate(branch_ids):
+            bname = session.branches.get(bid, bid.replace("-", " ").title())
+            branches_out.append(
+                {
+                    "id": bid,
+                    "short": _short_branch_label(idx, bname),
+                    "name": f"B{idx + 1} · {bname}",
+                    "color": CHART_VARS[idx % len(CHART_VARS)],
+                }
+            )
+    else:
+        branches_out.append(
+            {
+                "id": "_all",
+                "short": session.topic[:18],
+                "name": session.topic,
+                "color": CHART_VARS[0],
+            }
+        )
+
+    # Auto-layout rows across topological layers using barycenter ordering to reduce crossings
+    max_layer_size = max((len(layer) for layer in layers), default=1)
+    row_of: dict[str, float] = {}
+    col_of: dict[str, int] = {}
+
+    for col_idx, layer in enumerate(layers):
+        if col_idx == 0:
+            ordered = list(layer)
+        else:
+            def _bary(sub: Subskill) -> tuple[float, int]:
+                parent_rows = [row_of[p] for p in sub.prereqs if p in row_of]
+                avg = sum(parent_rows) / len(parent_rows) if parent_rows else (max_layer_size - 1) / 2.0
+                return (avg, layer.index(sub))
+
+            ordered = sorted(layer, key=_bary)
+
+        n = len(ordered)
+        if n == 1:
+            # Center singletons vertically (or align with parent average if close)
+            only = ordered[0]
+            parent_rows = [row_of[p] for p in only.prereqs if p in row_of]
+            row_of[only.id] = (
+                sum(parent_rows) / len(parent_rows)
+                if parent_rows
+                else (max_layer_size - 1) / 2.0
+            )
+            col_of[only.id] = col_idx
+        else:
+            span = max(max_layer_size - 1, n - 1)
+            for i, sub in enumerate(ordered):
+                if n == max_layer_size:
+                    row_of[sub.id] = float(i)
+                else:
+                    # Spread evenly within the vertical span
+                    row_of[sub.id] = round((i + 0.5) * (span + 1) / n - 0.5, 2)
+                col_of[sub.id] = col_idx
+
+    nodes_out: list[dict[str, Any]] = []
+    for sub in session.subskills:
+        l1, l2 = _split_two_lines(sub.name)
+        enc_explicit = {k: round(float(v), 2) for k, v in sub.encompasses.items() if k in by_id}
+        enc_effective = encompassing_weights_for(session, sub.id)
+        facets_list = [[fid, fid in sub.covered_facets] for fid in sub.facets]
+        nodes_out.append(
+            {
+                "id": sub.id,
+                "name": sub.name,
+                "label": l1,
+                "label2": l2,
+                "branch": sub.branch or "_all",
+                "level": sub.level,
+                "status": statuses.get(sub.id, "locked"),
+                "focus": (sub.id == session.current_focus and session.phase == "teaching"),
+                "col": col_of.get(sub.id, 0),
+                "row": row_of.get(sub.id, 0.0),
+                "prereqs": [p for p in sub.prereqs if p in by_id],
+                "encompasses": enc_explicit,
+                "effective_encompasses": enc_effective,
+                "credit": round(sub.implicit_review_credit, 2),
+                "penalty": round(sub.upward_penalty, 2),
+                "speed": _topic_learning_speed(sub),
+                "facets": facets_list,
+            }
+        )
+
+    default_branch = session.active_branch if (session.active_branch and len(branch_ids) > 1) else "all"
+    default_pin = session.current_focus or (nodes_out[0]["id"] if nodes_out else "")
+
+    return {
+        "topic": session.topic,
+        "slug": session.slug,
+        "target_level": session.target_level,
+        "num_layers": len(layers),
+        "max_rows": max_layer_size,
+        "default_branch": default_branch,
+        "default_pin": default_pin,
+        "has_branches": len(branch_ids) > 1,
+        "branches": branches_out,
+        "nodes": nodes_out,
+    }
+
+
+def render_interactive_graph_html(session: Session) -> str:
+    """Render a self-contained, theme-adaptive interactive HTML knowledge graph for any Session."""
+    payload = build_graph_payload(session)
+    payload_json = json.dumps(payload, ensure_ascii=False)
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Knowledge Graph — {session.topic}</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .node-group {{ cursor: pointer; transition: opacity 150ms ease; }}
+    .edge-path {{ transition: opacity 150ms ease, stroke-width 150ms ease; fill: none; }}
+    .pill-btn[data-active="true"] {{
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }}
+    @keyframes pulseBorder {{
+      0%, 100% {{ stroke-opacity: 1; }}
+      50% {{ stroke-opacity: 0.38; }}
+    }}
+    .focus-ring {{ animation: pulseBorder 2.2s ease-in-out infinite; }}
+    #ctx-menu {{
+      position: fixed;
+      z-index: 50;
+      min-width: 215px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+    }}
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
+  <div id="graph-shell" class="py-1.5 space-y-2 min-w-0">
+
+    <!-- Top Bar: Branch Filter Pills + Live Progress Readout (Right-click anywhere for Advanced Display) -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)] text-xs">
+      <div id="branch-filters" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap min-w-0"></div>
+      <div class="flex items-center gap-2.5 shrink-0 font-mono tabular-nums text-[var(--muted-foreground)]">
+        <span id="adv-indicator" class="hidden px-1.5 py-0.5 rounded border border-[var(--card-border)] bg-[var(--card)] text-[var(--warning)]">FIRe</span>
+        <span id="overall-readout"></span>
+      </div>
+    </div>
+
+    <!-- Layered Card-DAG SVG -->
+    <div class="w-full overflow-x-auto">
+      <svg id="dag" class="w-full h-auto block select-none" role="img" aria-label="Knowledge Graph"></svg>
+    </div>
+
+    <!-- Interactive Inspector Bar -->
+    <div id="inspector" class="pt-2 border-t border-[var(--card-border)] space-y-1.5 text-xs">
+      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="insp-dot" class="inline-block w-2 h-2 rounded-full shrink-0"></span>
+          <span id="insp-title" class="font-semibold text-[var(--foreground)]"></span>
+          <span id="insp-badge" class="px-1.5 py-0.5 rounded font-mono text-xs"></span>
+        </div>
+        <div id="insp-metrics" class="font-mono tabular-nums text-[var(--muted-foreground)]"></div>
+      </div>
+      <div id="insp-adv" class="hidden flex-wrap items-center justify-between gap-2 text-xs">
+        <div id="insp-facets" class="flex flex-wrap items-center gap-1.5"></div>
+        <div id="insp-fire" class="font-mono text-[var(--muted-foreground)]"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right-Click Context Menu -->
+  <div id="ctx-menu" class="hidden rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-xs text-[var(--foreground)]">
+    <button id="ctx-toggle-adv" class="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[var(--secondary)] flex items-center justify-between gap-3">
+      <span>Advanced Display (FIRe)</span>
+      <span id="ctx-adv-check" class="font-mono text-[var(--muted-foreground)]">OFF</span>
+    </button>
+    <button id="ctx-reset-pin" class="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[var(--secondary)] text-[var(--muted-foreground)]">
+      Reset selection to focus
+    </button>
+  </div>
+
+  <script>
+    const DATA = {payload_json};
+    const BRANCH_MAP = Object.fromEntries(DATA.branches.map(b => [b.id, b]));
+    const NODES = DATA.nodes;
+    const byId = Object.fromEntries(NODES.map(n => [n.id, n]));
+    const childrenOf = Object.fromEntries(NODES.map(n => [n.id, []]));
+    NODES.forEach(n => n.prereqs.forEach(p => {{ if (childrenOf[p]) childrenOf[p].push(n.id); }}));
+
+    function getAncestors(id) {{
+      const seen = new Set();
+      const q = [...(byId[id]?.prereqs || [])];
+      while (q.length) {{
+        const cur = q.shift();
+        if (seen.has(cur) || !byId[cur]) continue;
+        seen.add(cur);
+        byId[cur].prereqs.forEach(p => q.push(p));
+      }}
+      return seen;
+    }}
+
+    function getDescendants(id) {{
+      const seen = new Set();
+      const q = [...(childrenOf[id] || [])];
+      while (q.length) {{
+        const cur = q.shift();
+        if (seen.has(cur) || !byId[cur]) continue;
+        seen.add(cur);
+        (childrenOf[cur] || []).forEach(c => q.push(c));
+      }}
+      return seen;
+    }}
+
+    const NODE_W = 148;
+    const NODE_H = 56;
+    const COL_GAP = 26;
+    const PAD_X = 14;
+    const ROW_STEP = 72;
+    const TOP_PAD = 32;
+
+    const numCols = Math.max(1, DATA.num_layers);
+    const maxRowVal = Math.max(0, ...NODES.map(n => n.row));
+    const SVG_W = Math.max(540, PAD_X * 2 + numCols * NODE_W + (numCols - 1) * COL_GAP);
+    const SVG_H = Math.max(150, Math.round(TOP_PAD + maxRowVal * ROW_STEP + NODE_H + 22));
+    const COL_X = Array.from({{ length: numCols }}, (_, i) => PAD_X + i * (NODE_W + COL_GAP));
+    const ROW_Y = r => TOP_PAD + r * ROW_STEP;
+
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.getElementById('dag');
+    svg.setAttribute('viewBox', `0 0 ${{SVG_W}} ${{SVG_H}}`);
+    svg.style.minWidth = `${{Math.min(SVG_W, Math.max(520, numCols * 116))}}px`;
+
+    function el(tag, attrs = {{}}, text = null) {{
+      const node = document.createElementNS(svgNS, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      if (text !== null) node.textContent = text;
+      return node;
+    }}
+
+    let activeBranch = DATA.default_branch;
+    let advancedMode = false;
+    let pinnedId = DATA.default_pin;
+    let hoverId = null;
+
+    let edgeElements = [];
+    let nodeElements = {{}};
+
+    function buildBranchFilters() {{
+      const container = document.getElementById('branch-filters');
+      container.innerHTML = '';
+      if (!DATA.has_branches) {{
+        const title = document.createElement('span');
+        title.className = 'font-semibold text-[var(--foreground)]';
+        title.textContent = DATA.topic;
+        container.appendChild(title);
+        return;
+      }}
+
+      const mkBtn = (id, label, colorDot) => {{
+        const btn = document.createElement('button');
+        btn.dataset.branch = id;
+        btn.dataset.active = String(activeBranch === id);
+        btn.className = 'pill-btn px-2 py-0.5 rounded-md border border-[var(--card-border)] bg-[var(--card)] text-[var(--muted-foreground)] font-medium flex items-center gap-1.5';
+        if (colorDot) {{
+          const dot = document.createElement('span');
+          dot.className = 'inline-block w-2 h-2 rounded-full';
+          dot.style.background = colorDot;
+          btn.appendChild(dot);
+        }}
+        const txt = document.createElement('span');
+        txt.textContent = label;
+        btn.appendChild(txt);
+        btn.addEventListener('click', () => {{
+          activeBranch = id;
+          document.querySelectorAll('#branch-filters .pill-btn').forEach(b => {{
+            b.dataset.active = String(b.dataset.branch === activeBranch);
+          }});
+          renderVisualState();
+        }});
+        return btn;
+      }};
+
+      container.appendChild(mkBtn('all', `All (${{NODES.length}})`, null));
+      DATA.branches.forEach(b => container.appendChild(mkBtn(b.id, b.short, b.color)));
+    }}
+
+    function buildGraph() {{
+      svg.innerHTML = '';
+      edgeElements = [];
+      nodeElements = {{}};
+
+      const defs = el('defs');
+      const mkMarker = (id, color) => {{
+        const m = el('marker', {{ id, viewBox: '0 0 10 10', refX: '8.5', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' }});
+        m.appendChild(el('path', {{ d: 'M 0 1.5 L 9 5 L 0 8.5 z', fill: color }}));
+        return m;
+      }};
+      defs.appendChild(mkMarker('arrow-muted', 'var(--muted-foreground)'));
+      defs.appendChild(mkMarker('arrow-fire', 'var(--warning)'));
+      defs.appendChild(mkMarker('arrow-anc', 'var(--success)'));
+      defs.appendChild(mkMarker('arrow-desc', 'var(--primary)'));
+      svg.appendChild(defs);
+
+      // L0 · Root, L1, L2... column headers
+      for (let c = 0; c < COL_X.length; c++) {{
+        const title = c === 0 ? 'L0 · Root' : `L${{c}}`;
+        svg.appendChild(el('text', {{
+          x: COL_X[c] + NODE_W / 2,
+          y: 15,
+          'text-anchor': 'middle',
+          'font-size': '12',
+          fill: 'var(--muted-foreground)',
+          'font-weight': '500',
+        }}, title));
+      }}
+
+      const edgesGroup = el('g');
+      svg.appendChild(edgesGroup);
+
+      NODES.forEach(target => {{
+        target.prereqs.forEach(pid => {{
+          const src = byId[pid];
+          if (!src) return;
+          const x1 = COL_X[src.col] + NODE_W;
+          const y1 = ROW_Y(src.row) + NODE_H / 2;
+          const x2 = COL_X[target.col];
+          const y2 = ROW_Y(target.row) + NODE_H / 2;
+
+          let d;
+          if (target.col - src.col > 2) {{
+            const bottomY = SVG_H - 6;
+            d = `M ${{x1}} ${{y1 + 14}} C ${{x1 + 110}} ${{bottomY}}, ${{x2 - 140}} ${{bottomY}}, ${{x2}} ${{y2 + 10}}`;
+          }} else {{
+            const dx = Math.max(24, (x2 - x1) * 0.5);
+            d = `M ${{x1}} ${{y1}} C ${{x1 + dx}} ${{y1}}, ${{x2 - dx}} ${{y2}}, ${{x2}} ${{y2}}`;
+          }}
+
+          const explicitW = target.encompasses[pid];
+          const isHighFire = explicitW !== undefined && explicitW >= 0.7;
+          const isZeroFire = explicitW !== undefined && explicitW === 0;
+          const path = el('path', {{ d, class: 'edge-path' }});
+          edgesGroup.appendChild(path);
+
+          let badge = null;
+          if (isHighFire || isZeroFire) {{
+            const mx = (x1 + x2) / 2;
+            const my = (y1 + y2) / 2 - 8;
+            const col = isZeroFire ? 'var(--muted-foreground)' : 'var(--warning)';
+            const label = isZeroFire ? '0' : explicitW.toFixed(2).replace(/^0/, '');
+            badge = el('g');
+            badge.appendChild(el('rect', {{
+              x: mx - 17, y: my - 9, width: 34, height: 15, rx: 4,
+              fill: 'var(--card)', stroke: col, 'stroke-width': '1',
+            }}));
+            badge.appendChild(el('text', {{
+              x: mx, y: my + 2.5, 'text-anchor': 'middle', 'font-size': '12',
+              fill: col, 'font-weight': '600',
+            }}, label));
+            edgesGroup.appendChild(badge);
+          }}
+
+          edgeElements.push({{ srcId: pid, dstId: target.id, path, badge, isHighFire, isZeroFire }});
+        }});
+      }});
+
+      const nodesGroup = el('g');
+      svg.appendChild(nodesGroup);
+
+      NODES.forEach(n => {{
+        const x = COL_X[n.col];
+        const y = ROW_Y(n.row);
+        const bColor = (BRANCH_MAP[n.branch] || DATA.branches[0]).color;
+        const fanout = getDescendants(n.id).size;
+        const g = el('g', {{ class: 'node-group', transform: `translate(${{x}}, ${{y}})` }});
+
+        const strokeColor = n.focus
+          ? 'var(--primary)'
+          : (n.status === 'mastered' || n.status === 'frontier' ? 'var(--success)' : 'var(--card-border)');
+        const strokeW = n.focus ? '2.2' : (n.status === 'frontier' || n.status === 'mastered' ? '1.6' : '1.1');
+
+        if (n.focus) {{
+          g.appendChild(el('rect', {{
+            x: -3, y: -3, width: NODE_W + 6, height: NODE_H + 6, rx: 10,
+            fill: 'none', stroke: 'var(--primary)', 'stroke-width': '1.5', class: 'focus-ring',
+          }}));
+        }}
+
+        g.appendChild(el('rect', {{
+          x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 8,
+          fill: 'var(--card)', stroke: strokeColor, 'stroke-width': strokeW,
+        }}));
+
+        g.appendChild(el('rect', {{
+          x: 0, y: 0, width: 5, height: NODE_H, rx: 2,
+          fill: bColor,
+        }}));
+
+        const lblWeight = (n.focus || n.status === 'frontier' || n.status === 'mastered') ? '600' : '500';
+        g.appendChild(el('text', {{
+          x: 11, y: n.label2 ? 18 : 26, 'font-size': '12', 'font-weight': lblWeight, fill: 'var(--foreground)',
+        }}, n.label));
+        if (n.label2) {{
+          g.appendChild(el('text', {{
+            x: 11, y: 33, 'font-size': '12', 'font-weight': lblWeight, fill: 'var(--foreground)',
+          }}, n.label2));
+        }}
+
+        const lvlColor = n.level >= 3 ? 'var(--success)' : (n.focus ? 'var(--primary)' : 'var(--muted-foreground)');
+        g.appendChild(el('text', {{
+          x: NODE_W - 8, y: 18, 'text-anchor': 'end', 'font-size': '12',
+          'font-weight': '600', fill: lvlColor,
+        }}, `${{n.level}}/5`));
+
+        let advTag = null;
+        if (fanout >= 3 || n.penalty > 0 || n.credit > 0) {{
+          const tagTxt = n.penalty > 0 ? `!${{n.penalty.toFixed(1)}}` : (n.credit > 0 ? `+${{n.credit.toFixed(1)}}` : `×${{fanout}}`);
+          const tagCol = n.penalty > 0 ? 'var(--error)' : (n.credit > 0 ? 'var(--warning)' : 'var(--muted-foreground)');
+          advTag = el('text', {{
+            x: NODE_W - 8, y: 33, 'text-anchor': 'end', 'font-size': '12',
+            'font-weight': n.penalty > 0 || n.credit > 0 ? '600' : '500', fill: tagCol,
+          }}, tagTxt);
+          g.appendChild(advTag);
+        }}
+
+        // 5-pip discrete mastery bar
+        const pipStart = 11;
+        const pipGap = 3;
+        const pipW = (NODE_W - 20 - pipGap * 4) / 5;
+        for (let i = 0; i < 5; i++) {{
+          const lit = i < n.level;
+          g.appendChild(el('rect', {{
+            x: pipStart + i * (pipW + pipGap),
+            y: NODE_H - 11,
+            width: pipW,
+            height: 4.5,
+            rx: 1.5,
+            fill: lit ? (n.level >= 3 ? 'var(--success)' : bColor) : 'var(--card-border)',
+          }}));
+        }}
+
+        g.addEventListener('mouseenter', () => {{ hoverId = n.id; renderVisualState(); }});
+        g.addEventListener('click', (ev) => {{
+          ev.stopPropagation();
+          pinnedId = (pinnedId === n.id) ? DATA.default_pin : n.id;
+          renderVisualState();
+        }});
+
+        nodesGroup.appendChild(g);
+        nodeElements[n.id] = {{ g, advTag, node: n }};
+      }});
+    }}
+
+    function updateInspector(id) {{
+      const n = byId[id];
+      if (!n) return;
+      const anc = getAncestors(id);
+      const desc = getDescendants(id);
+      const branch = BRANCH_MAP[n.branch] || DATA.branches[0];
+
+      document.getElementById('insp-dot').style.background = branch.color;
+      document.getElementById('insp-title').textContent = DATA.has_branches ? `${{n.name}} · ${{branch.name}}` : n.name;
+
+      const badge = document.getElementById('insp-badge');
+      if (n.focus) {{
+        badge.textContent = 'FOCUS';
+        badge.style.background = 'var(--primary)';
+        badge.style.color = 'var(--primary-foreground)';
+      }} else if (n.status === 'mastered') {{
+        badge.textContent = 'MASTERED';
+        badge.style.background = 'var(--card)';
+        badge.style.color = 'var(--success)';
+      }} else if (n.status === 'frontier') {{
+        badge.textContent = 'FRONTIER';
+        badge.style.background = 'var(--card)';
+        badge.style.color = 'var(--success)';
+      }} else {{
+        badge.textContent = 'LOCKED';
+        badge.style.background = 'var(--card)';
+        badge.style.color = 'var(--muted-foreground)';
+      }}
+
+      const metrics = document.getElementById('insp-metrics');
+      if (advancedMode) {{
+        metrics.textContent = `L${{n.level}}/5  ·  prereqs: ${{anc.size}}  ·  core fan-out: ×${{desc.size}}  ·  speed: ${{n.speed.toFixed(2)}}x`;
+      }} else {{
+        metrics.textContent = `L${{n.level}}/5  ·  ${{anc.size}} prereq${{anc.size === 1 ? '' : 's'}}  ·  unlocks ${{desc.size}}`;
+      }}
+
+      const advRow = document.getElementById('insp-adv');
+      if (advancedMode) {{
+        advRow.classList.remove('hidden');
+        advRow.classList.add('flex');
+
+        const facetsEl = document.getElementById('insp-facets');
+        if (n.facets.length) {{
+          facetsEl.innerHTML = n.facets.map(([fname, done]) =>
+            `<span class="px-1.5 py-0.5 rounded border border-[var(--card-border)] bg-[var(--card)] font-mono ${{done ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'}}">${{done ? '✓' : '○'}} ${{fname}}</span>`
+          ).join('');
+        }} else {{
+          facetsEl.innerHTML = `<span class="text-[var(--muted-foreground)] font-mono">No facets tagged yet</span>`;
+        }}
+
+        const firePairs = Object.entries(n.encompasses).map(([k, w]) => `${{k}} (${{w}})`).join(', ');
+        const penTxt = n.penalty > 0 ? `  ·  penalty: ${{n.penalty.toFixed(2)}}` : '';
+        document.getElementById('insp-fire').textContent =
+          `FIRe credit: ${{n.credit.toFixed(2)}}${{penTxt}}${{firePairs ? `  ·  encompasses: ${{firePairs}}` : (n.prereqs.length ? '  ·  encompasses: default 0.50' : '')}}`;
+      }} else {{
+        advRow.classList.add('hidden');
+        advRow.classList.remove('flex');
+      }}
+    }}
+
+    function renderVisualState() {{
+      const targetId = hoverId || pinnedId;
+      const anc = targetId ? getAncestors(targetId) : new Set();
+      const desc = targetId ? getDescendants(targetId) : new Set();
+
+      const scoped = activeBranch === 'all' ? NODES : NODES.filter(n => n.branch === activeBranch);
+      const pct = scoped.length ? Math.round(scoped.reduce((s, n) => s + n.level, 0) / (scoped.length * 5) * 100) : 0;
+      const scopeLbl = activeBranch === 'all' ? 'Course' : (BRANCH_MAP[activeBranch]?.short.split(' ')[0] || 'Branch');
+      document.getElementById('overall-readout').textContent = `${{scopeLbl}}: ${{pct}}%`;
+
+      const advInd = document.getElementById('adv-indicator');
+      if (advancedMode) advInd.classList.remove('hidden');
+      else advInd.classList.add('hidden');
+
+      NODES.forEach(n => {{
+        const {{ g, advTag }} = nodeElements[n.id];
+        if (advTag) advTag.style.display = advancedMode ? 'block' : 'none';
+
+        const branchMatch = activeBranch === 'all' || n.branch === activeBranch;
+        if (!branchMatch) {{
+          g.style.opacity = (hoverId && (n.id === hoverId || anc.has(n.id) || desc.has(n.id))) ? '0.78' : '0.18';
+          return;
+        }}
+        if (!hoverId && activeBranch !== 'all') {{
+          g.style.opacity = '1';
+        }} else if (n.id === targetId || anc.has(n.id) || desc.has(n.id)) {{
+          g.style.opacity = '1';
+        }} else {{
+          g.style.opacity = '0.32';
+        }}
+      }});
+
+      edgeElements.forEach(e => {{
+        const srcInBranch = activeBranch === 'all' || byId[e.srcId].branch === activeBranch;
+        const dstInBranch = activeBranch === 'all' || byId[e.dstId].branch === activeBranch;
+        const branchMatch = srcInBranch && dstInBranch;
+        const branchTouch = srcInBranch || dstInBranch;
+
+        const isAncEdge = targetId && (anc.has(e.srcId) && (anc.has(e.dstId) || e.dstId === targetId));
+        const isDescEdge = targetId && ((e.srcId === targetId || desc.has(e.srcId)) && desc.has(e.dstId));
+        const showFire = advancedMode && e.isHighFire;
+
+        if (e.badge) e.badge.style.display = advancedMode ? 'block' : 'none';
+
+        if (!branchTouch && !(hoverId && (isAncEdge || isDescEdge))) {{
+          e.path.setAttribute('stroke-opacity', '0.07');
+          if (e.badge) e.badge.style.opacity = '0.1';
+          return;
+        }}
+
+        if (isAncEdge) {{
+          e.path.setAttribute('stroke', 'var(--success)');
+          e.path.setAttribute('stroke-width', '2.3');
+          e.path.setAttribute('stroke-opacity', '0.95');
+          e.path.setAttribute('marker-end', 'url(#arrow-anc)');
+          if (e.badge) e.badge.style.opacity = '1';
+        }} else if (isDescEdge) {{
+          e.path.setAttribute('stroke', showFire ? 'var(--warning)' : 'var(--primary)');
+          e.path.setAttribute('stroke-width', '2.1');
+          e.path.setAttribute('stroke-opacity', branchMatch ? '0.9' : '0.45');
+          e.path.setAttribute('marker-end', showFire ? 'url(#arrow-fire)' : 'url(#arrow-desc)');
+          if (e.badge) e.badge.style.opacity = branchMatch ? '1' : '0.45';
+        }} else {{
+          e.path.setAttribute('stroke', showFire ? 'var(--warning)' : 'var(--muted-foreground)');
+          e.path.setAttribute('stroke-width', showFire ? '1.8' : '1.15');
+          e.path.setAttribute('stroke-opacity', branchMatch ? (showFire ? '0.78' : '0.42') : '0.14');
+          e.path.setAttribute('marker-end', showFire ? 'url(#arrow-fire)' : 'url(#arrow-muted)');
+          if (e.badge) e.badge.style.opacity = branchMatch ? '0.85' : '0.18';
+        }}
+      }});
+
+      updateInspector(targetId);
+    }}
+
+    // Right-click context menu for Advanced Display toggle
+    const ctxMenu = document.getElementById('ctx-menu');
+    const ctxCheck = document.getElementById('ctx-adv-check');
+
+    function closeMenu() {{ ctxMenu.classList.add('hidden'); }}
+
+    document.getElementById('graph-shell').addEventListener('contextmenu', (ev) => {{
+      ev.preventDefault();
+      ctxCheck.textContent = advancedMode ? 'ON' : 'OFF';
+      ctxCheck.style.color = advancedMode ? 'var(--primary)' : 'var(--muted-foreground)';
+      ctxMenu.classList.remove('hidden');
+      const rect = ctxMenu.getBoundingClientRect();
+      const left = Math.min(ev.clientX, Math.max(8, window.innerWidth - rect.width - 8));
+      const top = Math.min(ev.clientY, Math.max(8, window.innerHeight - rect.height - 8));
+      ctxMenu.style.left = `${{left}}px`;
+      ctxMenu.style.top = `${{top}}px`;
+    }});
+
+    document.getElementById('ctx-toggle-adv').addEventListener('click', () => {{
+      advancedMode = !advancedMode;
+      closeMenu();
+      renderVisualState();
+    }});
+
+    document.getElementById('ctx-reset-pin').addEventListener('click', () => {{
+      pinnedId = DATA.default_pin;
+      hoverId = null;
+      closeMenu();
+      renderVisualState();
+    }});
+
+    document.addEventListener('click', closeMenu);
+    document.addEventListener('keydown', (ev) => {{ if (ev.key === 'Escape') closeMenu(); }});
+
+    svg.addEventListener('mouseleave', () => {{ hoverId = null; renderVisualState(); }});
+    svg.addEventListener('click', () => {{ pinnedId = DATA.default_pin; renderVisualState(); }});
+
+    buildBranchFilters();
+    buildGraph();
+    renderVisualState();
+  </script>
+</body>
+</html>
+"""

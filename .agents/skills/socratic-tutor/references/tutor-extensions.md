@@ -45,7 +45,7 @@ See [questioning-craft.md](./questioning-craft.md) for full question archetypes,
 ## 5. User Commands & Two-Key Overrides
 
 - `"show progress"` → `./tutor map <slug>`
-- `"show graph"` → `./tutor graph <slug> [--all-branches]` (or an interactive knowledge-graph diagram)
+- `"show graph"` → run `./tutor graph <slug> --html -`, save via `write_file` to the artifact directory and embed inline (`<agent-embed>`) when `generative_ui` is available, or render `./tutor graph <slug>` in text-only environments
 - `"harder"` / `"easier"` → `./tutor difficulty <slug> harder|easier`
 - `"just tell me"` → `./tutor explain <slug> <subskill> --reason user_override`, answer concisely for the current question only, then re-test from a different angle
 - `"save state"` → `./tutor save <slug>`
