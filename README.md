@@ -14,8 +14,7 @@ state engine (`./tutor`) that enforces `SKILL.md`'s exact rules programmatically
 | :--- | :--- |
 | [`.agents/skills/socratic-tutor/SKILL.md`](./.agents/skills/socratic-tutor/SKILL.md) | Verbatim Jane Street Socratic Tutor skill wired to `./tutor` extensions |
 | [`AGENTS.md`](./AGENTS.md) | Cross-agent workspace rules (Antigravity, Claude Code, Codex, etc.) |
-| [`tutor`](./tutor) + [`tutor_engine/`](./tutor_engine/) | Pure Python 3 CLI, rule engine, ASCII renderer, exercise harness & HTML dashboard |
-| [`curricula/`](./curricula/) | Curated 2-branch starter topic trees with prerequisite DAGs & facets (OCaml, CPU/lock-free, Linux networking, probability/EV, options/microstructure, Fall of the Roman Republic) |
+| [`tutor`](./tutor) + [`tutor_engine/`](./tutor_engine/) | Pure Python 3 CLI, rule engine, Math Academy knowledge graph (FIRe/compression), ASCII renderer, exercise harness & HTML dashboard |
 | `state/` | Atomic per-topic JSON state, JSONL audit logs, and generated HTML mastery dashboards |
 | `exercises/` | Practical, runnable exercises graded against real execution output |
 | [`tests/`](./tests/) | Automated test suite verifying every `SKILL.md` rule and invariant |
@@ -24,10 +23,10 @@ state engine (`./tutor`) that enforces `SKILL.md`'s exact rules programmatically
 
 ### 1. Learn with an AI Agent (Recommended)
 Open this folder in Antigravity (or Claude Code / Codex) and say:
-- `"Teach me the OCaml type system to full mastery"` (loads `curricula/ocaml-type-system.json` with target `5/5`)
+- `"Teach me the OCaml type system to full mastery"` (target `5/5`)
 - `"Tutor me on lock-free concurrency and memory ordering"`
 - `"Drill me on options pricing and market microstructure"`
-- `"Teach me Raft consensus"` (dynamically decomposes any custom topic into 4–10 subskills)
+- `"Teach me how electricity works"` (dynamically researches syllabi and builds an atomic prerequisite DAG)
 
 Anytime during a session, use the `SKILL.md` commands:
 - `"show progress"` — exact `█`/`░` ASCII skill map
@@ -39,9 +38,9 @@ Anytime during a session, use the `SKILL.md` commands:
 ### 2. Inspect or Drive from the Terminal
 
 ```bash
-./tutor curricula                                     # Browse starter blueprints
 ./tutor list                                          # See active & completed sessions
-./tutor map <slug> --legend                           # View exact SKILL.md ASCII skill map
+./tutor map <slug>                                    # View exact SKILL.md ASCII skill map
+./tutor graph <slug>                                  # View mentor knowledge graph & frontier
 ./tutor summary <slug>                                # Weakest areas, misconceptions & calibration
 ./tutor report <slug>                                 # Generate state/<slug>-dashboard.html
 ./tutor history <slug>                                # Audit log of checks & level changes

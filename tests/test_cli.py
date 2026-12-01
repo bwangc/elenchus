@@ -1,4 +1,4 @@
-"""End-to-end CLI, curricula, exercise verifier, and HTML report tests."""
+"""End-to-end CLI, knowledge graph, exercise verifier, and HTML report tests."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from tutor_engine.cli import main as cli_main
-from tutor_engine.curricula import list_curricula, load_curriculum_session
 
 
 class TestTutorCLI(unittest.TestCase):
@@ -18,7 +17,6 @@ class TestTutorCLI(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.state_dir = Path(self.tmp.name) / "state"
         self.ex_dir = Path(self.tmp.name) / "exercises"
-        self.curricula_dir = Path(__file__).resolve().parent.parent / "curricula"
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -28,8 +26,6 @@ class TestTutorCLI(unittest.TestCase):
         argv = [
             "--state-dir",
             str(self.state_dir),
-            "--curricula-dir",
-            str(self.curricula_dir),
             "--exercises-dir",
             str(self.ex_dir),
             *args,
@@ -38,46 +34,33 @@ class TestTutorCLI(unittest.TestCase):
             code = cli_main(argv)
         return code, out.getvalue(), err.getvalue()
 
-    def test_all_starter_curricula_load_cleanly(self) -> None:
-        items = list_curricula(self.curricula_dir)
-        self.assertGreaterEqual(len(items), 6)
-        for item in items:
-            session = load_curriculum_session(item["id"], curricula_dir=self.curricula_dir)
-            self.assertGreaterEqual(len(session.subskills), 4)
-            self.assertTrue(session.branches, f"{item['id']} expected 2-branch layout")
-            self.assertTrue(session.external_prereqs, f"{item['id']} missing external_prereqs")
-
-            ids = {s.id for s in session.subskills}
-            by_id = {s.id: s for s in session.subskills}
-            for sub in session.subskills:
-                self.assertTrue(sub.level5_criteria, f"{item['id']}/{sub.id} missing level5_criteria")
-                self.assertGreaterEqual(len(sub.facets), 3, f"{item['id']}/{sub.id} should have >= 3 facets")
-                for pid in sub.prereqs:
-                    self.assertIn(pid, ids, f"{item['id']}/{sub.id} has unknown prereq '{pid}'")
-
-            # Verify prerequisite graph is acyclic (true DAG)
-            visiting: set[str] = set()
-            visited: set[str] = set()
-
-            def _dfs(nid: str) -> None:
-                self.assertNotIn(nid, visiting, f"Cycle detected in {item['id']} at '{nid}'")
-                if nid in visited:
-                    return
-                visiting.add(nid)
-                for pid in by_id[nid].prereqs:
-                    _dfs(pid)
-                visiting.remove(nid)
-                visited.add(nid)
-
-            for sid in ids:
-                _dfs(sid)
-
     def test_full_cli_lifecycle_including_exercise_and_report(self) -> None:
-        code, out, _ = self.run_cli("curricula")
-        self.assertEqual(code, 0)
-        self.assertIn("ocaml-type-system", out)
-
-        code, out, _ = self.run_cli("init", "ocaml", "--curriculum", "ocaml-type-system", "--target", "4")
+        code, out, _ = self.run_cli(
+            "init",
+            "ocaml",
+            "--topic",
+            "OCaml Type System & Module Architecture",
+            "--mode",
+            "exact",
+            "--target",
+            "4",
+            "--branch",
+            "core-types:Core Type System",
+            "--branch",
+            "modules-and-gadts:Modules & GADTs",
+            "--subskill",
+            "core-types/hm-inference:Hindley-Milner Inference",
+            "--subskill",
+            "core-types/value-restriction:Value Restriction",
+            "--subskill",
+            "core-types/variance-subtyping:Variance & Subtyping",
+            "--subskill",
+            "core-types/poly-variants:Polymorphic Variants",
+            "--subskill",
+            "modules-and-gadts/functors:Functors & First-Class Modules",
+            "--subskill",
+            "modules-and-gadts/gadts:GADTs",
+        )
         self.assertEqual(code, 0)
         self.assertIn("Phase: diagnostic", out)
 
@@ -252,7 +235,7 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("phase=completed", out)
 
-    def test_open_mode_cli_explicit_mode_thesis_and_history_curriculum(self) -> None:
+    def test_open_mode_cli_explicit_mode_thesis_and_graph(self) -> None:
         # Custom topic without --mode is refused so the model makes an explicit judgment call
         code, _, err = self.run_cli(
             "init",
@@ -286,13 +269,31 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Mode set to 'exact'", out)
 
-        # Load starter open-mode curriculum
-        code, out, _ = self.run_cli("init", "rome", "--curriculum", "fall-of-roman-republic")
+        # Create open-mode session with prerequisite DAG
+        code, out, _ = self.run_cli(
+            "init",
+            "rome",
+            "--topic",
+            "Fall of the Roman Republic",
+            "--mode",
+            "open",
+            "--subskill",
+            "republican-constitution:Republican Constitution",
+            "--subskill",
+            "gracchi-norms:Gracchi & Political Norms",
+            "--subskill",
+            "marius-client-armies:Marius & Client Armies",
+        )
         self.assertEqual(code, 0)
         self.assertIn("Mode: open", out)
-
-        code, _, _ = self.run_cli("place", "rome", "gracchi-norms=3", "marius-client-armies=2")
+        code, _, _ = self.run_cli("prereq", "add", "rome", "gracchi-norms", "republican-constitution")
         self.assertEqual(code, 0)
+        code, _, _ = self.run_cli("prereq", "add", "rome", "marius-client-armies", "gracchi-norms")
+        self.assertEqual(code, 0)
+
+        code, out, _ = self.run_cli("place", "rome", "republican-constitution=3", "gracchi-norms=3", "marius-client-armies=2")
+        self.assertEqual(code, 0)
+        self.assertNotIn("0 unaware . 1 heard of it", out)
 
         code, out, _ = self.run_cli(
             "thesis",

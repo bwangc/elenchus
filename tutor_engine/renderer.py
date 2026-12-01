@@ -30,7 +30,7 @@ def _bar_10(filled: int) -> str:
     return (SOLID * filled) + (LIGHT * (10 - filled))
 
 
-def render_skill_map(session: Session, include_legend: bool = False, all_branches: bool = False) -> str:
+def render_skill_map(session: Session, all_branches: bool = False) -> str:
     """Render the exact ASCII skill map specified by Jane Street's SKILL.md."""
     items = session.subskills if all_branches else session.active_subskills()
     pct = session.overall_pct(scope="all" if all_branches else "active")
@@ -71,11 +71,6 @@ def render_skill_map(session: Session, include_legend: bool = False, all_branche
         lines.append(f"{sub.name:<{name_width}}  [{bar}]  {sub.level}/5{suffix}")
 
     lines.append("-" * max(width, name_width + 38))
-
-    if include_legend:
-        lines.append("0 unaware . 1 heard of it . 2 can follow along . 3 can do with help")
-        lines.append("4 can do independently . 5 can teach it / handle edge cases")
-
     return "\n".join(lines)
 
 
@@ -95,7 +90,7 @@ def _status_tag(session: Session, sub: Subskill) -> str:
 
 def render_verbose_status(session: Session) -> str:
     """Mentor-side status view showing evidence progress, open misconceptions, theses, reviews, and calibration."""
-    lines = [render_skill_map(session, include_legend=True)]
+    lines = [render_skill_map(session)]
     lines.append(
         f"Phase: {session.phase} | Mode: {session.mode} | Target: {session.target_level}/5 | "
         f"Difficulty: {session.difficulty} | Turn: {session.turn}"
@@ -229,7 +224,7 @@ def render_knowledge_graph(session: Session, all_branches: bool = False) -> str:
 
 def render_summary(session: Session) -> str:
     """Post-session or post-mastery summary highlighting weakest areas & conquered misconceptions."""
-    lines = [render_skill_map(session, include_legend=False)]
+    lines = [render_skill_map(session)]
     lines.append(f"\nSession Summary — {session.topic} (phase: {session.phase}, turns: {session.turn})")
 
     weak = weakest_areas(session)

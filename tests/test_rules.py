@@ -504,6 +504,14 @@ Covered:
         with self.assertRaises(ValueError):
             promote_subskill(s, "s1", reason="scaffold passes must never satisfy promotion floor")
 
+        # Devil's advocate must NOT be suggested at L0-L1 or right after a scaffold pass (even on turn % 3 == 0)
+        s.turn = 6
+        record_check(s, "s1", outcome="pass", kind="predict", recall="scaffold", note="stepping stone")
+        self.assertFalse(next_action(s)["suggest_devil_advocate"])
+        s.turn = 8
+        record_check(s, "s1", outcome="pass", kind="predict", recall="unprompted", note="first cold pass at L1")
+        self.assertFalse(next_action(s)["suggest_devil_advocate"])
+
         # Scaffold is disallowed on spaced reviews and final assessment
         with self.assertRaises(ValueError):
             record_check(s, "s2", outcome="pass", kind="recall", recall="scaffold", is_review=True)

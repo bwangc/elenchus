@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from .curricula import list_curricula, load_curriculum_session
 from .exercises import create_exercise, run_exercise
 from .models import (
     VALID_DEVIL_ADVOCATE,
@@ -65,94 +64,68 @@ def _parse_kv(raw: str, sep: str = ":") -> tuple[str, str]:
     return left.strip(), right.strip()
 
 
-def _cmd_curricula(args: argparse.Namespace, store: SessionStore) -> int:
-    items = list_curricula(args.curricula_dir)
-    if not items:
-        print("No curricula found.")
-        return 0
-    for item in items:
-        branches = f" ({len(item['branches'])} branches)" if item["branches"] else ""
-        print(
-            f"  {item['id']:<30} [{item['mode']:<5}] {item['topic']} — "
-            f"{item['subskill_count']} subskills{branches}"
-        )
-        if item["description"]:
-            print(f"    {item['description']}")
-    return 0
-
-
 def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     slug = sanitize_slug(args.slug)
     if store.exists(slug) and not args.overwrite:
         print(f"Error: session '{slug}' already exists. Pass --overwrite or pick another slug.", file=sys.stderr)
         return 1
 
-    if args.curriculum:
-        session = load_curriculum_session(
-            curriculum_id=args.curriculum,
-            slug=slug,
-            target_level=args.target,
-            mode=args.mode,
-            active_branch=args.active_branch,
-            curricula_dir=args.curricula_dir,
+    if not args.topic:
+        print("Error: --topic is required.", file=sys.stderr)
+        return 1
+    if not args.mode:
+        print(
+            "Error: --mode exact|open is required (tutor judgment call: "
+            "'exact' for formally/empirically verifiable topics, 'open' for interpretive/contested domains).",
+            file=sys.stderr,
         )
-    else:
-        if not args.topic:
-            print("Error: --topic is required unless --curriculum is provided.", file=sys.stderr)
-            return 1
-        if not args.mode:
-            print(
-                "Error: --mode exact|open is required for custom topics (tutor judgment call: "
-                "'exact' for formally/empirically verifiable topics, 'open' for interpretive/contested domains).",
-                file=sys.stderr,
-            )
-            return 1
-        if not args.subskill:
-            print("Error: provide at least one --subskill 'id:Name' (4-10 recommended).", file=sys.stderr)
-            return 1
+        return 1
+    if not args.subskill:
+        print("Error: provide at least one --subskill 'id:Name' (4-10 recommended).", file=sys.stderr)
+        return 1
 
-        branches: dict[str, str] = {}
-        for b_raw in args.branch or []:
-            bid, bname = _parse_kv(b_raw, ":")
-            branches[sanitize_slug(bid)] = bname
+    branches: dict[str, str] = {}
+    for b_raw in args.branch or []:
+        bid, bname = _parse_kv(b_raw, ":")
+        branches[sanitize_slug(bid)] = bname
 
-        subskills: list[Subskill] = []
-        seen_ids: set[str] = set()
-        for s_raw in args.subskill:
-            left, name = _parse_kv(s_raw, ":")
-            branch: Optional[str] = None
-            if "/" in left:
-                b_part, sid_part = left.split("/", 1)
-                branch = sanitize_slug(b_part)
-                sid = sanitize_slug(sid_part)
-                if branch not in branches:
-                    branches[branch] = branch.replace("-", " ").title()
-            else:
-                sid = sanitize_slug(left)
-            if sid in seen_ids:
-                raise ValueError(f"Duplicate subskill id: {sid}")
-            seen_ids.add(sid)
-            subskills.append(Subskill(id=sid, name=name, branch=branch))
+    subskills: list[Subskill] = []
+    seen_ids: set[str] = set()
+    for s_raw in args.subskill:
+        left, name = _parse_kv(s_raw, ":")
+        branch: Optional[str] = None
+        if "/" in left:
+            b_part, sid_part = left.split("/", 1)
+            branch = sanitize_slug(b_part)
+            sid = sanitize_slug(sid_part)
+            if branch not in branches:
+                branches[branch] = branch.replace("-", " ").title()
+        else:
+            sid = sanitize_slug(left)
+        if sid in seen_ids:
+            raise ValueError(f"Duplicate subskill id: {sid}")
+        seen_ids.add(sid)
+        subskills.append(Subskill(id=sid, name=name, branch=branch))
 
-        active_branch = args.active_branch
-        if branches and not active_branch:
-            active_branch = next(iter(branches.keys()))
+    active_branch = args.active_branch
+    if branches and not active_branch:
+        active_branch = next(iter(branches.keys()))
 
-        now = utc_now_iso()
-        session = Session(
-            slug=slug,
-            topic=args.topic,
-            created_at=now,
-            updated_at=now,
-            mode=args.mode,
-            target_level=args.target,
-            phase="diagnostic",
-            difficulty="normal",
-            active_branch=active_branch,
-            branches=branches,
-            external_prereqs=list(args.external_prereq or []),
-            subskills=subskills,
-        )
+    now = utc_now_iso()
+    session = Session(
+        slug=slug,
+        topic=args.topic,
+        created_at=now,
+        updated_at=now,
+        mode=args.mode,
+        target_level=args.target,
+        phase="diagnostic",
+        difficulty="normal",
+        active_branch=active_branch,
+        branches=branches,
+        external_prereqs=list(args.external_prereq or []),
+        subskills=subskills,
+    )
 
     path = store.save(
         session,
@@ -175,7 +148,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
 def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
     sessions = store.list_sessions()
     if not sessions:
-        print("No sessions yet. Run './tutor curricula' or './tutor init <slug> ...' to start.")
+        print("No sessions yet. Run './tutor init <slug> ...' to start.")
         return 0
     for s in sessions:
         print(
@@ -190,7 +163,7 @@ def _cmd_map(args: argparse.Namespace, store: SessionStore) -> int:
     if args.verbose:
         print(render_verbose_status(session))
     else:
-        print(render_skill_map(session, include_legend=args.legend, all_branches=args.all_branches))
+        print(render_skill_map(session, all_branches=args.all_branches))
     return 0
 
 
@@ -264,7 +237,7 @@ def _cmd_place(args: argparse.Namespace, store: SessionStore) -> int:
     store.save(session, event={"type": "place", "placements": placements, "focus": session.current_focus})
     for n in notes:
         print(n)
-    print(render_skill_map(session, include_legend=True))
+    print(render_skill_map(session))
     print(f"Proposed starting focus: {session.current_focus} (let the user override).")
     return 0
 
@@ -650,24 +623,19 @@ def build_parser() -> argparse.ArgumentParser:
         description="Jane Street Socratic Tutor — strict mastery tracker & spaced-review engine.",
     )
     p.add_argument("--state-dir", default=None, help="Override state directory (default: ./state)")
-    p.add_argument("--curricula-dir", default=None, help="Override curricula directory (default: ./curricula)")
     p.add_argument("--exercises-dir", default=None, help="Override exercises directory (default: ./exercises)")
 
     sub = p.add_subparsers(dest="command", required=True)
 
-    sp = sub.add_parser("curricula", help="List available Jane Street starter curricula")
-    sp.set_defaults(func=_cmd_curricula)
-
     sp = sub.add_parser("init", help="Initialize a new Socratic tutoring session")
     sp.add_argument("slug", help="Session slug (e.g. ocaml-gadts)")
     sp.add_argument("--topic", help="Human-readable topic title")
-    sp.add_argument("--curriculum", help="Load subskill tree from curricula/<id>.json")
     sp.add_argument("--target", type=int, choices=[4, 5], default=4, help="Target mastery level (default: 4)")
     sp.add_argument(
         "--mode",
         choices=list(VALID_MODES),
         default=None,
-        help="Evaluation mode (tutor judgment call, required for custom topics): exact or open",
+        help="Evaluation mode (tutor judgment call, required): exact or open",
     )
     sp.add_argument("--branch", action="append", help="Branch definition 'id:Display Name' (repeatable)")
     sp.add_argument("--active-branch", default=None, help="Initial active branch id")
@@ -689,7 +657,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("map", help="Render the SKILL.md ASCII skill map")
     sp.add_argument("slug")
-    sp.add_argument("--legend", action="store_true", help="Include 0-5 level legend")
     sp.add_argument("--all-branches", action="store_true", help="Show all branches in a 2-level tree")
     sp.add_argument("--verbose", action="store_true", help="Show mentor-side evidence, misconceptions & due reviews")
     sp.set_defaults(func=_cmd_map)

@@ -6,14 +6,12 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ## Discovery & Setup
 
 ```bash
-./tutor curricula                                     # List Jane Street starter curricula
 ./tutor list                                          # List existing sessions
-./tutor init <slug> --curriculum <id> [--target 4|5] [--mode exact|open]
 ./tutor init <slug> --topic "Title" --mode exact|open --target 4 \
   [--external-prereq "..."] \
   --subskill "s1:Subskill A" --subskill "s2:Subskill B"
 ./tutor mode <slug> exact|open                        # Switch evaluation mode anytime
-./tutor init <slug> --topic "Broad Topic" \
+./tutor init <slug> --topic "Broad Topic" --mode exact|open \
   --branch "b1:Branch One" --branch "b2:Branch Two" \
   --subskill "b1/s1:Subskill 1" --subskill "b2/s2:Subskill 2"
 ```
@@ -70,7 +68,7 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ## Maps, Final Assessment, Save/Resume & Dashboard
 
 ```bash
-./tutor map <slug> [--legend] [--all-branches]        # Exact SKILL.md ASCII map (user-facing)
+./tutor map <slug> [--all-branches]                   # Exact SKILL.md ASCII map (user-facing)
 ./tutor map <slug> --verbose                          # Internal mentor view (evidence, due reviews, calibration)
 ./tutor graph <slug> [--all-branches]                 # Mentor knowledge graph (layers, prereqs, frontier status)
 ./tutor final-start <slug>                            # Unlock final mixed assessment (requires all active >= target)

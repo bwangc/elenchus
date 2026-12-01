@@ -25,8 +25,6 @@ spaced-review scheduler, verifiable exercise runner, and mastery dashboard.
 4. **Keep mentor telemetry hidden from the learner**: Run `./tutor next <slug>` and
    `./tutor map <slug> --verbose` to plan your question, but only show the clean
    `./tutor map <slug>` output to the learner so unannounced spaced reviews stay unannounced.
-5. **One question per turn**: End every tutoring response immediately after a single
-   question with zero hints, spoilers, or flattery.
-6. **Verify practical work**: When coding, math simulation, SQL, or systems debugging fits
+5. **Verify practical work**: When coding, math simulation, SQL, or systems debugging fits
    the topic, use `./tutor exercise create` / `./tutor exercise run` so grading checks real
    execution output.

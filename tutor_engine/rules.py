@@ -1519,8 +1519,15 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
 
     # Suggest question style based on level, missing evidence, difficulty, and devil's advocate pacing
     recent_sub_checks = [c for c in session.checks if c.subskill_id == sub.id][-3:]
-    just_passed = bool(recent_sub_checks and recent_sub_checks[-1].outcome == "pass")
-    allow_devil = not (session.mode == "open" and skep_tier == "none")
+    just_passed = bool(
+        recent_sub_checks
+        and recent_sub_checks[-1].outcome == "pass"
+        and recent_sub_checks[-1].recall != "scaffold"
+    )
+    allow_devil = (
+        not (session.mode == "open" and skep_tier == "none")
+        and not (sub.level <= 1 and session.difficulty != "harder")
+    )
     suggest_devil = (
         allow_devil
         and just_passed
