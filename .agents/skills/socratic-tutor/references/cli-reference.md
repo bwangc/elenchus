@@ -93,11 +93,16 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 
 - **Levels 0→1, 1→2, 2→3**: `>= 2` independent passing checks since last level change, at
   least `1` with `recall=unprompted`, and `devil_advocate != caved`.
-- **Level 3→4 (independent)**: Same + at least `1` applied kind (`predict`, `explain`,
-  `apply`, `flaw_find`, `connect`, `debug`, `exercise`, `edge_case`, `adversarial`, `teach_back`).
-- **Level 4→5 (mastery)**: Same + at least `1` `edge_case`/`adversarial` (or `devil_advocate=held`)
-  pass AND at least `1` `teach_back` pass.
-- **Anti-parroting guard**: Checks logged within 2 turns of `./tutor explain` on the same
-  subskill are automatically downgraded from `unprompted` to `post_explanation`.
+- **Level 3→4 (independent)**: `>= 2` independent passing checks with `>= 2` `recall=unprompted`
+  first-try passes + at least `1` applied kind (`predict`, `explain`, `apply`, `flaw_find`,
+  `connect`, `debug`, `exercise`, `edge_case`, `adversarial`, `teach_back`).
+- **Level 4→5 (mastery)**: Same `>= 2` unprompted first-try floor + at least `1`
+  `edge_case`/`adversarial` (or `devil_advocate=held`) pass AND at least `1` `teach_back` pass
+  (in `open` mode: `steelman`/`adversarial`/`source_critique` + `teach_back`/`crux`/`synthesis`).
+- **Anti-parroting, retry-after-nudge & scaffold guards**: Checks within 2 turns of
+  `./tutor explain` auto-downgrade to `post_explanation`; passes immediately following a
+  `partial`/`fail` nudge auto-downgrade to `prompted`; `recall=scaffold` stepping stones never
+  count toward the `2+` floor, tallies, or failure streaks.
 - **Spaced review lapse**: Any `fail` or `partial` on `--review` drops the subskill by 1
-  level, clears current evidence, resets the review interval, and switches focus back to it.
+  level, clears current evidence, resets the review interval, propagates upward FIRe penalty,
+  and switches focus back to it.

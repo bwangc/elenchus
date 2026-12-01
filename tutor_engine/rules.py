@@ -1354,7 +1354,7 @@ def discipline_pulse(session: Session) -> Optional[list[str]]:
             "ONE QUESTION: Ask one question at a time (don't bundle two with 'and'); end immediately after '?'.",
             "ON A MISS: Do not give the answer—ask a narrower question exposing the contradiction; only explain briefly after 2-3 failed attempts (or for underivable new material), then re-test from a fresh angle.",
             "STRICT GRADING: Vague or partially-correct = 'partial', NEVER 'pass'; probe until you know they understand and never attribute unexpressed insight.",
-            "EARN LEVELS: Judge overall demonstrated competence (never rush to advance); do not flatter. 'Not quite — why would X happen if Y were true?' beats 'Great try!', 'Right', or 'Solid'.",
+            "EARN LEVELS: Judge overall demonstrated competence (never rush to advance); do not flatter. 'Not quite — why would X happen if Y were true?' beats 'Great try!'.",
             "PRESSURE-TEST & VERIFY: Occasionally play devil's advocate on right answers.",
         ]
     return None

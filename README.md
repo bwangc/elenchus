@@ -59,25 +59,32 @@ Anytime during a session, use the `SKILL.md` commands:
 2. **Anti-parroting guard**: After `./tutor explain` (whether from `"just tell me"` or after
    2–3 failed attempts), an immediate follow-up check within 2 turns is automatically
    downgraded to `post_explanation` so parroting an explanation never earns unprompted credit.
-3. **Unannounced spaced review**: Tracks both turn-based and calendar-day intervals. Overdue
-   subskills are surfaced only in `./tutor next` (never leaked on the user-facing map). A
-   failed or partial review automatically drops the subskill by 1 level and pulls focus back.
-4. **Misconception ledger & epistemic calibration**: Logs detected misconceptions until
+3. **Math Academy Knowledge Graph, FIRe & Knockout Compression**: Models prerequisites as a
+   cycle-checked DAG with optional FIRe `encompasses` weights (`0.0–1.0`). Unprompted passes
+   trickle early-discounted implicit review credit downward to refresh ancestor timers; fails
+   propagate upward penalties; `due_reviews()` scales intervals by per-topic learning speed and
+   picks knockout reviews covering the most overdue ancestors; diagnostics use minimax DAG splits
+   with `+/-` prereq-postreq conflict detection; and hitting `3/5` unlocks downstream layering.
+4. **L0–L1 Foundational Build (`--recall scaffold`) & Periodic Discipline Pulse**: Separates
+   discovery stepping stones (`--recall scaffold`, excluded from mastery floors and devil's
+   advocate) at `L0–L1` from cold testing at `L2+`, and injects a 6-line anti-drift Socratic
+   pulse every 3 turns.
+5. **Misconception ledger & epistemic calibration**: Logs detected misconceptions until
    verified resolved, tracks devil's advocate resistance (`held` vs `caved`), and computes
    Brier score & high-confidence miss rates when confidence estimates are recorded.
-5. **Final mixed assessment gate**: Course completion requires all active subskills at target
+6. **Final mixed assessment gate**: Course completion requires all active subskills at target
    level (`4/5` or `5/5`), a passing final question on every subskill, and a passing
    integrative problem. Any final failure drops that subskill and sends you back to the loop.
-6. **Practical exercise verification**: `./tutor exercise create` & `./tutor exercise run`
+7. **Practical exercise verification**: `./tutor exercise create` & `./tutor exercise run`
    let you write real Python/OCaml/C/SQL/shell code (or `essay`/`debrief` drafts) and verify
    actual output.
-7. **Model-chosen `exact` vs. `open` mode**: On `./tutor init` for custom topics, the tutor
-   explicitly chooses `--mode exact` (formally/empirically verifiable domains) or `--mode open`
-   (interpretive/contested domains like history, policy, or strategy; switchable anytime via
-   `./tutor mode`). In `open` mode, skepticism scales with level (none at L0–2, light at L3,
-   1–2 highest-leverage counter-arguments at L4, deep cross-examination only at L5/`harder`),
-   anti-orthodoxy requires concrete `--flaw` tags instead of penalizing heterodox takes, and
-   `./tutor thesis` tracks your claims & cruxes across spaced reviews.
+8. **Model-chosen `exact` vs. `open` mode**: On `./tutor init`, the tutor explicitly chooses
+   `--mode exact` (formally/empirically verifiable domains) or `--mode open` (interpretive or
+   contested domains like history, policy, or strategy; switchable anytime via `./tutor mode`).
+   In `open` mode, skepticism scales with level (none at L0–2, light at L3, 1–2 highest-leverage
+   counter-arguments at L4, deep cross-examination only at L5/`harder`), anti-orthodoxy requires
+   concrete `--flaw` tags instead of penalizing heterodox takes, and `./tutor thesis` tracks
+   your claims & cruxes across spaced reviews.
 
 ## Running Tests
 

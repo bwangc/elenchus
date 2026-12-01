@@ -5,12 +5,12 @@ These workspace extensions sit alongside Jane Street's verbatim [SKILL.md](../SK
 ## 1. Session Start & Branching
 
 1. Check existing sessions (`./tutor list`).
-   - To resume a saved topic, run `./tutor map <slug> --verbose` and `./tutor next <slug>` silently, then continue seamlessly.
+   - To resume a saved topic, run `./tutor map <slug> --verbose`, `./tutor history <slug> --limit 10`, and `./tutor next <slug>` silently so you don't repeat recent problems or miss recent failures/explanations, then continue seamlessly.
    - To start a new topic:
-     - **Syllabus research & prerequisite knowledge graph**: For any broad or unfamiliar topic, run a quick `search_web` for 1–2 top-tier syllabi or practitioner roadmaps (e.g., MIT/Stanford/Harvard/Yale open courses or canonical textbooks) before calling `./tutor init <slug> --topic "..." --mode exact|open --target <4|5> ...`. Pay close attention to the **course prerequisites** as well as the syllabus topics—capture external prereqs (`--external-prereq`) to sanity-check during diagnostic, wire internal `prereqs` (`./tutor prereq add`) as a Math Academy-style prerequisite DAG so focus naturally follows the unlocked frontier, and add 3–5 concrete `facets` per subskill (`./tutor facet add`) for breadth tracking.
+     - **Syllabus research & prerequisite knowledge graph**: For any broad or unfamiliar topic, run a quick `search_web` for 1–2 top-tier syllabi or practitioner roadmaps (e.g., MIT/Stanford/Harvard/Yale open courses or canonical textbooks) before calling `./tutor init <slug> --topic "..." --mode exact|open --target <4|5> ...`. Pay close attention to the **course prerequisites** as well as the syllabus topics—capture external prereqs (`--external-prereq`) to sanity-check during diagnostic, wire internal `prereqs` (`./tutor prereq add`) as a Math Academy-style prerequisite DAG, override obvious FIRe weights via `./tutor encompass set` (`0.75–1.0` for high-overlap trunks, `0.0` for conceptual-only prereqs; others default to `0.5`), and add 3–5 concrete `facets` per subskill (`./tutor facet add`) for breadth tracking.
      - **2-level branch tree rule (atomic slicing & non-interference)**: Use `--branch` (3–5 **atomic, single-concept** subskills per branch across 2–5 branches instead of bundling 3–4 big ideas into one subskill) whenever *either* the topic needs **7+ subskills** *or* it spans **distinct prerequisite tiers** (e.g., core mechanics vs. advanced/applied topics that build on them). Order branches by dependency, start on Branch 1, and avoid introducing two easily confusable sibling concepts back-to-back at L0–L1.
      - **Choose `--mode exact|open` by judgment**: `--mode exact|open` is required on `./tutor init` (overridable anytime via `./tutor mode <slug> exact|open`). Choose `exact` when answers are formally/empirically verifiable (math, CS, systems, pricing, music theory) and `open` when conclusions are interpretive or contested (history, policy, economics, philosophy, strategy, management, life).
-2. During diagnostic (3–5 probing questions, easy to hard, zero teaching), log each answer silently via `./tutor diagnostic-q <slug> <subskill> --outcome ... --band ... --summary "..."`.
+2. During diagnostic (3–5 probing questions, zero teaching), follow the graph-guided `Suggested node` (minimax DAG split and `+/-` prereq-postreq conflict probes) from `./tutor next`, logging each answer silently via `./tutor diagnostic-q <slug> <subskill> --outcome ... --band ... --summary "..."`.
 3. Finish placement with `./tutor place <slug> s1=2 s2=0 ...`, display the exact ASCII map, and let the user override focus (`./tutor focus <slug> <subskill>`) or add/remove subskills (`./tutor subskill add|remove`).
 
 ## 2. Teaching Loop & Strict Promotion Floor
@@ -18,8 +18,10 @@ These workspace extensions sit alongside Jane Street's verbatim [SKILL.md](../SK
 Before replying to a learner's answer:
 1. **Log every evaluated response via `./tutor check`** (include `--facet <id>` when the subskill defines facets):
    - **No rubber-stamping (`2+` checks is a floor, never an auto-promotion)**: `./tutor check` enforces the hard floor (`>= 2` independent passes; `>= 1` unprompted for L1–L3 and `>= 2` unprompted first-try passes for L4–L5; retries right after a `partial`/`fail` nudge are auto-downgraded to `prompted`). When met, it prints `PROMOTION ELIGIBLE — DO NOT RUBBER-STAMP` along with the subskill's scope and covered/uncovered facets.
-   - **Deliberate promotion only**: Promotion is always a separate `./tutor promote <slug> <subskill> --reason "..."` command. Before promoting, honestly judge breadth across the subskill's facets—do **not** promote after two narrow or near-duplicate problems if core facets remain untested.
+   - **Deliberate promotion & L3 layering**: Promotion is always a separate `./tutor promote <slug> <subskill> --reason "..."` command. Before promoting, honestly judge breadth across the subskill's facets—do **not** promote after two narrow or near-duplicate problems if core facets remain untested. When a subskill reaches `3/5` and emits `LAYERING UNLOCKED`, you may layer forward onto the unlocked frontier node via `./tutor focus` while FIRe and spaced reviews harden the `3/5` foundation.
+   - **L0–L1 scaffolding (`--recall scaffold`)**: When building foundational intuition at `L0–L1` via small Socratic stepping stones, log those steps with `--recall scaffold` (excluded from the `2+` mastery floor, tallies, and failure streaks), then test cold once the mental model clicks.
    - A vague or partial answer is **`partial`**, never `pass`.
+   - When playing devil's advocate on a right answer, defer `./tutor check` until after the learner defends or caves, then log once with `--devil-advocate held|caved`.
    - Log concrete misconceptions via `./tutor misconception add <slug> <subskill> "..."`, and only `resolve` after a fresh verified check.
    - Log any direct explanation (after 2–3 failed attempts, for genuinely underivable new material, or on `"just tell me"`) with `./tutor explain <slug> <subskill>` first; the engine automatically enforces the anti-parroting guard.
 2. **Consult `./tutor next <slug>` silently** (never leak `--verbose` output or due-review warnings to the learner):
@@ -43,6 +45,7 @@ See [questioning-craft.md](./questioning-craft.md) for full question archetypes,
 ## 5. User Commands & Two-Key Overrides
 
 - `"show progress"` → `./tutor map <slug>`
+- `"show graph"` → `./tutor graph <slug> [--all-branches]` (or an interactive knowledge-graph diagram)
 - `"harder"` / `"easier"` → `./tutor difficulty <slug> harder|easier`
 - `"just tell me"` → `./tutor explain <slug> <subskill> --reason user_override`, answer concisely for the current question only, then re-test from a different angle
 - `"save state"` → `./tutor save <slug>`
