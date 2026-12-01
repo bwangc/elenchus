@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from .graph import (
+    descendants,
     encompassing_flows,
     reverse_encompassing_flows,
     suggest_diagnostic_node,
@@ -270,16 +271,23 @@ def _frontier_compression_score(session: Session, sub: Subskill) -> float:
 
 
 def select_default_focus(session: Session) -> Optional[str]:
-    """Choose the next frontier subskill (prereqs solid first, lowest level, review-minimizing tie-break)."""
+    """Choose the next frontier subskill (prereqs solid first, lowest level, core fan-out, review compression)."""
     candidates = [s for s in session.active_subskills() if s.level < session.target_level]
     if not candidates:
         return None
 
     active_ids = {s.id for s in session.active_subskills()}
+
+    def _frontier_key(s: Subskill) -> tuple[int, int, float]:
+        # Lowest level first; among ties, prioritize core trunks (most downstream dependents)
+        # then highest FIRe compression score (fends off aging ancestor reviews).
+        core_fanout = len(descendants(session, s.id))
+        return (s.level, -core_fanout, -_frontier_compression_score(session, s))
+
     # Prefer frontier nodes whose in-branch (and overall) prereqs are already solid (>= 3)
     frontier = [s for s in candidates if not unmet_prereqs(session, s)]
     if frontier:
-        frontier.sort(key=lambda s: (s.level, -_frontier_compression_score(session, s)))
+        frontier.sort(key=_frontier_key)
         return frontier[0].id
 
     # Next prefer nodes whose in-branch prereqs are solid (even if cross-branch prereqs are low)
@@ -287,7 +295,7 @@ def select_default_focus(session: Session) -> Optional[str]:
         s for s in candidates if not any(p.id in active_ids for p in unmet_prereqs(session, s))
     ]
     if branch_frontier:
-        branch_frontier.sort(key=lambda s: (s.level, -_frontier_compression_score(session, s)))
+        branch_frontier.sort(key=_frontier_key)
         return branch_frontier[0].id
 
     # Fallback: lowest level in curriculum order
@@ -563,12 +571,22 @@ def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[st
             f"minimum floor not met ({'; '.join(missing)})."
         )
 
+    previously_locked = {
+        s.id for s in session.active_subskills()
+        if s.level < session.target_level and unmet_prereqs(session, s)
+    }
+
     old_level = sub.level
     sub.level += 1
     sub.evidence_since_level = []
     sub.review_stage = max(sub.review_stage, 1 if sub.level >= 3 else 0)
     note_txt = reason.strip()
     sub.notes.append(f"[turn {session.turn} promoted {old_level}->{sub.level}]: {note_txt}")
+
+    newly_unlocked = [
+        s.id for s in session.active_subskills()
+        if s.id in previously_locked and not unmet_prereqs(session, s)
+    ]
 
     guidance = [
         f"LEVEL UP: '{sub.id}' promoted {old_level} -> {sub.level} "
@@ -584,11 +602,18 @@ def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[st
             )
         else:
             guidance.append(f"Auto-advanced focus to '{next_focus}'.")
+    elif newly_unlocked and sub.level < session.target_level:
+        guidance.append(
+            f"LAYERING UNLOCKED: '{sub.id}' reached {sub.level}/5 and unlocked frontier node(s): "
+            f"{', '.join(newly_unlocked)}. You may keep pushing '{sub.id}' to {session.target_level}/5 "
+            f"or layer forward via './tutor focus {session.slug} {newly_unlocked[0]}' while FIRe/reviews harden '{sub.id}'."
+        )
 
     return {
         "subskill_id": sub.id,
         "old_level": old_level,
         "new_level": sub.level,
+        "newly_unlocked": newly_unlocked,
         "reason": note_txt,
         "guidance": guidance,
     }
@@ -955,6 +980,25 @@ def record_check(
     )
 
 
+def _topic_learning_speed(sub: Subskill) -> float:
+    """Estimate per-topic learning speed from observed accuracy (Math Academy preventative remediation).
+
+    Struggled topics get slower speed (< 1.0 -> shorter intervals, more frequent review);
+    cleanly aced topics get slightly faster speed (> 1.0 -> wider intervals).
+    """
+    total = sub.total_passes + sub.total_partials + sub.total_fails
+    if total < 2:
+        return 1.0
+    acc = (sub.total_passes + 0.5 * sub.total_partials) / total
+    if acc < 0.55:
+        return 0.65
+    if acc < 0.75:
+        return 0.85
+    if acc >= 0.95 and sub.lapses == 0 and total >= 3:
+        return 1.2
+    return 1.0
+
+
 def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[str, Any]]:
     """Return earlier subskills due for unannounced spaced review, ordered by knockout compression & urgency."""
     now = now or datetime.now(timezone.utc)
@@ -974,23 +1018,26 @@ def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[s
         stage = min(sub.review_stage, len(TURN_INTERVALS) - 1)
         last_turn = sub.last_reviewed_turn if sub.last_reviewed_turn is not None else (sub.last_checked_turn or 0)
         turns_since = max(0, session.turn - last_turn)
+        speed = _topic_learning_speed(sub)
         turn_threshold = TURN_INTERVALS[stage]
         if not ever_taught:
             turn_threshold = max(turn_threshold, 10)
         if sub.lapses > 0:
             turn_threshold = min(turn_threshold, 6)
+        if speed != 1.0:
+            turn_threshold = max(3, round(turn_threshold * speed))
         if sub.upward_penalty > 0.0:
             turn_threshold = max(3, round(turn_threshold / (1.0 + 0.5 * sub.upward_penalty)))
 
         last_dt = _parse_iso(sub.last_reviewed_at or sub.last_checked_at)
         days_since = (now - last_dt).total_seconds() / 86400.0 if last_dt else 0.0
-        day_threshold = DAY_INTERVALS[stage]
+        day_threshold = max(0.5, round(DAY_INTERVALS[stage] * speed, 2))
 
         is_turn_due = turns_since >= turn_threshold
         is_day_due = days_since >= day_threshold
         if is_turn_due or is_day_due:
             urgency = (
-                (days_since / max(day_threshold, 1)) * 2.0
+                (days_since / max(day_threshold, 0.5)) * 2.0
                 + (turns_since / max(turn_threshold, 1))
                 + sub.lapses * 0.75
                 + sub.upward_penalty * 1.25
@@ -1005,6 +1052,7 @@ def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[s
                     "days_since": round(days_since, 2),
                     "day_threshold": day_threshold,
                     "lapses": sub.lapses,
+                    "learning_speed": speed,
                     "upward_penalty": round(sub.upward_penalty, 2),
                     "urgency": round(urgency, 2),
                 }

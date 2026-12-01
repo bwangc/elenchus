@@ -648,6 +648,39 @@ Covered:
         record_check(s, "s2", outcome="pass", kind="apply", recall="unprompted")
         self.assertEqual(s.get_subskill("s2").upward_penalty, 0.0)
 
+    def test_core_fanout_layering_unlock_and_learning_speed_remediation(self) -> None:
+        # s1 is a dead-end leaf, s2 is a core trunk feeding s3 -> equal level L1 must pick s2 over s1!
+        s = make_session(target_level=4)
+        add_prereq(s, "s3", "s2")
+        apply_diagnostic_placement(s, {"s1": 1, "s2": 1, "s3": 0})
+        self.assertEqual(s.current_focus, "s2")
+
+        # Promote s2 from 2 -> 3 unlocks s3 and surfaces LAYERING UNLOCKED guidance
+        s.get_subskill("s2").level = 2
+        record_check(s, "s2", outcome="pass", kind="apply", recall="unprompted")
+        record_check(s, "s2", outcome="pass", kind="explain", recall="unprompted")
+        promo = promote_subskill(s, "s2", reason="Solid level-3 mastery on core trunk")
+        self.assertEqual(promo["new_level"], 3)
+        self.assertEqual(promo["newly_unlocked"], ["s3"])
+        self.assertTrue(any("LAYERING UNLOCKED" in g for g in promo["guidance"]))
+
+        # Learning speed preventative remediation: struggled topic comes due sooner than aced topic at same stage
+        s2 = make_session(target_level=4)
+        apply_diagnostic_placement(s2, {"s1": 3, "s2": 3, "s3": 1}, focus_id="s3")
+        # s1 struggled (1 pass, 3 fails -> acc=0.25 -> speed=0.65 -> stage 1 threshold 12*0.65=8 turns)
+        sub1 = s2.get_subskill("s1")
+        sub1.total_passes, sub1.total_fails = 1, 3
+        # s2 aced cleanly (4 passes, 0 fails -> acc=1.0 -> speed=1.2 -> stage 1 threshold 12*1.2=14 turns)
+        sub2 = s2.get_subskill("s2")
+        sub2.total_passes, sub2.total_fails = 4, 0
+
+        s2.turn = 9
+        due = due_reviews(s2)
+        due_ids = [d["subskill_id"] for d in due]
+        self.assertIn("s1", due_ids)
+        self.assertNotIn("s2", due_ids)
+        self.assertEqual(due[0]["learning_speed"], 0.65)
+
 
 if __name__ == "__main__":
     unittest.main()
