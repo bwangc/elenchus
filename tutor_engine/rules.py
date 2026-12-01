@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -28,146 +27,6 @@ from .models import (
     Thesis,
     utc_now_iso,
 )
-
-_OPEN_KEYWORDS = {
-    "history",
-    "historical",
-    "historiography",
-    "empire",
-    "republic",
-    "dynasty",
-    "war",
-    "revolution",
-    "treaty",
-    "colonial",
-    "colonialism",
-    "geopolitics",
-    "diplomacy",
-    "politics",
-    "political",
-    "policy",
-    "philosophy",
-    "philosophical",
-    "ethics",
-    "moral",
-    "epistemology",
-    "literature",
-    "literary",
-    "novel",
-    "poetry",
-    "rhetoric",
-    "persuasion",
-    "writing",
-    "essay",
-    "law",
-    "legal",
-    "constitutional",
-    "jurisprudence",
-    "strategy",
-    "leadership",
-    "management",
-    "negotiation",
-    "decision-making",
-    "psychology",
-    "sociology",
-    "anthropology",
-    "religion",
-    "theology",
-    "art",
-    "cinema",
-    "film",
-    "culture",
-    "cultural",
-    "biography",
-    "macroeconomics",
-    "economic history",
-    "parenting",
-    "communication",
-    "investing",
-    "life",
-}
-
-_EXACT_KEYWORDS = {
-    "ocaml",
-    "python",
-    "rust",
-    "c++",
-    "java",
-    "javascript",
-    "typescript",
-    "sql",
-    "linux",
-    "kernel",
-    "networking",
-    "tcp",
-    "udp",
-    "epoll",
-    "cpu",
-    "cache",
-    "memory",
-    "lock-free",
-    "concurrency",
-    "algorithm",
-    "algorithms",
-    "compiler",
-    "type system",
-    "gadt",
-    "gadts",
-    "functor",
-    "math",
-    "mathematics",
-    "calculus",
-    "algebra",
-    "probability",
-    "statistics",
-    "stochastic",
-    "martingale",
-    "options",
-    "microstructure",
-    "derivatives",
-    "physics",
-    "chemistry",
-    "biology",
-    "circuit",
-    "fpga",
-    "verilog",
-    "distributed",
-    "raft",
-    "paxos",
-    "consensus",
-    "cryptography",
-    "database",
-    "databases",
-    "machine learning",
-    "deep learning",
-    "guitar",
-    "music theory",
-    "fretboard",
-    "harmony",
-    "chess",
-}
-
-
-def detect_mode(topic: str, subskill_names: Optional[list[str]] = None) -> str:
-    """Auto-detect 'open' (interpretive/contested) vs 'exact' (verifiable/formal) tutoring mode."""
-    corpus = " ".join([topic] + (subskill_names or [])).lower()
-    tokens = set(re.findall(r"[a-z0-9+_-]+", corpus))
-
-    def _score(keywords: set[str]) -> int:
-        score = 0
-        for kw in keywords:
-            if " " in kw:
-                if kw in corpus:
-                    score += 2
-            elif kw in tokens:
-                score += 1
-        return score
-
-    open_score = _score(_OPEN_KEYWORDS)
-    exact_score = _score(_EXACT_KEYWORDS)
-    if open_score > exact_score:
-        return "open"
-    return "exact"
 
 
 def skepticism_tier(level: int, mode: str, difficulty: str) -> tuple[str, str]:
@@ -692,11 +551,18 @@ def record_check(
 
     def _eligibility_guidance(target_sub: Subskill, via_review: bool = False) -> list[str]:
         covered, uncovered = facet_coverage_summary(target_sub)
+        next_lvl = target_sub.level + 1
+        next_label = LEVEL_LABELS[next_lvl]
         prefix = "via spaced review " if via_review else ""
+        ev_summary = ", ".join(
+            f"t{e.get('turn')} {e.get('kind')}({e.get('recall')}"
+            + (f", {e.get('facet')}" if e.get("facet") else "")
+            + ")"
+            for e in target_sub.evidence_since_level
+        )
         lines_out = [
-            f"PROMOTION ELIGIBLE {prefix}({target_sub.level} -> {target_sub.level + 1}, "
-            f"{LEVEL_LABELS[target_sub.level + 1]}) — DO NOT RUBBER-STAMP. "
-            f"Minimum floor met ({len(target_sub.evidence_since_level)} checks since level {target_sub.level})."
+            f"PROMOTION ELIGIBLE {prefix}({target_sub.level} -> {next_lvl}, {next_label}) — DO NOT RUBBER-STAMP. "
+            f"Minimum floor met ({len(target_sub.evidence_since_level)} checks since level {target_sub.level}: {ev_summary})."
         ]
         if target_sub.description:
             lines_out.append(f"Subskill scope: {target_sub.description}")
@@ -708,8 +574,10 @@ def record_check(
                 f"covered=[{cov_str}] | UNCOVERED=[{unc_str}]"
             )
         lines_out.append(
-            f"Judge honestly whether level {target_sub.level + 1} is genuinely earned across this subskill "
-            f"(not just narrow/similar problems). If yes, run: "
+            f"PRE-PROMOTE AUDIT ({next_lvl}/5 = '{next_label}'): Across ALL checks on '{target_sub.id}' "
+            f"(not just the last answer), does the learner's overall demonstrated competence genuinely match "
+            f"'{next_label}'—without you filling in missing terms, glossing over 'I forget / not sure', or "
+            f"rushing to advance the story? If yes, run: "
             f"./tutor promote {session.slug} {target_sub.id} --reason \"...\""
         )
         return lines_out
@@ -791,6 +659,7 @@ def record_check(
                             "kind": kind,
                             "recall": effective_recall,
                             "devil_advocate": devil_advocate,
+                            "facet": facet,
                             "is_review": True,
                         }
                     )
@@ -826,6 +695,7 @@ def record_check(
                             "kind": kind,
                             "recall": effective_recall,
                             "devil_advocate": devil_advocate,
+                            "facet": facet,
                             "is_review": False,
                         }
                     )
@@ -1243,6 +1113,21 @@ def weakest_areas(session: Session) -> list[dict[str, Any]]:
     return rows
 
 
+def discipline_pulse(session: Session) -> Optional[list[str]]:
+    """Periodic anti-drift reminder injected every 3 turns (and on first teaching turn) distilling SKILL.md."""
+    if session.phase not in ("teaching", "final_assessment"):
+        return None
+    if len(session.checks) == 0 or (session.turn > 0 and session.turn % 3 == 0):
+        return [
+            "ONE QUESTION: Ask one question at a time (don't bundle two with 'and'); end immediately after '?'.",
+            "ON A MISS: Do not give the answer—ask a narrower question exposing the contradiction; only explain briefly after 2-3 failed attempts (or for underivable new material), then re-test from a fresh angle.",
+            "STRICT GRADING: Vague or partially-correct = 'partial', NEVER 'pass'; probe until you know they understand and never attribute unexpressed insight.",
+            "EARN LEVELS: Judge overall demonstrated competence (never rush to advance); do not flatter. 'Not quite — why would X happen if Y were true?' beats 'Great try!', 'Right', or 'Solid'.",
+            "PRESSURE-TEST & VERIFY: Occasionally play devil's advocate on right answers.",
+        ]
+    return None
+
+
 def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, Any]:
     """Compute the single highest-value next pedagogical move for the tutor."""
     now = now or datetime.now(timezone.utc)
@@ -1360,6 +1245,7 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
             "subskill_id": top["subskill_id"],
             "review_info": top,
             "active_theses": [t.to_dict() for t in active_theses],
+            "discipline_pulse": discipline_pulse(session),
             "recommendation": (
                 f"UNANNOUNCED SPACED REVIEW on '{top['subskill_id']}' ({top['name']}, currently {top['level']}/5; "
                 f"last checked {top['turns_since']} turns / {top['days_since']}d ago). "
@@ -1474,5 +1360,6 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
         "open_misconceptions": [m.to_dict() for m in sub_open_mcs],
         "active_theses": [t.to_dict() for t in sub_theses],
         "suggest_devil_advocate": suggest_devil,
+        "discipline_pulse": discipline_pulse(session),
         "recommendation": move,
     }

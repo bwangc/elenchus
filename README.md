@@ -73,13 +73,13 @@ Anytime during a session, use the `SKILL.md` commands:
 6. **Practical exercise verification**: `./tutor exercise create` & `./tutor exercise run`
    let you write real Python/OCaml/C/SQL/shell code (or `essay`/`debrief` drafts) and verify
    actual output.
-7. **Auto-detected `exact` vs. `open` mode**: `./tutor init` automatically detects formal
-   topics (`exact`) vs. interpretive/contested domains like history, policy, or strategy
-   (`open`, overridable via `./tutor mode`). In `open` mode, skepticism scales with level
-   (none at L0–2, light at L3, 1–2 highest-leverage counter-arguments at L4, deep
-   cross-examination only at L5/`harder`), anti-orthodoxy requires concrete `--flaw` tags
-   instead of penalizing heterodox takes, and `./tutor thesis` tracks your claims & cruxes
-   across spaced reviews.
+7. **Model-chosen `exact` vs. `open` mode**: On `./tutor init` for custom topics, the tutor
+   explicitly chooses `--mode exact` (formally/empirically verifiable domains) or `--mode open`
+   (interpretive/contested domains like history, policy, or strategy; switchable anytime via
+   `./tutor mode`). In `open` mode, skepticism scales with level (none at L0–2, light at L3,
+   1–2 highest-leverage counter-arguments at L4, deep cross-examination only at L5/`harder`),
+   anti-orthodoxy requires concrete `--flaw` tags instead of penalizing heterodox takes, and
+   `./tutor thesis` tracks your claims & cruxes across spaced reviews.
 
 ## Running Tests
 

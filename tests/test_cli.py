@@ -252,20 +252,34 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("phase=completed", out)
 
-    def test_open_mode_cli_auto_detect_thesis_and_history_curriculum(self) -> None:
-        # Auto-detect open mode on custom history topic
+    def test_open_mode_cli_explicit_mode_thesis_and_history_curriculum(self) -> None:
+        # Custom topic without --mode is refused so the model makes an explicit judgment call
+        code, _, err = self.run_cli(
+            "init",
+            "weimar",
+            "--topic",
+            "Weimar Republic Collapse",
+            "--subskill",
+            "versailles:Versailles & Reparations",
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("--mode exact|open is required", err)
+
+        # Custom topic with explicit --mode open succeeds
         code, out, _ = self.run_cli(
             "init",
             "weimar",
             "--topic",
-            "Weimar Republic History & Political Collapse",
+            "Weimar Republic Collapse",
+            "--mode",
+            "open",
             "--subskill",
             "versailles:Versailles & Reparations",
             "--subskill",
             "depression:1929 Depression & Deflation",
         )
         self.assertEqual(code, 0)
-        self.assertIn("Mode: open (auto-detected", out)
+        self.assertIn("Mode: open", out)
 
         # Override mode via CLI
         code, out, _ = self.run_cli("mode", "weimar", "exact")

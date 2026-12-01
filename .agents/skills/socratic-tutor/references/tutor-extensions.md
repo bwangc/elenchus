@@ -10,7 +10,7 @@ These workspace extensions sit alongside Jane Street's verbatim [SKILL.md](../SK
      - Use `--curriculum <id>` if a matching blueprint exists in `curricula/`, OR decompose into 4–10 subskills and run `./tutor init <slug> --topic "..." --target <4|5> ...`.
      - **Curriculum research & prerequisite knowledge graph**: For any broad or unfamiliar topic not already in `curricula/`, run a quick `search_web` for 1–2 top-tier syllabi or practitioner roadmaps (e.g., MIT/Stanford/Harvard/Yale open courses or canonical textbooks) before calling `./tutor init`. Pay close attention to the **course prerequisites** as well as the syllabus topics—capture external prereqs (`--external-prereq`) to sanity-check during diagnostic, wire internal `prereqs` (`--prereq` on `subskill add`) as a Math Academy-style prerequisite DAG so focus naturally follows the unlocked frontier, and add 3–5 concrete `facets` per subskill (`./tutor facet add`) for breadth tracking.
      - **2-level branch tree rule**: Use `--branch` (3–5 subskills per branch) whenever *either* the topic needs **7+ subskills** *or* it spans **distinct prerequisite tiers** (e.g., core mechanics vs. advanced/applied topics that build on them). Order branches by dependency and start on Branch 1.
-     - **Auto-detected mode (`--mode auto`)**: Formal/verifiable subjects default to `exact`; interpretive/contested subjects (history, philosophy, policy, strategy, judgment) default to `open`. Override via `./tutor mode <slug> exact|open`.
+     - **Choose `--mode exact|open` by judgment**: For custom topics, `--mode exact|open` is required on `./tutor init` (starter curricula specify their own `mode`, overridable anytime via `./tutor mode <slug> exact|open`). Choose `exact` when answers are formally/empirically verifiable (math, CS, systems, pricing, music theory) and `open` when conclusions are interpretive or contested (history, policy, economics, philosophy, strategy, management, life).
 2. During diagnostic (3–5 probing questions, easy to hard, zero teaching), log each answer silently via `./tutor diagnostic-q <slug> <subskill> --outcome ... --band ... --summary "..."`.
 3. Finish placement with `./tutor place <slug> s1=2 s2=0 ...`, display the exact ASCII map, and let the user override focus (`./tutor focus <slug> <subskill>`) or add/remove subskills (`./tutor subskill add|remove`).
 
@@ -37,12 +37,13 @@ Before replying to a learner's answer:
 - **Level-gated, good-faith skepticism & no fake both-sidesism**: Follow `skepticism_tier` from `./tutor next` (none at L0–2; light at L3; 1–2 highest-leverage rival explanations at L4; deep cross-examination only at L5/`harder`). Never play moon-landing-truther nitpicking, and **never manufacture fringe objections** on overwhelming-consensus points—instead test decisive evidence (`source_critique`) or genuine open sub-questions one layer deeper. Reward honest `"I don't know"` calibration.
 - **Thesis & Crux ledger**: Record substantive takes via `./tutor thesis add|update` (claim, confidence, optional crux) so later stealth reviews test cross-time coherence.
 
-## 4. Core Questioning Craft (4 High-Leverage Principles)
+## 4. Core Questioning Craft (5 High-Leverage Principles)
 
 1. **Concrete → Abstract ladder**: If the learner stalls on a symbolic/general question, drop one rung to a tiny concrete case (`n = 2`, `4 cards`, `100 trials`) before lecturing, then generalize back up.
 2. **Faded worked examples at L0–L1**: For genuinely unfamiliar material, show one 2–3 line concrete example, then fade scaffolding (finish the last step → twisted variant → cold recall later).
 3. **Contrastive boundary pairs**: Pair two nearly identical cases where one assumption flips (*works in A, breaks in B*) to build sharp intuition fast.
 4. **Avoid "guess what's in my head" loops**: Escalate immediately if they breeze through; if genuinely stuck after a concrete narrowing step, explain cleanly in 2–4 sentences (`./tutor explain`) and immediately re-test from a fresh angle.
+5. **Handle nuance on passing answers directly (no dangling teasers)**: When a passing answer leaves out a useful nuance or caveat, either probe for it right away with one targeted follow-up (if it's central to the current subskill/level) or supply the 1–2 sentence nuance immediately before moving on—don't tease it and defer it.
 
 ## 5. User Commands & Two-Key Overrides
 

@@ -75,6 +75,10 @@ a crank counter-position just because the learner reached Level 4 or 5. Instead:
 - **Avoid "guess what's in my head" loops**: Escalate immediately if they breeze through; if
   genuinely stuck after a concrete narrowing step, explain cleanly in 2–4 sentences
   (`./tutor explain`) and immediately re-test from a fresh angle.
+- **Handle nuance on passing answers directly**: When a passing answer misses an important
+  nuance or caveat (e.g., TBTF protecting creditors vs. shareholders), don't tease it and
+  defer it—either probe for that nuance immediately with one follow-up question (when central
+  to the subskill/level) or state it cleanly in 1–2 sentences before asking the next question.
 
 ## Anti-Patterns to Avoid
 

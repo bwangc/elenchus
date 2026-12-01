@@ -14,7 +14,6 @@ from tutor_engine.rules import (
     apply_diagnostic_placement,
     apply_user_requested_override,
     calibration_stats,
-    detect_mode,
     due_reviews,
     facet_coverage_summary,
     next_action,
@@ -293,14 +292,6 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(len(restored.misconceptions), 1)
         self.assertEqual(restored.misconceptions[0].status, "resolved")
 
-    def test_auto_mode_detection(self) -> None:
-        self.assertEqual(detect_mode("Fall of the Roman Republic", ["Gracchi norms", "Augustus"]), "open")
-        self.assertEqual(detect_mode("Cold War Diplomacy & Geopolitics"), "open")
-        self.assertEqual(detect_mode("Negotiation & Management Strategy"), "open")
-        self.assertEqual(detect_mode("OCaml Type System", ["GADTs", "Functors"]), "exact")
-        self.assertEqual(detect_mode("Lock-Free Concurrency & Memory Ordering"), "exact")
-        self.assertEqual(detect_mode("Guitar Fretboard & Music Theory"), "exact")
-
     def test_open_mode_level_gated_skepticism_and_anti_orthodoxy(self) -> None:
         s = make_session(target_level=5)
         s.mode = "open"
@@ -445,6 +436,29 @@ Covered:
         # Once s1 reaches 3/5, s2 unlocks on the frontier (and s3 stays behind s2)
         s.get_subskill("s1").level = 3
         self.assertEqual(select_default_focus(s), "s2")
+
+    def test_periodic_discipline_pulse_and_holistic_pre_promote_audit(self) -> None:
+        s = make_session(target_level=4)
+        apply_diagnostic_placement(s, {"s1": 2, "s2": 4, "s3": 4}, focus_id="s1")
+
+        # Turn 0 with 0 checks -> fires initial teaching discipline pulse
+        self.assertTrue(next_action(s)["discipline_pulse"])
+
+        # Turn 1 -> silent (avoids banner blindness)
+        record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted")
+        self.assertIsNone(next_action(s)["discipline_pulse"])
+
+        # Turn 2 -> still silent, AND emits holistic PRE-PROMOTE AUDIT with evidence trail
+        r2 = record_check(s, "s1", outcome="pass", kind="explain", recall="unprompted")
+        self.assertIsNone(next_action(s)["discipline_pulse"])
+        self.assertTrue(any("PRE-PROMOTE AUDIT" in g and "overall demonstrated competence" in g for g in r2.guidance))
+        self.assertTrue(any("t1 apply(unprompted)" in g for g in r2.guidance))
+
+        # Turn 3 (turn % 3 == 0) -> periodic anti-drift pulse fires again!
+        record_check(s, "s1", outcome="partial", kind="explain", recall="unprompted")
+        pulse = next_action(s)["discipline_pulse"]
+        self.assertIsNotNone(pulse)
+        self.assertTrue(any("STRICT GRADING" in line for line in pulse))
 
 
 if __name__ == "__main__":

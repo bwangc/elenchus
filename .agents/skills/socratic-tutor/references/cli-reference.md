@@ -8,11 +8,11 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ```bash
 ./tutor curricula                                     # List Jane Street starter curricula
 ./tutor list                                          # List existing sessions
-./tutor init <slug> --curriculum <id> [--target 4|5] [--mode auto|exact|open]
-./tutor init <slug> --topic "Title" --target 4 [--mode auto|exact|open] \
+./tutor init <slug> --curriculum <id> [--target 4|5] [--mode exact|open]
+./tutor init <slug> --topic "Title" --mode exact|open --target 4 \
   [--external-prereq "..."] \
   --subskill "s1:Subskill A" --subskill "s2:Subskill B"
-./tutor mode <slug> exact|open                        # Override auto-detected mode anytime
+./tutor mode <slug> exact|open                        # Switch evaluation mode anytime
 ./tutor init <slug> --topic "Broad Topic" \
   --branch "b1:Branch One" --branch "b2:Branch Two" \
   --subskill "b1/s1:Subskill 1" --subskill "b2/s2:Subskill 2"

@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from .models import Session, Subskill, utc_now_iso
-from .rules import detect_mode
 from .storage import sanitize_slug
 
 DEFAULT_CURRICULA_DIR = Path(__file__).resolve().parent.parent / "curricula"
@@ -42,7 +41,7 @@ def load_curriculum_session(
     curriculum_id: str,
     slug: str | None = None,
     target_level: int = 4,
-    mode: str = "auto",
+    mode: str | None = None,
     active_branch: str | None = None,
     curricula_dir: Path | str | None = None,
 ) -> Session:
@@ -77,9 +76,7 @@ def load_curriculum_session(
         for item in data["subskills"]
     ]
 
-    resolved_mode = mode
-    if resolved_mode == "auto":
-        resolved_mode = data.get("mode") or detect_mode(data["topic"], [s.name for s in subskills])
+    resolved_mode = mode if mode is not None else data.get("mode", "exact")
 
     return Session(
         slug=sanitize_slug(slug or curriculum_id),

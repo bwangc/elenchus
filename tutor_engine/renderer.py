@@ -11,7 +11,6 @@ from typing import Optional
 from .models import LEVEL_LABELS, Misconception, Session, Subskill, utc_now_iso
 from .rules import (
     calibration_stats,
-    detect_mode,
     due_reviews,
     facet_coverage_summary,
     missing_promotion_requirements,
@@ -254,19 +253,22 @@ def export_save_block(session: Session) -> str:
     return "\n".join(lines)
 
 
-def parse_save_block(text: str) -> Session:
+def parse_save_block(text: str, mode_override: Optional[str] = None) -> Session:
     """Restore a Session from either a STATE_TOKEN_V1 block or a plain-text SKILL.md save block."""
     match = re.search(r"STATE_TOKEN_V1:\s*([A-Za-z0-9_\-=]+)", text)
     if match:
         token = match.group(1).strip()
         raw = zlib.decompress(base64.urlsafe_b64decode(token.encode("ascii")))
         data = json.loads(raw.decode("utf-8"))
-        return Session.from_dict(data)
+        session = Session.from_dict(data)
+        if mode_override is not None:
+            session.mode = mode_override
+        return session
 
-    return _parse_plain_text_save_block(text)
+    return _parse_plain_text_save_block(text, mode_override=mode_override)
 
 
-def _parse_plain_text_save_block(text: str) -> Session:
+def _parse_plain_text_save_block(text: str, mode_override: Optional[str] = None) -> Session:
     """Fallback parser for human-readable SKILL.md save blocks (e.g. pasted from another chat)."""
     lines = [line.rstrip() for line in text.splitlines()]
 
@@ -392,7 +394,7 @@ def _parse_plain_text_save_block(text: str) -> Session:
     if not topic:
         topic = "Resumed Session"
     slug = sanitize_slug(slug_hint or topic)
-    resolved_mode = mode_hint or detect_mode(topic, [s.name for s in subskills])
+    resolved_mode = mode_override or mode_hint or "exact"
 
     # Fix any misconception subskill_id that doesn't match parsed subskills
     valid_ids = {s.id for s in subskills}

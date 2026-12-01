@@ -38,7 +38,6 @@ from .rules import (
     add_thesis,
     apply_diagnostic_placement,
     apply_user_requested_override,
-    detect_mode,
     facet_coverage_summary,
     next_action,
     promote_subskill,
@@ -83,7 +82,6 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         print(f"Error: session '{slug}' already exists. Pass --overwrite or pick another slug.", file=sys.stderr)
         return 1
 
-    mode_auto = args.mode == "auto"
     if args.curriculum:
         session = load_curriculum_session(
             curriculum_id=args.curriculum,
@@ -96,6 +94,13 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     else:
         if not args.topic:
             print("Error: --topic is required unless --curriculum is provided.", file=sys.stderr)
+            return 1
+        if not args.mode:
+            print(
+                "Error: --mode exact|open is required for custom topics (tutor judgment call: "
+                "'exact' for formally/empirically verifiable topics, 'open' for interpretive/contested domains).",
+                file=sys.stderr,
+            )
             return 1
         if not args.subskill:
             print("Error: provide at least one --subskill 'id:Name' (4-10 recommended).", file=sys.stderr)
@@ -128,14 +133,13 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         if branches and not active_branch:
             active_branch = next(iter(branches.keys()))
 
-        resolved_mode = detect_mode(args.topic, [s.name for s in subskills]) if mode_auto else args.mode
         now = utc_now_iso()
         session = Session(
             slug=slug,
             topic=args.topic,
             created_at=now,
             updated_at=now,
-            mode=resolved_mode,
+            mode=args.mode,
             target_level=args.target,
             phase="diagnostic",
             difficulty="normal",
@@ -149,11 +153,9 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         session,
         event={"type": "init", "topic": session.topic, "mode": session.mode, "target_level": session.target_level},
     )
-    other_mode = "exact" if session.mode == "open" else "open"
-    mode_note = f" (auto-detected; override via './tutor mode {session.slug} {other_mode}')" if mode_auto else ""
     print(f"Initialized session '{session.slug}' ({session.topic}) -> {path}")
     print(
-        f"Phase: diagnostic | Mode: {session.mode}{mode_note} | "
+        f"Phase: diagnostic | Mode: {session.mode} | "
         f"Target: {session.target_level}/5 | Subskills: {len(session.active_subskills())}"
     )
     if not session.branches and len(session.subskills) >= 7:
@@ -214,6 +216,10 @@ def _cmd_next(args: argparse.Namespace, store: SessionStore) -> int:
             for th in plan["active_theses"]:
                 conf = f" ({int(th['confidence'] * 100)}%)" if th.get("confidence") is not None else ""
                 print(f"  - [{th['id']}]{conf} {th['claim']}")
+        if plan.get("discipline_pulse"):
+            print("DISCIPLINE PULSE (anti-drift):")
+            for line in plan["discipline_pulse"]:
+                print(f"  ! {line}")
     return 0
 
 
@@ -531,7 +537,7 @@ def _cmd_resume(args: argparse.Namespace, store: SessionStore) -> int:
         text = Path(args.file).read_text(encoding="utf-8")
     else:
         text = sys.stdin.read()
-    session = parse_save_block(text)
+    session = parse_save_block(text, mode_override=args.mode)
     if args.slug:
         session.slug = sanitize_slug(args.slug)
     path = store.save(session, event={"type": "resume"})
@@ -622,9 +628,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--target", type=int, choices=[4, 5], default=4, help="Target mastery level (default: 4)")
     sp.add_argument(
         "--mode",
-        choices=["auto", *VALID_MODES],
-        default="auto",
-        help="Evaluation mode: auto (default), exact (verifiable), or open (interpretive/contested)",
+        choices=list(VALID_MODES),
+        default=None,
+        help="Evaluation mode (tutor judgment call, required for custom topics): exact or open",
     )
     sp.add_argument("--branch", action="append", help="Branch definition 'id:Display Name' (repeatable)")
     sp.add_argument("--active-branch", default=None, help="Initial active branch id")
@@ -856,6 +862,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("resume", help="Restore a session from a pasted 'save state' block")
     sp.add_argument("--file", default=None, help="Read save block from file instead of stdin")
     sp.add_argument("--slug", default=None, help="Optional override slug")
+    sp.add_argument("--mode", choices=list(VALID_MODES), default=None, help="Optional mode override (exact|open)")
     sp.set_defaults(func=_cmd_resume)
 
     sp = sub.add_parser("exercise", help="Scaffold or verify practical runnable exercises")
