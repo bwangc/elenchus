@@ -6,6 +6,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from .graph import (
+    encompassing_flows,
+    reverse_encompassing_flows,
+    suggest_diagnostic_node,
+    validate_dag,
+    weakest_ancestor_for_remediation,
+)
 from .models import (
     APPLIED_KINDS,
     DAY_INTERVALS,
@@ -246,8 +253,24 @@ def unmet_prereqs(session: Session, subskill: Subskill, min_level: int = 3) -> l
     return unmet
 
 
+def _frontier_compression_score(session: Session, sub: Subskill) -> float:
+    """Measure how much aging review burden on ancestors this frontier subskill implicitly fends off."""
+    by_id = {s.id: s for s in session.subskills}
+    score = 0.0
+    for aid, w in encompassing_flows(session, sub.id).items():
+        anc = by_id.get(aid)
+        if anc is None or anc.level < 2:
+            continue
+        stage = min(anc.review_stage, len(TURN_INTERVALS) - 1)
+        last_t = anc.last_reviewed_turn if anc.last_reviewed_turn is not None else (anc.last_checked_turn or 0)
+        turns_since = max(0, session.turn - last_t)
+        progress = min(1.5, turns_since / max(TURN_INTERVALS[stage], 1))
+        score += w * (progress + 0.5 * anc.upward_penalty)
+    return round(score, 4)
+
+
 def select_default_focus(session: Session) -> Optional[str]:
-    """Choose the next frontier subskill (prereqs solid first, then lowest level / curriculum order)."""
+    """Choose the next frontier subskill (prereqs solid first, lowest level, review-minimizing tie-break)."""
     candidates = [s for s in session.active_subskills() if s.level < session.target_level]
     if not candidates:
         return None
@@ -256,7 +279,7 @@ def select_default_focus(session: Session) -> Optional[str]:
     # Prefer frontier nodes whose in-branch (and overall) prereqs are already solid (>= 3)
     frontier = [s for s in candidates if not unmet_prereqs(session, s)]
     if frontier:
-        frontier.sort(key=lambda s: s.level)
+        frontier.sort(key=lambda s: (s.level, -_frontier_compression_score(session, s)))
         return frontier[0].id
 
     # Next prefer nodes whose in-branch prereqs are solid (even if cross-branch prereqs are low)
@@ -264,7 +287,7 @@ def select_default_focus(session: Session) -> Optional[str]:
         s for s in candidates if not any(p.id in active_ids for p in unmet_prereqs(session, s))
     ]
     if branch_frontier:
-        branch_frontier.sort(key=lambda s: s.level)
+        branch_frontier.sort(key=lambda s: (s.level, -_frontier_compression_score(session, s)))
         return branch_frontier[0].id
 
     # Fallback: lowest level in curriculum order
@@ -324,6 +347,12 @@ def add_subskill(
     else:
         session.subskills.append(sub)
 
+    try:
+        validate_dag(session.subskills)
+    except ValueError:
+        session.subskills.remove(sub)
+        raise
+
     if session.phase == "completed" and level < session.target_level and sub.branch == session.active_branch:
         session.phase = "teaching"
         if session.active_branch and session.active_branch in session.completed_branches:
@@ -343,11 +372,129 @@ def remove_subskill(session: Session, subskill_id: str) -> Subskill:
         raise ValueError(f"Cannot remove '{subskill_id}' — it is the last subskill in its scope.")
 
     session.subskills = [s for s in session.subskills if s.id != subskill_id]
+    for s in session.subskills:
+        if subskill_id in s.prereqs:
+            s.prereqs.remove(subskill_id)
     if session.current_focus == subskill_id:
         session.current_focus = select_default_focus(session)
     if subskill_id in session.final_assessment.passed_subskills:
         session.final_assessment.passed_subskills.remove(subskill_id)
     return target
+
+
+def add_prereq(session: Session, subskill_id: str, prereq_id: str) -> tuple[str, str]:
+    """Wire prereq_id as an upstream prerequisite of subskill_id, rejecting cycles."""
+    sub = session.get_subskill(subskill_id)
+    session.get_subskill(prereq_id)
+    if prereq_id == sub.id:
+        raise ValueError(f"Subskill '{sub.id}' cannot be a prerequisite of itself.")
+    if prereq_id in sub.prereqs:
+        return sub.id, prereq_id
+
+    sub.prereqs.append(prereq_id)
+    try:
+        validate_dag(session.subskills)
+    except ValueError:
+        sub.prereqs.remove(prereq_id)
+        raise
+    return sub.id, prereq_id
+
+
+def remove_prereq(session: Session, subskill_id: str, prereq_id: str) -> tuple[str, str]:
+    """Remove an upstream prerequisite edge from subskill_id."""
+    sub = session.get_subskill(subskill_id)
+    if prereq_id not in sub.prereqs:
+        raise ValueError(f"'{prereq_id}' is not a prerequisite of '{sub.id}'.")
+    sub.prereqs.remove(prereq_id)
+    return sub.id, prereq_id
+
+
+def set_encompass(session: Session, subskill_id: str, target_id: str, weight: float) -> tuple[str, str, float]:
+    """Set an explicit FIRe encompassing weight (0.0-1.0) from subskill_id -> target_id."""
+    sub = session.get_subskill(subskill_id)
+    session.get_subskill(target_id)
+    if target_id == sub.id:
+        raise ValueError(f"Subskill '{sub.id}' cannot encompass itself.")
+    if not (0.0 <= weight <= 1.0):
+        raise ValueError(f"Encompassing weight must be in [0.0, 1.0], got {weight}.")
+    sub.encompasses[target_id] = round(float(weight), 3)
+    return sub.id, target_id, sub.encompasses[target_id]
+
+
+def remove_encompass(session: Session, subskill_id: str, target_id: str) -> tuple[str, str]:
+    """Remove an explicit encompassing weight override (reverts to default if target is a prereq)."""
+    sub = session.get_subskill(subskill_id)
+    if target_id not in sub.encompasses:
+        raise ValueError(f"No explicit encompassing weight for '{target_id}' on '{sub.id}'.")
+    del sub.encompasses[target_id]
+    return sub.id, target_id
+
+
+def _apply_fire_credit(session: Session, source: Subskill, now_iso: str) -> list[str]:
+    """Propagate discounted fractional implicit repetition credit downward through encompassings (FIRe)."""
+    flows = encompassing_flows(session, source.id)
+    if not flows:
+        return []
+
+    by_id = {s.id: s for s in session.subskills}
+    now_dt = _parse_iso(now_iso) or datetime.now(timezone.utc)
+    refreshed: list[str] = []
+
+    for tid, weight in flows.items():
+        target = by_id.get(tid)
+        if target is None or target.level < 2:
+            continue
+        stage = min(target.review_stage, len(TURN_INTERVALS) - 1)
+        last_t = target.last_reviewed_turn if target.last_reviewed_turn is not None else (target.last_checked_turn or 0)
+        turns_since = max(0, session.turn - last_t)
+        turn_threshold = max(1, TURN_INTERVALS[stage])
+
+        last_dt = _parse_iso(target.last_reviewed_at or target.last_checked_at)
+        days_since = (now_dt - last_dt).total_seconds() / 86400.0 if last_dt else 0.0
+        day_threshold = max(1, DAY_INTERVALS[stage])
+
+        # Early-repetition discount (Math Academy Way Ch. 29): full credit near/past due, discounted if just reviewed
+        if days_since >= day_threshold or turns_since >= turn_threshold:
+            discount = 1.0
+        else:
+            discount = max(0.15, min(1.0, turns_since / turn_threshold))
+
+        delta = round(weight * discount, 4)
+        target.implicit_review_credit = round(target.implicit_review_credit + delta, 4)
+        if target.upward_penalty > 0.0:
+            target.upward_penalty = round(max(0.0, target.upward_penalty - delta), 4)
+
+        if target.implicit_review_credit >= 1.0:
+            target.last_reviewed_turn = session.turn
+            target.last_reviewed_at = now_iso
+            # Carry over modest remainder (never double-refresh from one pass) and preserve review_stage
+            target.implicit_review_credit = round(min(0.5, target.implicit_review_credit - 1.0), 4)
+            refreshed.append(target.id)
+
+    if refreshed:
+        return [f"FIRe: implicit review refreshed {', '.join(refreshed)} via '{source.id}'."]
+    return []
+
+
+def _apply_fire_penalty(session: Session, source: Subskill) -> list[str]:
+    """Propagate upward FIRe penalty from a failed component skill to dependent skills that encompass it."""
+    rev_flows = reverse_encompassing_flows(session, source.id)
+    if not rev_flows:
+        return []
+
+    by_id = {s.id: s for s in session.subskills}
+    penalized: list[str] = []
+    for dep_id, weight in rev_flows.items():
+        dep = by_id.get(dep_id)
+        if dep is None or dep.level < 2:
+            continue
+        dep.upward_penalty = round(min(2.0, dep.upward_penalty + weight), 4)
+        dep.implicit_review_credit = round(max(0.0, dep.implicit_review_credit - weight), 4)
+        penalized.append(f"{dep.id}(+{weight:.2f})")
+
+    if penalized:
+        return [f"FIRe: upward penalty propagated from '{source.id}' -> {', '.join(penalized)}."]
+    return []
 
 
 def add_facet(session: Session, subskill_id: str, facet_id: str, description: str) -> tuple[str, str]:
@@ -753,6 +900,16 @@ def record_check(
         if not missing_rev:
             guidance.extend(_eligibility_guidance(sub, via_review=True))
 
+    # Bidirectional FIRe propagation (Math Academy Way Ch. 29):
+    # - Unprompted non-caved pass -> clear own upward_penalty & trickle discounted credit downward
+    # - Fail (or spaced-review lapse), excluding scaffold -> propagate upward penalty to dependents
+    if effective_recall != "scaffold":
+        if outcome == "pass" and devil_advocate != "caved" and effective_recall == "unprompted":
+            sub.upward_penalty = 0.0
+            guidance.extend(_apply_fire_credit(session, sub, now_iso=now))
+        elif outcome == "fail" or (is_review and outcome != "pass"):
+            guidance.extend(_apply_fire_penalty(session, sub))
+
     if session.mode == "open" and effective_recall != "scaffold" and outcome in ("fail", "partial") and flaw is None:
         guidance.append(
             "ANTI-ORTHODOXY GUARD: In 'open' mode, tag non-passes with --flaw "
@@ -799,7 +956,7 @@ def record_check(
 
 
 def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[str, Any]]:
-    """Return earlier subskills due for unannounced spaced review, ordered by urgency."""
+    """Return earlier subskills due for unannounced spaced review, ordered by knockout compression & urgency."""
     now = now or datetime.now(timezone.utc)
     due: list[dict[str, Any]] = []
 
@@ -822,6 +979,8 @@ def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[s
             turn_threshold = max(turn_threshold, 10)
         if sub.lapses > 0:
             turn_threshold = min(turn_threshold, 6)
+        if sub.upward_penalty > 0.0:
+            turn_threshold = max(3, round(turn_threshold / (1.0 + 0.5 * sub.upward_penalty)))
 
         last_dt = _parse_iso(sub.last_reviewed_at or sub.last_checked_at)
         days_since = (now - last_dt).total_seconds() / 86400.0 if last_dt else 0.0
@@ -834,6 +993,7 @@ def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[s
                 (days_since / max(day_threshold, 1)) * 2.0
                 + (turns_since / max(turn_threshold, 1))
                 + sub.lapses * 0.75
+                + sub.upward_penalty * 1.25
             )
             due.append(
                 {
@@ -845,11 +1005,22 @@ def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[s
                     "days_since": round(days_since, 2),
                     "day_threshold": day_threshold,
                     "lapses": sub.lapses,
+                    "upward_penalty": round(sub.upward_penalty, 2),
                     "urgency": round(urgency, 2),
                 }
             )
 
-    due.sort(key=lambda item: item["urgency"], reverse=True)
+    # Spaced Repetition Compression (Math Academy Way Ch. 29):
+    # Prefer overdue reviews whose encompassing flow knocks out other overdue ancestors.
+    due_ids = {item["subskill_id"] for item in due}
+    for item in due:
+        flows = encompassing_flows(session, item["subskill_id"])
+        knockouts = [tid for tid, w in flows.items() if tid in due_ids and w >= 0.25]
+        ko_credit = sum(w for tid, w in flows.items() if tid in due_ids and w >= 0.25)
+        item["knockout_targets"] = knockouts
+        item["knockout_score"] = round(item["urgency"] + ko_credit * 1.5, 2)
+
+    due.sort(key=lambda item: (item["knockout_score"], item["urgency"]), reverse=True)
     return due
 
 
@@ -1154,27 +1325,41 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
             if session.external_prereqs
             else ""
         )
+        diag_pick = suggest_diagnostic_node(session)
+        pick_note = ""
+        conflict_note = ""
+        if diag_pick:
+            pick_note = (
+                f" Suggested node: '{diag_pick['subskill_id']}' ({diag_pick['name']}, "
+                f"band: {diag_pick['suggested_band']} — {diag_pick['reason']})."
+            )
+            if diag_pick.get("conflicts"):
+                conflict_note = f" Prereq-postreq conflict(s): {', '.join(diag_pick['conflicts'])}."
         if done < 3:
             bands = ["easy", "medium", "hard", "edge-case", "transfer"]
-            next_band = bands[min(done, len(bands) - 1)]
+            next_band = diag_pick["suggested_band"] if diag_pick else bands[min(done, len(bands) - 1)]
             return {
                 "action": "DIAGNOSTIC_QUESTION",
                 "phase": "diagnostic",
                 "diagnostic_count": done,
+                "suggested_subskill_id": diag_pick["subskill_id"] if diag_pick else None,
+                "diagnostic_graph": diag_pick,
                 "external_prereqs": list(session.external_prereqs),
                 "recommendation": (
-                    f"Ask diagnostic question #{done + 1} (difficulty: {next_band}) without teaching. "
-                    f"Stop immediately after the question.{ext_note}"
+                    f"Ask diagnostic question #{done + 1} (difficulty: {next_band}) without teaching.{pick_note}"
+                    f"{conflict_note} Stop immediately after the question.{ext_note}"
                 ),
             }
         return {
             "action": "DIAGNOSTIC_OR_PLACE",
             "phase": "diagnostic",
             "diagnostic_count": done,
+            "suggested_subskill_id": diag_pick["subskill_id"] if diag_pick else None,
+            "diagnostic_graph": diag_pick,
             "external_prereqs": list(session.external_prereqs),
             "recommendation": (
-                f"{done} diagnostic questions logged. Either ask 1 more harder probe (up to 5 total) "
-                f"or run 'place' to assign initial 0-5 levels and display the initial ASCII skill map.{ext_note}"
+                f"{done} diagnostic questions logged. Either ask 1 more probe (up to 5 total){pick_note}"
+                f"{conflict_note} or run 'place' to assign initial 0-5 levels and display the initial ASCII skill map.{ext_note}"
             ),
         }
 
@@ -1251,6 +1436,9 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
                 f" Learner's prior thesis [{th.id}]{conf_str}: \"{th.claim}\". "
                 "Test whether their model stays coherent on a fresh case or high-leverage counter-example."
             )
+        ko_hint = ""
+        if top.get("knockout_targets"):
+            ko_hint = f" (knockout review — implicitly covers: {', '.join(top['knockout_targets'])})"
         return {
             "action": "STEALTH_REVIEW",
             "phase": "teaching",
@@ -1261,7 +1449,7 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
             "discipline_pulse": discipline_pulse(session),
             "recommendation": (
                 f"UNANNOUNCED SPACED REVIEW on '{top['subskill_id']}' ({top['name']}, currently {top['level']}/5; "
-                f"last checked {top['turns_since']} turns / {top['days_since']}d ago). "
+                f"last checked {top['turns_since']} turns / {top['days_since']}d ago){ko_hint}. "
                 "Weave in ONE recall/application question WITHOUT warning the user it's a review. "
                 f"Log with --review.{thesis_hint}"
             ),
@@ -1292,7 +1480,9 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
         and (session.difficulty == "harder" or (session.turn % 3 == 0))
     )
 
+    remediation_candidate: Optional[dict[str, Any]] = None
     if sub.consecutive_failures >= 2:
+        remediation_candidate = weakest_ancestor_for_remediation(session, sub.id)
         if sub.level <= 1:
             move = (
                 f"User has {sub.consecutive_failures} consecutive misses on '{sub.id}' ({sub.level}/5). "
@@ -1305,6 +1495,13 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
                 f"User has {sub.consecutive_failures} consecutive misses on '{sub.id}'. "
                 "You may give a concise explanation of the single missing piece (log via 'explain'), "
                 "then ask a question that tests it from a different angle."
+            )
+        if remediation_candidate:
+            move += (
+                f" Targeted remediation check: consider 1 pinpoint probe on upstream prereq "
+                f"'{remediation_candidate['subskill_id']}' ({remediation_candidate['level']}/5, "
+                f"checked {remediation_candidate['turns_since_checked']}t ago) to verify it isn't the real blocker "
+                "(only pull focus back if that check fails)."
             )
     elif sub.level == 4 and session.target_level == 5:
         move = (
@@ -1385,6 +1582,7 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
         "covered_facets": covered_facets,
         "uncovered_facets": uncovered_facets,
         "unmet_prereqs": [{"id": p.id, "name": p.name, "level": p.level} for p in weak_prereqs],
+        "remediation_candidate": remediation_candidate,
         "open_misconceptions": [m.to_dict() for m in sub_open_mcs],
         "active_theses": [t.to_dict() for t in sub_theses],
         "suggest_devil_advocate": suggest_devil,

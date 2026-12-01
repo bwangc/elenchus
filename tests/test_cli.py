@@ -391,6 +391,25 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         html_text = (self.state_dir / "rome-dashboard.html").read_text(encoding="utf-8")
         self.assertIn("User-Requested Overrides", html_text)
+        self.assertIn("Knowledge Graph &amp; Frontier", html_text)
+
+        # CLI graph & prereq add/remove + cycle guard
+        code, out, _ = self.run_cli("graph", "rome")
+        self.assertEqual(code, 0)
+        self.assertIn("Layer 0 (foundations):", out)
+        self.assertIn("Summary:", out)
+
+        # Attempting to add a cycle on existing DAG fails cleanly
+        code, _, err = self.run_cli("prereq", "add", "rome", "republican-constitution", "gracchi-norms")
+        self.assertEqual(code, 1)
+        self.assertIn("cycle", err.lower())
+
+        # Explicit FIRe encompass weight CLI
+        code, out, _ = self.run_cli("encompass", "set", "rome", "gracchi-norms", "republican-constitution", "0.75")
+        self.assertEqual(code, 0)
+        self.assertIn("0.75", out)
+        code, out, _ = self.run_cli("encompass", "remove", "rome", "gracchi-norms", "republican-constitution")
+        self.assertEqual(code, 0)
 
 
 if __name__ == "__main__":

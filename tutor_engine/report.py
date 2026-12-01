@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
+from .graph import frontier_classification, topological_layers
 from .models import LEVEL_LABELS, Session
 from .rules import (
     calibration_stats,
@@ -209,6 +210,35 @@ def generate_html_report(session: Session, output_path: Path | str) -> Path:
         for w in weak[:3]
     )
 
+    # Knowledge Graph & Frontier layers
+    layers = topological_layers(session, scope="active")
+    frontier_map = frontier_classification(session, scope="active")
+    by_id = {s.id: s for s in session.subskills}
+    graph_rows = []
+    for li, layer in enumerate(layers):
+        layer_nodes = []
+        for s in layer:
+            st = frontier_map[s.id]
+            st_cls = "done" if st == "mastered" else ("focus" if st == "frontier" else "abandoned")
+            prereqs_txt = ""
+            if s.prereqs:
+                ptags = ", ".join(
+                    f"{pid} (L{by_id[pid].level})" if pid in by_id else pid for pid in s.prereqs
+                )
+                prereqs_txt = f' <span class="muted">← {_esc(ptags)}</span>'
+            layer_nodes.append(
+                f'<li><span class="badge {st_cls}">{_esc(st)}</span> '
+                f'<strong>{_esc(s.name)}</strong> (<code>{_esc(s.id)}</code>, L{s.level}/5){prereqs_txt}</li>'
+            )
+        graph_rows.append(
+            f'<tr><td class="muted">Layer {li}</td><td><ul style="margin:0;">{"".join(layer_nodes)}</ul></td></tr>'
+        )
+    ext_prereqs_html = (
+        f'<div class="muted" style="margin-bottom:8px;">External prereqs: {_esc(", ".join(session.external_prereqs))}</div>'
+        if session.external_prereqs
+        else ""
+    )
+
     doc = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -363,6 +393,17 @@ def generate_html_report(session: Session, output_path: Path | str) -> Path:
     </thead>
     <tbody>
       {''.join(subskill_rows)}
+    </tbody>
+  </table>
+
+  <h2>Knowledge Graph &amp; Frontier</h2>
+  {ext_prereqs_html}
+  <table>
+    <thead>
+      <tr><th>Depth</th><th>Nodes &amp; Prerequisite Dependencies</th></tr>
+    </thead>
+    <tbody>
+      {''.join(graph_rows)}
     </tbody>
   </table>
 

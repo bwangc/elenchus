@@ -26,6 +26,7 @@ from .models import (
 from .renderer import (
     export_save_block,
     parse_save_block,
+    render_knowledge_graph,
     render_skill_map,
     render_summary,
     render_verbose_status,
@@ -34,6 +35,7 @@ from .report import generate_html_report
 from .rules import (
     add_facet,
     add_misconception,
+    add_prereq,
     add_subskill,
     add_thesis,
     apply_diagnostic_placement,
@@ -44,9 +46,12 @@ from .rules import (
     record_check,
     record_diagnostic_question,
     record_explanation,
+    remove_encompass,
+    remove_prereq,
     remove_subskill,
     resolve_misconception,
     select_default_focus,
+    set_encompass,
     start_final_assessment,
     update_thesis,
 )
@@ -186,6 +191,12 @@ def _cmd_map(args: argparse.Namespace, store: SessionStore) -> int:
         print(render_verbose_status(session))
     else:
         print(render_skill_map(session, include_legend=args.legend, all_branches=args.all_branches))
+    return 0
+
+
+def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    print(render_knowledge_graph(session, all_branches=args.all_branches))
     return 0
 
 
@@ -385,6 +396,32 @@ def _cmd_facet(args: argparse.Namespace, store: SessionStore) -> int:
         for fid, desc in sub.facets.items():
             mark = "✓" if fid in cov else "○"
             print(f"  {mark} {fid:<24} {desc}")
+    return 0
+
+
+def _cmd_prereq(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.prereq_action == "add":
+        sid, pid = add_prereq(session, args.subskill, args.prereq)
+        store.save(session, event={"type": "prereq_add", "subskill_id": sid, "prereq_id": pid})
+        print(f"Wired prerequisite '{pid}' -> '{sid}'.")
+    elif args.prereq_action == "remove":
+        sid, pid = remove_prereq(session, args.subskill, args.prereq)
+        store.save(session, event={"type": "prereq_remove", "subskill_id": sid, "prereq_id": pid})
+        print(f"Removed prerequisite '{pid}' from '{sid}'.")
+    return 0
+
+
+def _cmd_encompass(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.enc_action == "set":
+        sid, tid, w = set_encompass(session, args.subskill, args.target, args.weight)
+        store.save(session, event={"type": "encompass_set", "subskill_id": sid, "target_id": tid, "weight": w})
+        print(f"Set FIRe encompassing weight '{sid}' -> '{tid}' = {w:.2f}.")
+    elif args.enc_action == "remove":
+        sid, tid = remove_encompass(session, args.subskill, args.target)
+        store.save(session, event={"type": "encompass_remove", "subskill_id": sid, "target_id": tid})
+        print(f"Removed explicit encompassing weight '{sid}' -> '{tid}'.")
     return 0
 
 
@@ -657,6 +694,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--verbose", action="store_true", help="Show mentor-side evidence, misconceptions & due reviews")
     sp.set_defaults(func=_cmd_map)
 
+    sp = sub.add_parser("graph", help="Render mentor knowledge graph, topological layers, and frontier status")
+    sp.add_argument("slug")
+    sp.add_argument("--all-branches", action="store_true", help="Show all branches in the DAG")
+    sp.set_defaults(func=_cmd_graph)
+
     sp = sub.add_parser("next", help="Get the next recommended pedagogical action (mentor view)")
     sp.add_argument("slug")
     sp.add_argument("--json", action="store_true", help="Output structured JSON")
@@ -754,6 +796,31 @@ def build_parser() -> argparse.ArgumentParser:
     fa_ls.add_argument("slug")
     fa_ls.add_argument("subskill")
     sp.set_defaults(func=_cmd_facet)
+
+    sp = sub.add_parser("prereq", help="Wire or remove prerequisite edges in the knowledge graph (cycle-checked)")
+    pr_sub = sp.add_subparsers(dest="prereq_action", required=True)
+    pr_add = pr_sub.add_parser("add", help="Add an upstream prerequisite edge to a subskill")
+    pr_add.add_argument("slug")
+    pr_add.add_argument("subskill")
+    pr_add.add_argument("prereq", help="Upstream prerequisite subskill id")
+    pr_rm = pr_sub.add_parser("remove", help="Remove an upstream prerequisite edge from a subskill")
+    pr_rm.add_argument("slug")
+    pr_rm.add_argument("subskill")
+    pr_rm.add_argument("prereq", help="Upstream prerequisite subskill id")
+    sp.set_defaults(func=_cmd_prereq)
+
+    sp = sub.add_parser("encompass", help="Configure explicit FIRe encompassing weights (0.0-1.0)")
+    en_sub = sp.add_subparsers(dest="enc_action", required=True)
+    en_set = en_sub.add_parser("set", help="Set explicit FIRe encompassing weight from subskill -> target")
+    en_set.add_argument("slug")
+    en_set.add_argument("subskill")
+    en_set.add_argument("target", help="Simpler/encompassed subskill id")
+    en_set.add_argument("weight", type=float, help="Weight in [0.0, 1.0] (0.0 blocks credit)")
+    en_rm = en_sub.add_parser("remove", help="Remove explicit encompassing weight override")
+    en_rm.add_argument("slug")
+    en_rm.add_argument("subskill")
+    en_rm.add_argument("target")
+    sp.set_defaults(func=_cmd_encompass)
 
     sp = sub.add_parser("difficulty", help="Adjust session difficulty (easier|normal|harder)")
     sp.add_argument("slug")

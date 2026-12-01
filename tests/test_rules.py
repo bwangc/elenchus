@@ -5,11 +5,22 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timedelta, timezone
 
+from tutor_engine.graph import (
+    ancestors,
+    descendants,
+    encompassing_flows,
+    frontier_classification,
+    reverse_encompassing_flows,
+    suggest_diagnostic_node,
+    topological_layers,
+    validate_dag,
+)
 from tutor_engine.models import Session, Subskill, utc_now_iso
-from tutor_engine.renderer import export_save_block, parse_save_block, render_skill_map
+from tutor_engine.renderer import export_save_block, parse_save_block, render_knowledge_graph, render_skill_map
 from tutor_engine.rules import (
     add_facet,
     add_misconception,
+    add_prereq,
     add_thesis,
     apply_diagnostic_placement,
     apply_user_requested_override,
@@ -21,8 +32,12 @@ from tutor_engine.rules import (
     record_check,
     record_diagnostic_question,
     record_explanation,
+    remove_encompass,
+    remove_prereq,
+    remove_subskill,
     resolve_misconception,
     select_default_focus,
+    set_encompass,
     skepticism_tier,
     start_final_assessment,
     update_thesis,
@@ -498,6 +513,140 @@ Covered:
         plan_l2 = next_action(s)
         self.assertNotIn("FOUNDATIONAL BUILD (L0-L1)", plan_l2["recommendation"])
         self.assertIn("predict-outcome", plan_l2["recommendation"])
+
+    def test_dag_validation_cycle_guard_and_prereq_wiring(self) -> None:
+        s = make_session(target_level=4)
+        add_prereq(s, "s2", "s1")
+        add_prereq(s, "s3", "s2")
+        validate_dag(s.subskills)
+        self.assertEqual(ancestors(s, "s3"), {"s2": 1, "s1": 2})
+        self.assertEqual(descendants(s, "s1"), {"s2": 1, "s3": 2})
+
+        # Self-cycle and transitive cycle must be rejected cleanly without mutating prereqs
+        with self.assertRaises(ValueError):
+            add_prereq(s, "s1", "s1")
+        with self.assertRaises(ValueError):
+            add_prereq(s, "s1", "s3")
+        self.assertEqual(s.get_subskill("s1").prereqs, [])
+
+        # Topological layers and frontier classification
+        layers = topological_layers(s)
+        self.assertEqual([[n.id for n in layer] for layer in layers], [["s1"], ["s2"], ["s3"]])
+        apply_diagnostic_placement(s, {"s1": 4, "s2": 2, "s3": 0})
+        self.assertEqual(
+            frontier_classification(s),
+            {"s1": "mastered", "s2": "frontier", "s3": "locked"},
+        )
+        graph_txt = render_knowledge_graph(s)
+        self.assertIn("[MASTERED] s1", graph_txt)
+        self.assertIn("[FRONTIER] s2", graph_txt)
+        self.assertIn("[LOCKED  ] s3", graph_txt)
+
+        # Removing prereq & removing subskill cleans up dangling edges
+        remove_prereq(s, "s3", "s2")
+        self.assertEqual(s.get_subskill("s3").prereqs, [])
+        remove_subskill(s, "s1")
+        self.assertEqual(s.get_subskill("s2").prereqs, [])
+
+    def test_graph_guided_diagnostic_and_targeted_remediation(self) -> None:
+        s = make_session(target_level=4)
+        add_prereq(s, "s2", "s1")
+        add_prereq(s, "s3", "s2")
+
+        # Initial diagnostic pick should be the midpoint (s2) for minimax DAG split
+        pick1 = suggest_diagnostic_node(s)
+        self.assertIsNotNone(pick1)
+        self.assertEqual(pick1["subskill_id"], "s2")
+        plan1 = next_action(s)
+        self.assertEqual(plan1["suggested_subskill_id"], "s2")
+
+        # Passing s2 infers s1 as soft-known, so next pick steps UP to s3
+        record_diagnostic_question(s, "s2", "pass", "solid on middle layer", "medium")
+        pick2 = suggest_diagnostic_node(s)
+        self.assertEqual(pick2["subskill_id"], "s3")
+        self.assertIn("s1", pick2["inferred_known_ids"])
+
+        # Now test fail propagation: on a fresh session, failing s2 infers s3 unknown -> steps DOWN to s1
+        s2 = make_session(target_level=4)
+        add_prereq(s2, "s2", "s1")
+        add_prereq(s2, "s3", "s2")
+        record_diagnostic_question(s2, "s2", "fail", "missed middle layer", "medium")
+        pick_down = suggest_diagnostic_node(s2)
+        self.assertEqual(pick_down["subskill_id"], "s1")
+        self.assertIn("s3", pick_down["inferred_unknown_ids"])
+
+        # Targeted remediation: 2 consecutive misses on s3 suggests pinpoint check on weakest ancestor (s2 at 3/5 vs s1 at 4/5)
+        apply_diagnostic_placement(s, {"s1": 4, "s2": 3, "s3": 2}, focus_id="s3")
+        record_check(s, "s3", outcome="fail", kind="apply", recall="unprompted")
+        record_check(s, "s3", outcome="fail", kind="apply", recall="unprompted")
+        plan_rem = next_action(s)
+        self.assertEqual(s.current_focus, "s3")  # non-hijacking!
+        self.assertIsNotNone(plan_rem["remediation_candidate"])
+        self.assertEqual(plan_rem["remediation_candidate"]["subskill_id"], "s2")
+        self.assertIn("Targeted remediation check", plan_rem["recommendation"])
+
+    def test_diagnostic_plus_minus_conflict_detection(self) -> None:
+        s = make_session(target_level=4)
+        add_prereq(s, "s2", "s1")
+        add_prereq(s, "s3", "s2")
+
+        # Pass s3 (+1 to s3, s2, s1) then fail s1 (-1 to s1, s2, s3) -> s2 has +1/-1 untested conflict!
+        record_diagnostic_question(s, "s3", "pass", "passed advanced node", "hard")
+        record_diagnostic_question(s, "s1", "fail", "missed root prereq", "easy")
+        pick = suggest_diagnostic_node(s)
+        self.assertIsNotNone(pick)
+        self.assertEqual(pick["subskill_id"], "s2")
+        self.assertIn("s2", pick["conflicts"])
+        self.assertEqual(pick["balances"]["s2"], 0)
+        plan = next_action(s)
+        self.assertIn("Prereq-postreq conflict", plan["recommendation"])
+
+    def test_fire_bidirectional_encompassings_discount_and_knockout_compression(self) -> None:
+        s = make_session(target_level=4)
+        add_prereq(s, "s2", "s1")
+        add_prereq(s, "s3", "s2")
+        # Full trunk s3 -> s2 (1.0), partial s2 -> s1 (0.5) => s3 -> s1 flow = 0.5
+        set_encompass(s, "s3", "s2", 1.0)
+        self.assertEqual(encompassing_flows(s, "s3"), {"s2": 1.0, "s1": 0.5})
+        self.assertEqual(reverse_encompassing_flows(s, "s1"), {"s2": 0.5, "s3": 0.5})
+
+        # Explicit 0.0 weight blocks credit on conceptual-only prereq
+        set_encompass(s, "s2", "s1", 0.0)
+        self.assertEqual(encompassing_flows(s, "s2"), {})
+        remove_encompass(s, "s2", "s1")  # reverts to default 0.5
+        self.assertEqual(encompassing_flows(s, "s2"), {"s1": 0.5})
+
+        apply_diagnostic_placement(s, {"s1": 4, "s2": 4, "s3": 3}, focus_id="s3")
+
+        # Early-repetition discount: s2 was just reviewed at turn 0, so a pass on s3 at turn 1 discounts credit (< 1.0)
+        r_early = record_check(s, "s3", outcome="pass", kind="apply", recall="unprompted")
+        self.assertLess(s.get_subskill("s2").implicit_review_credit, 0.5)
+        self.assertEqual(s.get_subskill("s2").last_reviewed_turn, 0)
+        self.assertFalse(any("FIRe: implicit review refreshed" in g for g in r_early.guidance))
+
+        # Advance turn so s2 & s1 are overdue -> Spaced Repetition Compression ranks s2 ABOVE s1 (knockout!)
+        s.turn = 14
+        due = due_reviews(s)
+        due_ids = [d["subskill_id"] for d in due]
+        self.assertEqual(due_ids[0], "s2")
+        self.assertIn("s1", due[0]["knockout_targets"])
+
+        # Passing s3 now (past due) grants full 1.0 discounted credit -> refreshes s2's timer without jumping review_stage!
+        old_stage = s.get_subskill("s2").review_stage
+        r_due = record_check(s, "s3", outcome="pass", kind="predict", recall="unprompted")
+        self.assertTrue(any("FIRe: implicit review refreshed s2" in g for g in r_due.guidance))
+        self.assertEqual(s.get_subskill("s2").last_reviewed_turn, s.turn)
+        self.assertEqual(s.get_subskill("s2").review_stage, old_stage)
+
+        # Upward FIRe penalty: failing a review on s1 pushes upward_penalty to s2 and s3
+        r_fail = record_check(s, "s1", outcome="fail", kind="recall", recall="unprompted", is_review=True)
+        self.assertTrue(any("FIRe: upward penalty propagated" in g for g in r_fail.guidance))
+        self.assertGreater(s.get_subskill("s2").upward_penalty, 0.0)
+        self.assertGreater(s.get_subskill("s3").upward_penalty, 0.0)
+
+        # Unprompted pass on s2 clears s2's upward_penalty
+        record_check(s, "s2", outcome="pass", kind="apply", recall="unprompted")
+        self.assertEqual(s.get_subskill("s2").upward_penalty, 0.0)
 
 
 if __name__ == "__main__":

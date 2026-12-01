@@ -47,6 +47,8 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ./tutor branch <slug> <branch_id>                     # Switch branch in a 2-level topic tree
 ./tutor subskill add <slug> <id> "Name" [--level 0-5] [--position start|end] [--prereq <id>]
 ./tutor subskill remove <slug> <id>                   # Remove a subskill mid-session
+./tutor prereq add|remove <slug> <subskill> <prereq>  # Wire/remove DAG prerequisite edges (cycle-checked)
+./tutor encompass set|remove <slug> <subskill> <target> [0.0-1.0] # Override FIRe implicit credit weight
 ./tutor difficulty <slug> easier|normal|harder        # Adjust difficulty
 ```
 
@@ -70,6 +72,7 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ```bash
 ./tutor map <slug> [--legend] [--all-branches]        # Exact SKILL.md ASCII map (user-facing)
 ./tutor map <slug> --verbose                          # Internal mentor view (evidence, due reviews, calibration)
+./tutor graph <slug> [--all-branches]                 # Mentor knowledge graph (layers, prereqs, frontier status)
 ./tutor final-start <slug>                            # Unlock final mixed assessment (requires all active >= target)
 ./tutor summary <slug>                                # Final map + weakest/most-fragile areas + calibration
 ./tutor report <slug>                                 # Generate self-contained HTML dashboard in state/

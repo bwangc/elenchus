@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .graph import validate_dag
 from .models import Session, Subskill, utc_now_iso
 from .storage import sanitize_slug
 
@@ -71,11 +72,13 @@ def load_curriculum_session(
             description=item.get("description", ""),
             level5_criteria=item.get("level5_criteria", ""),
             prereqs=list(item.get("prereqs", [])),
+            encompasses={k: float(v) for k, v in dict(item.get("encompasses", {})).items()},
             facets=dict(item.get("facets", {})),
         )
         for item in data["subskills"]
     ]
 
+    validate_dag(subskills)
     resolved_mode = mode if mode is not None else data.get("mode", "exact")
 
     return Session(

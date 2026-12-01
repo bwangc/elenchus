@@ -8,6 +8,7 @@ import re
 import zlib
 from typing import Optional
 
+from .graph import frontier_classification, topological_layers
 from .models import LEVEL_LABELS, Misconception, Session, Subskill, utc_now_iso
 from .rules import (
     calibration_stats,
@@ -136,9 +137,11 @@ def render_verbose_status(session: Session) -> str:
     if reviews:
         lines.append("\nDue Stealth Reviews (do NOT announce to learner):")
         for r in reviews:
+            ko_txt = f", knockouts=[{', '.join(r['knockout_targets'])}]" if r.get("knockout_targets") else ""
+            pen_txt = f", penalty={r['upward_penalty']}" if r.get("upward_penalty") else ""
             lines.append(
                 f"  - {r['subskill_id']} (L{r['level']}, {r['turns_since']}t / {r['days_since']}d ago, "
-                f"lapses={r['lapses']})"
+                f"lapses={r['lapses']}{pen_txt}{ko_txt})"
             )
 
     cal = calibration_stats(session)
@@ -157,6 +160,70 @@ def render_verbose_status(session: Session) -> str:
             sub_txt = f" ({ovr['subskill_id']})" if ovr.get("subskill_id") else ""
             lines.append(f"  - [{ovr['id']}] t{ovr['turn']} {ovr['action']}{sub_txt}: {ovr['reason']}")
 
+    return "\n".join(lines)
+
+
+def render_knowledge_graph(session: Session, all_branches: bool = False) -> str:
+    """Mentor-side topological knowledge graph showing layers, prereq edges, and frontier status."""
+    scope = "all" if all_branches else "active"
+    layers = topological_layers(session, scope=scope)
+    statuses = frontier_classification(session, scope=scope)
+    by_id = {s.id: s for s in session.subskills}
+    threshold = min(3, session.target_level)
+
+    title = session.topic
+    if session.active_branch and not all_branches:
+        bname = session.branches.get(session.active_branch, session.active_branch)
+        title = f"{session.topic} ({bname})"
+
+    lines = [f"Knowledge Graph — {title} (target: {session.target_level}/5, prereq unlock >= {threshold}/5)"]
+    if session.external_prereqs:
+        lines.append(f"External prereqs: {', '.join(session.external_prereqs)}")
+    lines.append("-" * 72)
+
+    badge_map = {
+        "mastered": "MASTERED",
+        "frontier": "FRONTIER",
+        "locked": "LOCKED  ",
+    }
+
+    for idx, layer in enumerate(layers):
+        label = "foundations" if idx == 0 else f"tier {idx}"
+        lines.append(f"Layer {idx} ({label}):")
+        for sub in layer:
+            st = badge_map[statuses[sub.id]]
+            bar = _bar_10(sub.level * 2)
+            focus_mark = "  <- focus" if sub.id == session.current_focus and session.phase == "teaching" else ""
+            prereq_part = ""
+            if sub.prereqs:
+                parts = []
+                for pid in sub.prereqs:
+                    p = by_id.get(pid)
+                    if p is None:
+                        parts.append(f"{pid}?")
+                    elif p.level < threshold:
+                        parts.append(f"{pid}({p.level}/5!)")
+                    else:
+                        parts.append(f"{pid}({p.level}/5)")
+                prereq_part = f"  <- [{', '.join(parts)}]"
+            branch_tag = f" ({sub.branch})" if all_branches and sub.branch else ""
+            fire_bits = []
+            if sub.implicit_review_credit > 0:
+                fire_bits.append(f"FIRe:{sub.implicit_review_credit:.2f}")
+            if sub.upward_penalty > 0:
+                fire_bits.append(f"pen:{sub.upward_penalty:.2f}")
+            fire_tag = f"  [{', '.join(fire_bits)}]" if fire_bits else ""
+            lines.append(
+                f"  [{st}] {sub.id:<26} [{bar}] {sub.level}/5{branch_tag}{prereq_part}{fire_tag}{focus_mark}"
+            )
+
+    lines.append("-" * 72)
+    frontier_ids = [sid for sid, st in statuses.items() if st == "frontier"]
+    locked_ids = [sid for sid, st in statuses.items() if st == "locked"]
+    mastered_ids = [sid for sid, st in statuses.items() if st == "mastered"]
+    lines.append(
+        f"Summary: {len(mastered_ids)} mastered | {len(frontier_ids)} frontier (unlocked) | {len(locked_ids)} locked"
+    )
     return "\n".join(lines)
 
 
