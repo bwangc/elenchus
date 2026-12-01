@@ -389,8 +389,9 @@ def record_explanation(
         "reason": reason,
         "note": note,
         "guidance": (
-            "Explanation logged. Immediately re-test the same idea from a different angle "
-            "(it will count as post_explanation, not unprompted recall)."
+            "Explanation logged. Keep it to a single underivable premise (never a multi-concept glossary), "
+            "then ask a question that makes the learner derive or apply it from a fresh angle "
+            "(counts as post_explanation, not unprompted recall)."
         ),
     }
 
@@ -471,6 +472,11 @@ def record_check(
         raise ValueError(f"Invalid kind '{kind}'. Must be one of {VALID_KINDS}.")
     if recall not in VALID_RECALL_MODES:
         raise ValueError(f"Invalid recall '{recall}'. Must be one of {VALID_RECALL_MODES}.")
+    if recall == "scaffold" and (session.phase == "final_assessment" or is_review):
+        raise ValueError(
+            "recall='scaffold' is only for teaching-phase discovery stepping stones "
+            "(not spaced reviews or final assessment)."
+        )
     if devil_advocate not in VALID_DEVIL_ADVOCATE:
         raise ValueError(
             f"Invalid devil_advocate '{devil_advocate}'. Must be one of {VALID_DEVIL_ADVOCATE}."
@@ -528,13 +534,14 @@ def record_check(
     elif devil_advocate == "caved":
         sub.devil_advocate_caved += 1
 
-    # Update tallies
-    if outcome == "pass":
-        sub.total_passes += 1
-    elif outcome == "partial":
-        sub.total_partials += 1
-    else:
-        sub.total_fails += 1
+    # Update tallies (scaffold discovery steps don't skew mastery error rates or floor)
+    if effective_recall != "scaffold":
+        if outcome == "pass":
+            sub.total_passes += 1
+        elif outcome == "partial":
+            sub.total_partials += 1
+        else:
+            sub.total_fails += 1
 
     sub.last_checked_turn = session.turn
     sub.last_checked_at = now
@@ -641,7 +648,12 @@ def record_check(
             )
     else:
         # Teaching phase (or post-completion maintenance)
-        if is_review:
+        if effective_recall == "scaffold":
+            guidance.append(
+                "SCAFFOLD step logged (discovery stepping stone — does not count toward the 2+ mastery floor "
+                "or failure streaks). Keep building intuition one small step at a time, then test cold once the model clicks."
+            )
+        elif is_review:
             if outcome == "pass" and devil_advocate != "caved":
                 sub.consecutive_failures = 0
                 sub.last_reviewed_turn = session.turn
@@ -741,7 +753,7 @@ def record_check(
         if not missing_rev:
             guidance.extend(_eligibility_guidance(sub, via_review=True))
 
-    if session.mode == "open" and outcome in ("fail", "partial") and flaw is None:
+    if session.mode == "open" and effective_recall != "scaffold" and outcome in ("fail", "partial") and flaw is None:
         guidance.append(
             "ANTI-ORTHODOXY GUARD: In 'open' mode, tag non-passes with --flaw "
             f"({'|'.join(VALID_OPEN_FLAWS)}) — never fail a take merely for disagreeing with consensus."
@@ -1045,7 +1057,7 @@ def apply_user_requested_override(
 
 def calibration_stats(session: Session) -> dict[str, Any]:
     """Compute Jane Street-style epistemic calibration metrics from confidence-tagged checks."""
-    samples = [c for c in session.checks if c.confidence is not None]
+    samples = [c for c in session.checks if c.confidence is not None and c.recall != "scaffold"]
     if not samples:
         return {"count": 0}
 
@@ -1119,6 +1131,7 @@ def discipline_pulse(session: Session) -> Optional[list[str]]:
         return None
     if len(session.checks) == 0 or (session.turn > 0 and session.turn % 3 == 0):
         return [
+            "SOCRATIC METHOD: teach primarily by asking questions that force the user to reason, predict, and explain — not by lecturing.",
             "ONE QUESTION: Ask one question at a time (don't bundle two with 'and'); end immediately after '?'.",
             "ON A MISS: Do not give the answer—ask a narrower question exposing the contradiction; only explain briefly after 2-3 failed attempts (or for underivable new material), then re-test from a fresh angle.",
             "STRICT GRADING: Vague or partially-correct = 'partial', NEVER 'pass'; probe until you know they understand and never attribute unexpressed insight.",
@@ -1280,11 +1293,19 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
     )
 
     if sub.consecutive_failures >= 2:
-        move = (
-            f"User has {sub.consecutive_failures} consecutive misses on '{sub.id}'. "
-            "You may give a concise 2-4 sentence explanation (log via 'explain'), "
-            "then immediately ask a re-test question from a different angle."
-        )
+        if sub.level <= 1:
+            move = (
+                f"User has {sub.consecutive_failures} consecutive misses on '{sub.id}' ({sub.level}/5). "
+                "Drop to a smaller stepping-stone question anchored to something they already know "
+                "(log discovery steps with --recall scaffold), or state at most ONE underivable premise "
+                "via 'explain' before asking them to derive what follows."
+            )
+        else:
+            move = (
+                f"User has {sub.consecutive_failures} consecutive misses on '{sub.id}'. "
+                "You may give a concise explanation of the single missing piece (log via 'explain'), "
+                "then ask a question that tests it from a different angle."
+            )
     elif sub.level == 4 and session.target_level == 5:
         move = (
             f"Target is 5/5 mastery on '{sub.id}'. Missing: {'; '.join(missing)}. "
@@ -1296,7 +1317,14 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
             "Ask a concrete prediction or flaw-finding question that tests whether it's truly resolved."
         )
     else:
-        if session.mode == "open":
+        if sub.level <= 1 and session.difficulty != "harder":
+            style_hint = (
+                "FOUNDATIONAL BUILD (L0-L1): Build ONE atomic idea at a time from an anchor the learner already trusts "
+                "using small, answerable Socratic stepping-stone questions (log discovery steps with --recall scaffold "
+                "so they don't inflate the 2+ mastery floor). Let them reason out the mechanism before naming jargon, "
+                "then test cold once the mental model clicks."
+            )
+        elif session.mode == "open":
             style_hint = {
                 "easier": "Ask a concrete chronological, actor-incentive, or cause-and-effect question.",
                 "normal": (

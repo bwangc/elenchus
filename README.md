@@ -1,6 +1,6 @@
 # Jane Street Socratic Tutor — Local Mastery Workspace
 
-A rigorous, state-backed implementation of Jane Street's [`SKILL.md`](./SKILL.md) designed
+A rigorous, state-backed implementation of Jane Street's [`SKILL.md`](./.agents/skills/socratic-tutor/SKILL.md) designed
 for deep technical and quantitative mastery.
 
 Bare-prompt Socratic tutoring breaks down over long sessions: models inflate grades, forget
@@ -12,8 +12,7 @@ state engine (`./tutor`) that enforces `SKILL.md`'s exact rules programmatically
 
 | Path | Purpose |
 | :--- | :--- |
-| [`SKILL.md`](./SKILL.md) | Verbatim original Jane Street Socratic Tutor skill |
-| [`.agents/skills/socratic-tutor/SKILL.md`](./.agents/skills/socratic-tutor/SKILL.md) | Workspace-wired Antigravity skill integrating `./tutor` |
+| [`.agents/skills/socratic-tutor/SKILL.md`](./.agents/skills/socratic-tutor/SKILL.md) | Verbatim Jane Street Socratic Tutor skill wired to `./tutor` extensions |
 | [`AGENTS.md`](./AGENTS.md) | Cross-agent workspace rules (Antigravity, Claude Code, Codex, etc.) |
 | [`tutor`](./tutor) + [`tutor_engine/`](./tutor_engine/) | Pure Python 3 CLI, rule engine, ASCII renderer, exercise harness & HTML dashboard |
 | [`curricula/`](./curricula/) | Curated 2-branch starter topic trees with prerequisite DAGs & facets (OCaml, CPU/lock-free, Linux networking, probability/EV, options/microstructure, Fall of the Roman Republic) |

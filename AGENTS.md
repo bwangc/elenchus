@@ -1,16 +1,15 @@
 # Workspace Instructions — Jane Street Socratic Tutor
 
-This workspace implements Jane Street's `socratic-tutor` skill (`SKILL.md`, preserved
-verbatim at the root) with a deterministic local state tracker, strict promotion rule
-enforcer, unannounced spaced-review scheduler, verifiable exercise runner, and mastery
-dashboard.
+This workspace implements Jane Street's `socratic-tutor` skill (`.agents/skills/socratic-tutor/SKILL.md`)
+with a deterministic local state tracker, strict promotion rule enforcer, unannounced
+spaced-review scheduler, verifiable exercise runner, and mastery dashboard.
 
 ## Core Rules for Any Agent in This Workspace
 
-1. **Never edit Jane Street's original `SKILL.md`**: Root `SKILL.md` is Jane Street's
-   verbatim original, and `.agents/skills/socratic-tutor/SKILL.md` preserves it verbatim
-   below its pointer note. Put all local customizations and extensions in
-   `.agents/skills/socratic-tutor/references/tutor-extensions.md` (not in `SKILL.md`).
+1. **Never edit Jane Street's original `SKILL.md` rules**: `.agents/skills/socratic-tutor/SKILL.md`
+   preserves Jane Street's verbatim original below its pointer note. Put all local
+   customizations and extensions in `.agents/skills/socratic-tutor/references/tutor-extensions.md`
+   (not in `SKILL.md`).
 2. **Respect the Guard**: Do NOT launch Socratic tutoring for one-off factual questions
    ("what is X?", "explain Y"). Answer those directly. Activate tutoring only when the user
    explicitly asks to learn, practice, be quizzed/drilled, or resume a tutoring session

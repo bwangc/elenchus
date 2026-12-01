@@ -458,7 +458,46 @@ Covered:
         record_check(s, "s1", outcome="partial", kind="explain", recall="unprompted")
         pulse = next_action(s)["discipline_pulse"]
         self.assertIsNotNone(pulse)
+        self.assertEqual(
+            pulse[0],
+            "SOCRATIC METHOD: teach primarily by asking questions that force the user to reason, predict, and explain — not by lecturing.",
+        )
         self.assertTrue(any("STRICT GRADING" in line for line in pulse))
+
+    def test_scaffold_recall_and_foundational_build_mode(self) -> None:
+        s = make_session(target_level=4)
+        apply_diagnostic_placement(s, {"s1": 1, "s2": 4, "s3": 4}, focus_id="s1")
+
+        # L0-L1 triggers Foundational Build Mode in next_action
+        plan = next_action(s)
+        self.assertIn("FOUNDATIONAL BUILD (L0-L1)", plan["recommendation"])
+        self.assertIn("--recall scaffold", plan["recommendation"])
+
+        # Scaffold stepping stones log turns without inflating evidence_since_level, tallies, or failure streaks
+        r1 = record_check(s, "s1", outcome="pass", kind="predict", recall="scaffold", note="stepping stone 1")
+        r2 = record_check(s, "s1", outcome="pass", kind="explain", recall="scaffold", note="stepping stone 2")
+        r3 = record_check(s, "s1", outcome="fail", kind="predict", recall="scaffold", note="exploring intuition")
+        self.assertEqual(s.turn, 3)
+        sub = s.get_subskill("s1")
+        self.assertEqual(len(sub.evidence_since_level), 0)
+        self.assertEqual(sub.total_passes, 0)
+        self.assertEqual(sub.total_fails, 0)
+        self.assertEqual(sub.consecutive_failures, 0)
+        self.assertTrue(any("SCAFFOLD step logged" in g for g in r1.guidance))
+        self.assertFalse(r2.level_changed)
+        self.assertFalse(r3.level_changed)
+        with self.assertRaises(ValueError):
+            promote_subskill(s, "s1", reason="scaffold passes must never satisfy promotion floor")
+
+        # Scaffold is disallowed on spaced reviews and final assessment
+        with self.assertRaises(ValueError):
+            record_check(s, "s2", outcome="pass", kind="recall", recall="scaffold", is_review=True)
+
+        # Once subskill reaches L2+, next_action leaves Foundational Build Mode for standard testing
+        sub.level = 2
+        plan_l2 = next_action(s)
+        self.assertNotIn("FOUNDATIONAL BUILD (L0-L1)", plan_l2["recommendation"])
+        self.assertIn("predict-outcome", plan_l2["recommendation"])
 
 
 if __name__ == "__main__":

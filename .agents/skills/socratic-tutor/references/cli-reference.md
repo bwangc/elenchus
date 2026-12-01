@@ -32,7 +32,7 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ./tutor check <slug> <subskill> \
   --outcome pass|partial|fail \
   --kind recall|predict|explain|apply|flaw_find|connect|debug|edge_case|adversarial|teach_back|exercise|integrative|steelman|crux|source_critique|synthesis \
-  --recall unprompted|prompted|post_explanation \
+  --recall unprompted|prompted|post_explanation|scaffold \
   [--review] \
   [--devil-advocate not_tested|held|caved] \
   [--confidence 0.85] \
