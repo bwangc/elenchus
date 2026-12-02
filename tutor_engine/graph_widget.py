@@ -305,7 +305,7 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
     .card-body {{ transition: transform 150ms ease; }}
     .node-group.is-pinned .card-body {{ transform: translateY(-2.5px); }}
     .card-glow {{ transition: opacity 180ms ease; }}
-    .edge-path {{ transition: opacity 150ms ease, stroke-width 150ms ease; fill: none; }}
+    .edge-path {{ transition: opacity 150ms ease, stroke-width 150ms ease; fill: none; stroke-linecap: round; }}
     .pill-btn {{
       transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
     }}
@@ -486,6 +486,8 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
 
     let edgeElements = [];
     let nodeElements = {{}};
+    let extraEdgesGroup = null;
+    let activeExtraGroup = null;
 
     function buildBranchFilters() {{
       const container = document.getElementById('branch-filters');
@@ -535,14 +537,20 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       nodeElements = {{}};
 
       const defs = el('defs');
-      const mkMarker = (id, color) => {{
-        const m = el('marker', {{ id, viewBox: '0 0 10 10', refX: '8.5', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' }});
-        m.appendChild(el('path', {{ d: 'M 0 1.5 L 9 5 L 0 8.5 z', fill: color }}));
+      const mkArrow = (id, color) => {{
+        const m = el('marker', {{
+          id, viewBox: '0 0 8 8', refX: '6.3', refY: '4',
+          markerWidth: '9', markerHeight: '9', markerUnits: 'userSpaceOnUse', orient: 'auto',
+        }});
+        m.appendChild(el('path', {{
+          d: 'M 1.5 1.2 L 6 4 L 1.5 6.8', fill: 'none', stroke: color,
+          'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+        }}));
         return m;
       }};
-      defs.appendChild(mkMarker('arrow-muted', 'var(--muted-foreground)'));
-      defs.appendChild(mkMarker('arrow-fire', 'var(--qt-amber)'));
-      DATA.branches.forEach(b => defs.appendChild(mkMarker(`arrow-b-${{b.id}}`, b.color)));
+      defs.appendChild(mkArrow('arrow-muted', 'var(--muted-foreground)'));
+      defs.appendChild(mkArrow('arrow-fire', 'var(--qt-amber)'));
+      DATA.branches.forEach(b => defs.appendChild(mkArrow(`arrow-b-${{b.id}}`, b.color)));
       const pinBlur = el('filter', {{ id: 'pin-blur', x: '-35%', y: '-45%', width: '170%', height: '190%' }});
       pinBlur.appendChild(el('feGaussianBlur', {{ stdDeviation: '5.5' }}));
       defs.appendChild(pinBlur);
@@ -584,7 +592,8 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
             d = `M ${{x1}} ${{y1 + 14}} C ${{x1 + 110}} ${{bottomY}}, ${{x2 - 140}} ${{bottomY}}, ${{x2}} ${{y2 + 10}}`;
           }} else {{
             const dx = Math.max(24, (x2 - x1) * 0.5);
-            d = `M ${{x1}} ${{y1}} C ${{x1 + dx}} ${{y1}}, ${{x2 - dx}} ${{y2}}, ${{x2}} ${{y2}}`;
+            const arriveY = y2 + (y1 - y2) * 0.28;
+            d = `M ${{x1}} ${{y1}} C ${{x1 + dx}} ${{y1}}, ${{x2 - dx * 0.72}} ${{arriveY}}, ${{x2}} ${{y2}}`;
           }}
 
           const explicitW = target.encompasses[pid];
@@ -616,13 +625,10 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
         }});
       }});
 
-      const nodesGroup = el('g');
-      svg.appendChild(nodesGroup);
-
-      const extraEdgesGroup = el('g', {{ 'pointer-events': 'none' }});
+      extraEdgesGroup = el('g', {{ 'pointer-events': 'none' }});
       svg.appendChild(extraEdgesGroup);
 
-      // Non-direct-prereq FIRe encompassing links (overlay shown only on hover/pin in Advanced display)
+      // Non-direct-prereq FIRe encompassing links (behind nodes, shown in Advanced display)
       NODES.forEach(target => {{
         Object.entries(target.encompasses || {{}}).forEach(([pid, w]) => {{
           if (target.prereqs.includes(pid) || w <= 0) return;
@@ -633,12 +639,12 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
           const x2 = COL_X[target.col] + NODE_W / 2;
           const y2 = ROW_Y(target.row);
           const midX = (x1 + x2) / 2;
-          const arcY = Math.max(12, Math.min(y1, y2) - 34);
+          const arcY = Math.max(8, Math.min(y1, y2) - 42);
           const d = `M ${{x1}} ${{y1}} Q ${{midX}} ${{arcY}}, ${{x2}} ${{y2}}`;
 
           const path = el('path', {{
-            d, class: 'edge-path', stroke: 'var(--qt-amber)', 'stroke-width': '1.8',
-            'stroke-dasharray': '5 3', 'marker-end': 'url(#arrow-fire)',
+            d, class: 'edge-path', stroke: 'var(--qt-amber)', 'stroke-width': '1.5',
+            'stroke-dasharray': '4 3', 'marker-end': 'url(#arrow-fire)',
           }});
           extraEdgesGroup.appendChild(path);
 
@@ -659,6 +665,15 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
           edgeElements.push({{ srcId: pid, dstId: target.id, path, badge, isHighFire: w >= 0.7, isZeroFire: false, isExtraFire: true }});
         }});
       }});
+
+      const nodesGroup = el('g');
+      svg.appendChild(nodesGroup);
+
+      activeExtraGroup = el('g', {{ 'pointer-events': 'none' }});
+      svg.appendChild(activeExtraGroup);
+
+      const overlayGroup = el('g', {{ 'pointer-events': 'none' }});
+      svg.appendChild(overlayGroup);
 
       NODES.forEach(n => {{
         const x = COL_X[n.col];
@@ -734,12 +749,12 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
         }}, `${{n.level}}/5`));
 
         let advTag = null;
-        if (fanout >= 3 || n.penalty > 0 || n.credit > 0) {{
-          const tagTxt = n.penalty > 0 ? `!${{n.penalty.toFixed(1)}}` : (n.credit > 0 ? `+${{n.credit.toFixed(1)}}` : `×${{fanout}}`);
-          const tagCol = n.penalty > 0 ? 'var(--qt-coral)' : (n.credit > 0 ? 'var(--qt-amber)' : 'var(--muted-foreground)');
+        if (n.penalty > 0 || n.credit > 0) {{
+          const tagTxt = n.penalty > 0 ? `!${{n.penalty.toFixed(1)}}` : `+${{n.credit.toFixed(1)}}`;
+          const tagCol = n.penalty > 0 ? 'var(--qt-coral)' : 'var(--qt-amber)';
           advTag = el('text', {{
             x: NODE_W - 7, y: 34, 'text-anchor': 'end', 'font-size': '12',
-            'font-weight': n.penalty > 0 || n.credit > 0 ? '600' : '500', fill: tagCol,
+            'font-weight': '600', fill: tagCol,
           }}, tagTxt);
           body.appendChild(advTag);
         }}
@@ -780,8 +795,8 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
             'font-weight': '700', 'font-style': 'italic', 'letter-spacing': '0.02em',
             fill: '#ffffff',
           }}, 'Level Up!'));
-          extraEdgesGroup.appendChild(el('g', {{ transform: `translate(${{x}}, ${{y}})` }}));
-          extraEdgesGroup.lastChild.appendChild(badgeG);
+          overlayGroup.appendChild(el('g', {{ transform: `translate(${{x}}, ${{y}})` }}));
+          overlayGroup.lastChild.appendChild(badgeG);
         }}
 
         g.addEventListener('mouseenter', () => {{ hoverId = n.id; renderVisualState(); }});
@@ -956,51 +971,56 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       }});
 
       edgeElements.forEach(e => {{
-        if (e.isExtraFire) {{
-          const showExtra = advancedMode && inspecting && (e.srcId === targetId || e.dstId === targetId);
-          e.path.style.display = showExtra ? 'block' : 'none';
-          if (e.badge) e.badge.style.display = showExtra ? 'block' : 'none';
-          e.path.setAttribute('opacity', showExtra ? '0.9' : '0');
-          if (e.badge) e.badge.style.opacity = showExtra ? '1' : '0';
-          return;
-        }}
-
         const srcInBranch = activeBranch === 'all' || byId[e.srcId].branch === activeBranch;
         const dstInBranch = activeBranch === 'all' || byId[e.dstId].branch === activeBranch;
         const branchMatch = srcInBranch && dstInBranch;
         const branchTouch = srcInBranch || dstInBranch;
 
-        const isAncEdge = targetId && (anc.has(e.srcId) && (anc.has(e.dstId) || e.dstId === targetId));
-        const isDescEdge = targetId && ((e.srcId === targetId || desc.has(e.srcId)) && desc.has(e.dstId));
-        const showFire = advancedMode && e.isHighFire;
-
-        if (e.badge) e.badge.style.display = advancedMode ? 'block' : 'none';
-
-        if (!branchTouch && !(inspecting && (isAncEdge || isDescEdge))) {{
-          e.path.setAttribute('stroke', showFire ? 'var(--qt-amber)' : 'var(--muted-foreground)');
-          e.path.setAttribute('stroke-width', '1.15');
-          e.path.setAttribute('marker-end', showFire ? 'url(#arrow-fire)' : 'url(#arrow-muted)');
-          e.path.setAttribute('opacity', '0.09');
-          if (e.badge) e.badge.style.opacity = '0.1';
+        if (e.isExtraFire) {{
+          e.path.style.display = advancedMode ? 'block' : 'none';
+          if (e.badge) e.badge.style.display = advancedMode ? 'block' : 'none';
+          if (!advancedMode) return;
+          const onPeer = inspecting && (e.srcId === targetId || e.dstId === targetId);
+          const parent = onPeer ? activeExtraGroup : extraEdgesGroup;
+          if (e.path.parentNode !== parent) {{
+            parent.appendChild(e.path);
+            if (e.badge) parent.appendChild(e.badge);
+          }}
+          const op = onPeer ? '0.94' : (inspecting ? '0.14' : (branchTouch ? '0.78' : '0.18'));
+          e.path.setAttribute('opacity', op);
+          if (e.badge) e.badge.style.opacity = onPeer ? '1' : (inspecting ? '0.18' : (branchTouch ? '0.9' : '0.22'));
           return;
         }}
+
+        const isAncEdge = targetId && (anc.has(e.srcId) && (anc.has(e.dstId) || e.dstId === targetId));
+        const isDescEdge = targetId && ((e.srcId === targetId || desc.has(e.srcId)) && desc.has(e.dstId));
+
+        if (e.badge) e.badge.style.display = advancedMode ? 'block' : 'none';
 
         const srcBranch = byId[e.srcId].branch;
         const srcColor = (BRANCH_MAP[srcBranch] || DATA.branches[0]).color;
         const srcMarker = `url(#arrow-b-${{srcBranch}})`;
 
+        if (!branchTouch && !(inspecting && (isAncEdge || isDescEdge))) {{
+          e.path.setAttribute('stroke', 'var(--muted-foreground)');
+          e.path.setAttribute('stroke-width', '1.15');
+          e.path.setAttribute('marker-end', 'url(#arrow-muted)');
+          e.path.setAttribute('opacity', '0.09');
+          if (e.badge) e.badge.style.opacity = '0.1';
+          return;
+        }}
+
         if (isAncEdge || isDescEdge) {{
-          const useFire = showFire && isDescEdge;
-          e.path.setAttribute('stroke', useFire ? 'var(--qt-amber)' : srcColor);
-          e.path.setAttribute('stroke-width', isAncEdge ? '2.2' : '2.1');
+          e.path.setAttribute('stroke', srcColor);
+          e.path.setAttribute('stroke-width', isAncEdge ? '2.1' : '2.0');
+          e.path.setAttribute('marker-end', srcMarker);
           e.path.setAttribute('opacity', (isAncEdge || branchMatch || inspecting) ? '0.92' : '0.45');
-          e.path.setAttribute('marker-end', useFire ? 'url(#arrow-fire)' : srcMarker);
           if (e.badge) e.badge.style.opacity = (isAncEdge || branchMatch || inspecting) ? '1' : '0.45';
         }} else {{
-          e.path.setAttribute('stroke', showFire ? 'var(--qt-amber)' : (branchMatch ? srcColor : 'var(--muted-foreground)'));
-          e.path.setAttribute('stroke-width', showFire ? '1.8' : (branchMatch ? '1.45' : '1.15'));
-          e.path.setAttribute('opacity', inspecting ? '0.12' : (branchMatch ? (showFire ? '0.82' : '0.58') : '0.14'));
-          e.path.setAttribute('marker-end', showFire ? 'url(#arrow-fire)' : (branchMatch ? srcMarker : 'url(#arrow-muted)'));
+          e.path.setAttribute('stroke', branchMatch ? srcColor : 'var(--muted-foreground)');
+          e.path.setAttribute('stroke-width', branchMatch ? '1.45' : '1.15');
+          e.path.setAttribute('marker-end', branchMatch ? srcMarker : 'url(#arrow-muted)');
+          e.path.setAttribute('opacity', inspecting ? '0.12' : (branchMatch ? '0.58' : '0.14'));
           if (e.badge) e.badge.style.opacity = inspecting ? '0.18' : (branchMatch ? '0.85' : '0.18');
         }}
       }});
