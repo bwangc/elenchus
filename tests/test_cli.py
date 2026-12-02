@@ -405,7 +405,7 @@ class TestTutorCLI(unittest.TestCase):
         code, out, _ = self.run_cli("graph", "rome", "--html", str(graph_html_path))
         self.assertEqual(code, 0)
         graph_html = graph_html_path.read_text(encoding="utf-8")
-        self.assertIn("L0 · Root", graph_html)
+        self.assertIn("`L${c}`", graph_html)
         self.assertIn("Advanced display", graph_html)
         self.assertIn("contextmenu", graph_html)
         self.assertIn("Republican Constitution & Checks", graph_html)
@@ -422,6 +422,32 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("0.75", out)
         code, out, _ = self.run_cli("encompass", "remove", "rome", "gracchi-norms", "republican-constitution")
         self.assertEqual(code, 0)
+
+        # Branch full name + custom short_name pill in graph HTML
+        code, _, _ = self.run_cli(
+            "init",
+            "branched-demo",
+            "--topic",
+            "Branched Demo",
+            "--mode",
+            "exact",
+            "--branch",
+            "b1:Current, Resistance & DC Circuits|DC Circuits",
+            "--branch",
+            "b2:Magnetism, AC & Electronics|Magnetism & AC",
+            "--subskill",
+            "b1/s1:Current & Ohm's Law|Ohm's Law",
+            "--subskill",
+            "b2/s2:AC & Transformers",
+        )
+        self.assertEqual(code, 0)
+        bgraph_path = self.state_dir / "branched-demo.html"
+        code, _, _ = self.run_cli("graph", "branched-demo", "--html", str(bgraph_path))
+        self.assertEqual(code, 0)
+        bhtml = bgraph_path.read_text(encoding="utf-8")
+        self.assertIn("B1 DC Circuits", bhtml)
+        self.assertIn("B2 Magnetism & AC", bhtml)
+        self.assertIn("B1 · Current, Resistance & DC Circuits", bhtml)
 
 
 if __name__ == "__main__":

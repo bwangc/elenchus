@@ -86,9 +86,17 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         return 1
 
     branches: dict[str, str] = {}
+    branch_short_names: dict[str, str] = {}
     for b_raw in args.branch or []:
-        bid, bname = _parse_kv(b_raw, ":")
-        branches[sanitize_slug(bid)] = bname
+        bid_raw, bright = _parse_kv(b_raw, ":")
+        bid = sanitize_slug(bid_raw)
+        if "|" in bright:
+            bname, bshort = (part.strip() for part in bright.split("|", 1))
+        else:
+            bname, bshort = bright, ""
+        branches[bid] = bname
+        if bshort:
+            branch_short_names[bid] = bshort
 
     subskills: list[Subskill] = []
     seen_ids: set[str] = set()
@@ -128,6 +136,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         difficulty="normal",
         active_branch=active_branch,
         branches=branches,
+        branch_short_names=branch_short_names,
         external_prereqs=list(args.external_prereq or []),
         subskills=subskills,
     )
@@ -653,7 +662,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Evaluation mode (tutor judgment call, required): exact or open",
     )
-    sp.add_argument("--branch", action="append", help="Branch definition 'id:Display Name' (repeatable)")
+    sp.add_argument(
+        "--branch",
+        action="append",
+        help="Branch definition 'id:Full Name[|Short Name]' (repeatable)",
+    )
     sp.add_argument("--active-branch", default=None, help="Initial active branch id")
     sp.add_argument(
         "--subskill",

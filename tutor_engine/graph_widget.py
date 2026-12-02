@@ -14,12 +14,12 @@ from .models import Session, Subskill
 from .rules import _topic_learning_speed
 
 CHART_VARS = [
-    "var(--chart-1)",
-    "var(--chart-2)",
-    "var(--chart-3)",
-    "var(--chart-4)",
-    "var(--chart-5)",
-    "var(--chart-6)",
+    "var(--qt-sky)",
+    "var(--qt-violet)",
+    "var(--qt-teal)",
+    "var(--qt-amber)",
+    "var(--qt-coral)",
+    "var(--qt-royal)",
 ]
 
 
@@ -87,10 +87,12 @@ def build_graph_payload(session: Session) -> dict[str, Any]:
     if branch_ids:
         for idx, bid in enumerate(branch_ids):
             bname = session.branches.get(bid, bid.replace("-", " ").title())
+            bshort = session.branch_short_names.get(bid, "").strip()
+            short_pill = f"B{idx + 1} {bshort}" if bshort else _short_branch_label(idx, bname)
             branches_out.append(
                 {
                     "id": bid,
-                    "short": _short_branch_label(idx, bname),
+                    "short": short_pill,
                     "name": f"B{idx + 1} · {bname}",
                     "color": CHART_VARS[idx % len(CHART_VARS)],
                 }
@@ -199,19 +201,30 @@ def render_interactive_graph_html(session: Session) -> str:
   <title>Knowledge Graph — {session.topic}</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
+    body {{
+      --qt-sky: #0EA5E9;
+      --qt-violet: #8B5CF6;
+      --qt-teal: #14B8A6;
+      --qt-amber: #F59E0B;
+      --qt-coral: #F43F5E;
+      --qt-royal: #3B82F6;
+    }}
     .node-group {{ cursor: pointer; transition: opacity 150ms ease; }}
     .card-body {{ transition: transform 150ms ease; }}
     .node-group.is-pinned .card-body {{ transform: translateY(-2.5px); }}
     .card-glow {{ transition: opacity 180ms ease; }}
     .edge-path {{ transition: opacity 150ms ease, stroke-width 150ms ease; fill: none; }}
+    .pill-btn {{
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+    }}
     .pill-btn[data-active="true"] {{
-      background: var(--primary);
-      color: var(--primary-foreground);
-      border-color: var(--primary);
+      background: color-mix(in srgb, var(--pill-accent, var(--qt-sky)) 16%, var(--card));
+      color: var(--foreground);
+      border-color: var(--pill-accent, var(--qt-sky));
     }}
     @keyframes pulseBorder {{
       0%, 100% {{ stroke-opacity: 1; }}
-      50% {{ stroke-opacity: 0.38; }}
+      50% {{ stroke-opacity: 0.35; }}
     }}
     .focus-ring {{ animation: pulseBorder 2.2s ease-in-out infinite; }}
     #ctx-menu {{
@@ -229,7 +242,7 @@ def render_interactive_graph_html(session: Session) -> str:
     <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)] text-xs">
       <div id="branch-filters" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap min-w-0"></div>
       <div class="flex items-center gap-2.5 shrink-0 font-mono tabular-nums text-[var(--muted-foreground)]">
-        <span id="adv-indicator" class="hidden px-1.5 py-0.5 rounded border border-[var(--card-border)] bg-[var(--card)] text-[var(--warning)]">FIRe</span>
+        <span id="adv-indicator" class="hidden px-1.5 py-0.5 rounded border border-[var(--qt-amber)] bg-[var(--card)] text-[var(--qt-amber)]">FIRe</span>
         <span id="overall-readout"></span>
       </div>
     </div>
@@ -352,10 +365,13 @@ def render_interactive_graph_html(session: Session) -> str:
         btn.dataset.active = String(activeBranch === id);
         btn.className = 'pill-btn px-2 py-0.5 rounded-md border border-[var(--card-border)] bg-[var(--card)] text-[var(--muted-foreground)] font-medium flex items-center gap-1.5';
         if (colorDot) {{
+          btn.style.setProperty('--pill-accent', colorDot);
           const dot = document.createElement('span');
           dot.className = 'inline-block w-2 h-2 rounded-full';
           dot.style.background = colorDot;
           btn.appendChild(dot);
+        }} else {{
+          btn.style.setProperty('--pill-accent', 'var(--qt-sky)');
         }}
         const txt = document.createElement('span');
         txt.textContent = label;
@@ -386,9 +402,9 @@ def render_interactive_graph_html(session: Session) -> str:
         return m;
       }};
       defs.appendChild(mkMarker('arrow-muted', 'var(--muted-foreground)'));
-      defs.appendChild(mkMarker('arrow-fire', 'var(--warning)'));
-      defs.appendChild(mkMarker('arrow-anc', 'var(--success)'));
-      defs.appendChild(mkMarker('arrow-desc', 'var(--primary)'));
+      defs.appendChild(mkMarker('arrow-fire', 'var(--qt-amber)'));
+      defs.appendChild(mkMarker('arrow-anc', 'var(--qt-teal)'));
+      defs.appendChild(mkMarker('arrow-desc', 'var(--qt-sky)'));
       const pinBlur = el('filter', {{ id: 'pin-blur', x: '-35%', y: '-45%', width: '170%', height: '190%' }});
       pinBlur.appendChild(el('feGaussianBlur', {{ stdDeviation: '5.5' }}));
       defs.appendChild(pinBlur);
@@ -397,9 +413,8 @@ def render_interactive_graph_html(session: Session) -> str:
       defs.appendChild(cardClip);
       svg.appendChild(defs);
 
-      // L0 · Root, L1, L2... column headers
+      // L0, L1, L2... column headers
       for (let c = 0; c < COL_X.length; c++) {{
-        const title = c === 0 ? 'L0 · Root' : `L${{c}}`;
         svg.appendChild(el('text', {{
           x: COL_X[c] + NODE_W / 2,
           y: 15,
@@ -407,7 +422,7 @@ def render_interactive_graph_html(session: Session) -> str:
           'font-size': '12',
           fill: 'var(--muted-foreground)',
           'font-weight': '500',
-        }}, title));
+        }}, `L${{c}}`));
       }}
 
       const edgesGroup = el('g');
@@ -442,7 +457,7 @@ def render_interactive_graph_html(session: Session) -> str:
           if (isNonDefaultFire) {{
             const mx = (x1 + x2) / 2;
             const my = (y1 + y2) / 2 - 8;
-            const col = isHighFire ? 'var(--warning)' : 'var(--muted-foreground)';
+            const col = isHighFire ? 'var(--qt-amber)' : 'var(--muted-foreground)';
             const label = isZeroFire ? '0' : (explicitW >= 1 ? '1.0' : explicitW.toFixed(2).replace(/^0/, '').replace(/0$/, ''));
             badge = el('g');
             badge.appendChild(el('rect', {{
@@ -481,7 +496,7 @@ def render_interactive_graph_html(session: Session) -> str:
           const d = `M ${{x1}} ${{y1}} Q ${{midX}} ${{arcY}}, ${{x2}} ${{y2}}`;
 
           const path = el('path', {{
-            d, class: 'edge-path', stroke: 'var(--warning)', 'stroke-width': '1.8',
+            d, class: 'edge-path', stroke: 'var(--qt-amber)', 'stroke-width': '1.8',
             'stroke-dasharray': '5 3', 'marker-end': 'url(#arrow-fire)',
           }});
           extraEdgesGroup.appendChild(path);
@@ -492,11 +507,11 @@ def render_interactive_graph_html(session: Session) -> str:
           const badge = el('g');
           badge.appendChild(el('rect', {{
             x: bx - 17, y: by - 8, width: 34, height: 15, rx: 4,
-            fill: 'var(--card)', stroke: 'var(--warning)', 'stroke-width': '1.1',
+            fill: 'var(--card)', stroke: 'var(--qt-amber)', 'stroke-width': '1.1',
           }}));
           badge.appendChild(el('text', {{
             x: bx, y: by + 3.5, 'text-anchor': 'middle', 'font-size': '12',
-            fill: 'var(--warning)', 'font-weight': '600',
+            fill: 'var(--qt-amber)', 'font-weight': '600',
           }}, label));
           extraEdgesGroup.appendChild(badge);
 
@@ -513,11 +528,7 @@ def render_interactive_graph_html(session: Session) -> str:
         const body = el('g', {{ class: 'card-body' }});
         g.appendChild(body);
 
-        const baseStroke = n.focus
-          ? 'var(--primary)'
-          : (n.status === 'mastered' || n.status === 'frontier' ? 'var(--success)' : 'var(--card-border)');
-        const baseStrokeW = n.focus ? '2.3' : (n.level >= 3 ? '2.1' : '1.5');
-        const glowColor = n.focus ? 'var(--primary)' : bColor;
+        const glowColor = bColor;
 
         const glowRect = el('rect', {{
           x: -2, y: -2, width: NODE_W + 4, height: NODE_H + 4, rx: 10,
@@ -528,7 +539,7 @@ def render_interactive_graph_html(session: Session) -> str:
         if (n.focus) {{
           body.appendChild(el('rect', {{
             x: -3, y: -3, width: NODE_W + 6, height: NODE_H + 6, rx: 10,
-            fill: 'none', stroke: 'var(--primary)', 'stroke-width': '1.6', class: 'focus-ring',
+            fill: 'none', stroke: bColor, 'stroke-width': '1.6', class: 'focus-ring',
           }}));
         }}
 
@@ -545,20 +556,19 @@ def render_interactive_graph_html(session: Session) -> str:
 
         const cardRect = el('rect', {{
           x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 8,
-          fill: 'none', stroke: baseStroke, 'stroke-width': baseStrokeW,
+          fill: 'none', stroke: 'var(--card-border)', 'stroke-width': '1',
         }});
         body.appendChild(cardRect);
 
-        const lblWeight = (n.focus || n.status === 'frontier' || n.status === 'mastered') ? '600' : '500';
         const lines = n.lines || [n.name];
         const startY = lines.length === 1 ? 28 : 20;
         lines.forEach((lineTxt, li) => {{
           body.appendChild(el('text', {{
-            x: 10, y: startY + li * 16, 'font-size': '13.5', 'font-weight': lblWeight, fill: 'var(--foreground)',
+            x: 10, y: startY + li * 16, 'font-size': '13.5', 'font-weight': '600', fill: 'var(--foreground)',
           }}, lineTxt));
         }});
 
-        const lvlColor = n.level >= 3 ? 'var(--success)' : (n.focus ? 'var(--primary)' : 'var(--muted-foreground)');
+        const lvlColor = (n.level > 0 || n.focus) ? bColor : 'var(--muted-foreground)';
         body.appendChild(el('text', {{
           x: NODE_W - 7, y: 18, 'text-anchor': 'end', 'font-size': '12.5',
           'font-weight': '600', fill: lvlColor,
@@ -567,7 +577,7 @@ def render_interactive_graph_html(session: Session) -> str:
         let advTag = null;
         if (fanout >= 3 || n.penalty > 0 || n.credit > 0) {{
           const tagTxt = n.penalty > 0 ? `!${{n.penalty.toFixed(1)}}` : (n.credit > 0 ? `+${{n.credit.toFixed(1)}}` : `×${{fanout}}`);
-          const tagCol = n.penalty > 0 ? 'var(--error)' : (n.credit > 0 ? 'var(--warning)' : 'var(--muted-foreground)');
+          const tagCol = n.penalty > 0 ? 'var(--qt-coral)' : (n.credit > 0 ? 'var(--qt-amber)' : 'var(--muted-foreground)');
           advTag = el('text', {{
             x: NODE_W - 7, y: 34, 'text-anchor': 'end', 'font-size': '12',
             'font-weight': n.penalty > 0 || n.credit > 0 ? '600' : '500', fill: tagCol,
@@ -575,7 +585,7 @@ def render_interactive_graph_html(session: Session) -> str:
           body.appendChild(advTag);
         }}
 
-        // 5-pip discrete mastery bar
+        // 5-pip discrete mastery bar (always unified in branch color)
         const pipStart = 10;
         const pipGap = 3;
         const pipW = (NODE_W - 18 - pipGap * 4) / 5;
@@ -587,7 +597,7 @@ def render_interactive_graph_html(session: Session) -> str:
             width: pipW,
             height: 4.5,
             rx: 1.5,
-            fill: lit ? (n.level >= 3 ? 'var(--success)' : bColor) : 'var(--card-border)',
+            fill: lit ? bColor : 'var(--card-border)',
           }}));
         }}
 
@@ -623,16 +633,16 @@ def render_interactive_graph_html(session: Session) -> str:
       const pinSuffix = (customPinned && id === pinnedId && !hoverId) ? ' · PINNED' : '';
       if (n.focus) {{
         badge.textContent = `FOCUS${{pinSuffix}}`;
-        badge.style.background = 'var(--primary)';
-        badge.style.color = 'var(--primary-foreground)';
+        badge.style.background = branch.color;
+        badge.style.color = '#ffffff';
       }} else if (n.status === 'mastered') {{
         badge.textContent = `MASTERED${{pinSuffix}}`;
-        badge.style.background = 'var(--card)';
-        badge.style.color = 'var(--success)';
+        badge.style.background = `color-mix(in srgb, ${{branch.color}} 18%, var(--card))`;
+        badge.style.color = branch.color;
       }} else if (n.status === 'frontier') {{
         badge.textContent = `FRONTIER${{pinSuffix}}`;
-        badge.style.background = 'var(--card)';
-        badge.style.color = 'var(--success)';
+        badge.style.background = `color-mix(in srgb, ${{branch.color}} 12%, var(--card))`;
+        badge.style.color = branch.color;
       }} else {{
         badge.textContent = `LOCKED${{pinSuffix}}`;
         badge.style.background = 'var(--card)';
@@ -715,7 +725,7 @@ def render_interactive_graph_html(session: Session) -> str:
         }} else if (litCard) {{
           bgRect.style.fill = 'var(--card)';
           if (n.focus) {{
-            cardRect.setAttribute('stroke', 'var(--primary)');
+            cardRect.setAttribute('stroke', bColor);
             cardRect.setAttribute('stroke-width', '2.2');
             glowRect.setAttribute('opacity', String(lvlGlow));
           }} else if (n.level > 0) {{
@@ -747,7 +757,7 @@ def render_interactive_graph_html(session: Session) -> str:
           const showExtra = advancedMode && inspecting && (e.srcId === targetId || e.dstId === targetId);
           e.path.style.display = showExtra ? 'block' : 'none';
           if (e.badge) e.badge.style.display = showExtra ? 'block' : 'none';
-          e.path.setAttribute('stroke-opacity', showExtra ? '0.88' : '0');
+          e.path.setAttribute('opacity', showExtra ? '0.9' : '0');
           if (e.badge) e.badge.style.opacity = showExtra ? '1' : '0';
           return;
         }}
@@ -764,27 +774,30 @@ def render_interactive_graph_html(session: Session) -> str:
         if (e.badge) e.badge.style.display = advancedMode ? 'block' : 'none';
 
         if (!branchTouch && !(inspecting && (isAncEdge || isDescEdge))) {{
-          e.path.setAttribute('stroke-opacity', '0.07');
+          e.path.setAttribute('stroke', showFire ? 'var(--qt-amber)' : 'var(--muted-foreground)');
+          e.path.setAttribute('stroke-width', '1.15');
+          e.path.setAttribute('marker-end', showFire ? 'url(#arrow-fire)' : 'url(#arrow-muted)');
+          e.path.setAttribute('opacity', '0.09');
           if (e.badge) e.badge.style.opacity = '0.1';
           return;
         }}
 
         if (isAncEdge) {{
-          e.path.setAttribute('stroke', 'var(--success)');
+          e.path.setAttribute('stroke', 'var(--qt-teal)');
           e.path.setAttribute('stroke-width', '2.3');
-          e.path.setAttribute('stroke-opacity', '0.95');
+          e.path.setAttribute('opacity', '0.95');
           e.path.setAttribute('marker-end', 'url(#arrow-anc)');
           if (e.badge) e.badge.style.opacity = '1';
         }} else if (isDescEdge) {{
-          e.path.setAttribute('stroke', showFire ? 'var(--warning)' : 'var(--primary)');
+          e.path.setAttribute('stroke', showFire ? 'var(--qt-amber)' : 'var(--qt-sky)');
           e.path.setAttribute('stroke-width', '2.1');
-          e.path.setAttribute('stroke-opacity', branchMatch || inspecting ? '0.9' : '0.45');
+          e.path.setAttribute('opacity', branchMatch || inspecting ? '0.92' : '0.45');
           e.path.setAttribute('marker-end', showFire ? 'url(#arrow-fire)' : 'url(#arrow-desc)');
           if (e.badge) e.badge.style.opacity = branchMatch || inspecting ? '1' : '0.45';
         }} else {{
-          e.path.setAttribute('stroke', showFire ? 'var(--warning)' : 'var(--muted-foreground)');
+          e.path.setAttribute('stroke', showFire ? 'var(--qt-amber)' : 'var(--muted-foreground)');
           e.path.setAttribute('stroke-width', showFire ? '1.8' : '1.15');
-          e.path.setAttribute('stroke-opacity', inspecting ? '0.12' : (branchMatch ? (showFire ? '0.78' : '0.45') : '0.14'));
+          e.path.setAttribute('opacity', inspecting ? '0.12' : (branchMatch ? (showFire ? '0.82' : '0.48') : '0.14'));
           e.path.setAttribute('marker-end', showFire ? 'url(#arrow-fire)' : 'url(#arrow-muted)');
           if (e.badge) e.badge.style.opacity = inspecting ? '0.18' : (branchMatch ? '0.85' : '0.18');
         }}
@@ -802,7 +815,7 @@ def render_interactive_graph_html(session: Session) -> str:
     document.getElementById('graph-shell').addEventListener('contextmenu', (ev) => {{
       ev.preventDefault();
       ctxCheck.textContent = advancedMode ? 'ON' : 'OFF';
-      ctxCheck.style.color = advancedMode ? 'var(--primary)' : 'var(--muted-foreground)';
+      ctxCheck.style.color = advancedMode ? 'var(--qt-amber)' : 'var(--muted-foreground)';
       ctxMenu.classList.remove('hidden');
       const rect = ctxMenu.getBoundingClientRect();
       const left = Math.min(ev.clientX, Math.max(8, window.innerWidth - rect.width - 8));

@@ -12,7 +12,7 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
   --subskill "s1:Full Subskill Name|Punchy Name" --subskill "s2:Short Name"
 ./tutor mode <slug> exact|open                        # Switch evaluation mode anytime
 ./tutor init <slug> --topic "Broad Topic" --mode exact|open \
-  --branch "b1:Branch One" --branch "b2:Branch Two" \
+  --branch "b1:Full Branch One|Short One" --branch "b2:Full Branch Two|Short Two" \
   --subskill "b1/s1:Full Subskill Name|Punchy Name" --subskill "b2/s2:Subskill 2"
 ```
 

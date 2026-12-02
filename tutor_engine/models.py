@@ -225,6 +225,7 @@ class Session:
     turn: int = 0
     active_branch: Optional[str] = None
     branches: dict[str, str] = field(default_factory=dict)  # branch_id -> display name
+    branch_short_names: dict[str, str] = field(default_factory=dict)  # branch_id -> punchy pill label
     completed_branches: list[str] = field(default_factory=list)
     external_prereqs: list[str] = field(default_factory=list)
     current_focus: Optional[str] = None
@@ -269,6 +270,7 @@ class Session:
             "turn": self.turn,
             "active_branch": self.active_branch,
             "branches": self.branches,
+            "branch_short_names": self.branch_short_names,
             "completed_branches": self.completed_branches,
             "external_prereqs": self.external_prereqs,
             "current_focus": self.current_focus,
@@ -298,6 +300,7 @@ class Session:
             turn=data.get("turn", 0),
             active_branch=data.get("active_branch"),
             branches=data.get("branches", {}),
+            branch_short_names=data.get("branch_short_names", {}),
             completed_branches=data.get("completed_branches", []),
             external_prereqs=data.get("external_prereqs", []),
             current_focus=data.get("current_focus"),
