@@ -465,6 +465,65 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("B2 Magnetism & AC", bhtml)
         self.assertIn("B1 · Current, Resistance & DC Circuits", bhtml)
 
+    def test_graph_artifact_link_and_auto_sync(self) -> None:
+        code, _, _ = self.run_cli(
+            "init",
+            "autosync-demo",
+            "--topic",
+            "Auto Sync Demo",
+            "--mode",
+            "open",
+            "--subskill",
+            "s1:First Skill|First",
+            "--subskill",
+            "s2:Second Skill|Second",
+        )
+        self.assertEqual(code, 0)
+        code, _, _ = self.run_cli("prereq", "add", "autosync-demo", "s2", "s1")
+        self.assertEqual(code, 0)
+
+        artifact = self.state_dir / "autosync-graph.html"
+        code, _, _ = self.run_cli("graph", "autosync-demo", "--html", str(artifact))
+        self.assertEqual(code, 0)
+
+        # Link artifact to session
+        code, out, _ = self.run_cli("graph", "autosync-demo", "--link", str(artifact))
+        self.assertEqual(code, 0)
+        self.assertIn("Linked and synced", out)
+
+        # Complete diagnostic + place -> artifact STATE auto-updates on save
+        for i in range(3):
+            self.run_cli("diagnostic-q", "autosync-demo", "s1", "--outcome", "pass", "--summary", f"probe {i}")
+        code, _, _ = self.run_cli("place", "autosync-demo", "s1=1", "s2=0", "--focus", "s1")
+        self.assertEqual(code, 0)
+        html_after_place = artifact.read_text(encoding="utf-8")
+        self.assertIn('"f":"s1"', html_after_place)
+        self.assertIn('"s1":[1,"frontier"]', html_after_place)
+
+        # Earn promotion 1 -> 2 -> artifact STATE auto-updates with Level Up! payload
+        self.run_cli("check", "autosync-demo", "s1", "--outcome", "pass", "--kind", "explain", "--recall", "unprompted")
+        self.run_cli("check", "autosync-demo", "s1", "--outcome", "pass", "--kind", "apply", "--recall", "unprompted")
+        code, _, _ = self.run_cli("promote", "autosync-demo", "s1", "--reason", "Earned L2")
+        self.assertEqual(code, 0)
+        html_after_promo = artifact.read_text(encoding="utf-8")
+        self.assertIn('"u":["s1",1,2]', html_after_promo)
+
+        # Add a new subskill -> topology change auto-regenerates GRAPH too
+        code, _, _ = self.run_cli("subskill", "add", "autosync-demo", "s3", "Third Skill")
+        self.assertEqual(code, 0)
+        html_after_add = artifact.read_text(encoding="utf-8")
+        self.assertIn('"id":"s3"', html_after_add)
+
+        # Preview sync & unlink
+        code, out, _ = self.run_cli("graph", "autosync-demo", "--sync", "--preview-level-up", "s2")
+        self.assertEqual(code, 0)
+        self.assertIn("Synced interactive knowledge graph", out)
+        self.assertIn('"u":["s2",', artifact.read_text(encoding="utf-8"))
+
+        code, out, _ = self.run_cli("graph", "autosync-demo", "--unlink")
+        self.assertEqual(code, 0)
+        self.assertIn("Unlinked", out)
+
 
 if __name__ == "__main__":
     unittest.main()

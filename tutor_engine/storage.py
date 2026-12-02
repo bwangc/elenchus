@@ -65,6 +65,14 @@ class SessionStore:
             with self.log_path(session.slug).open("a", encoding="utf-8") as log_fh:
                 log_fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
+        if session.graph_artifact:
+            try:
+                from .graph_widget import sync_graph_artifact
+
+                sync_graph_artifact(session, create_if_missing=False)
+            except OSError:
+                pass
+
         return path
 
     def list_sessions(self) -> list[Session]:

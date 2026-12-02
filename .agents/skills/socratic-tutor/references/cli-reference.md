@@ -72,7 +72,10 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ./tutor map <slug> --verbose                          # Internal mentor view (evidence, due reviews, calibration)
 ./tutor graph <slug> [--all-branches]                 # Mentor knowledge graph (layers, prereqs, frontier status)
 ./tutor graph <slug> --html <path|->                  # Generate compact interactive HTML card-DAG widget (first render)
-./tutor graph <slug> --state                          # Ultra-compact STATE JSON (~100 tokens) for 1-line edit_file updates
+./tutor graph <slug> --link <artifact_path>           # Link created HTML artifact so every session save auto-syncs STATE/GRAPH
+./tutor graph <slug> --sync [path] [--preview-level-up <id>] # Sync live STATE (or preview pulse) into existing artifact
+./tutor graph <slug> --unlink                         # Detach linked HTML artifact path
+./tutor graph <slug> --state                          # Ultra-compact STATE JSON (~100 tokens)
 ./tutor graph <slug> --json                           # Compact full JSON payload (graph + state)
 ./tutor final-start <slug>                            # Unlock final mixed assessment (requires all active >= target)
 ./tutor summary <slug>                                # Final map + weakest/most-fragile areas + calibration

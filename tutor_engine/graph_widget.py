@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 from .graph import (
@@ -243,6 +244,15 @@ def build_graph_payload(session: Session, preview_level_up: str | None = None) -
     }
 
 
+def render_graph_structure_json(session: Session) -> str:
+    """Render compact static GRAPH JSON."""
+    return json.dumps(
+        build_graph_structure(session),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
 def render_graph_state_json(session: Session, preview_level_up: str | None = None) -> str:
     """Render ultra-compact STATE JSON (~80-150 tokens) for 1-line `edit_file` artifact updates."""
     return json.dumps(
@@ -250,6 +260,44 @@ def render_graph_state_json(session: Session, preview_level_up: str | None = Non
         ensure_ascii=False,
         separators=(",", ":"),
     )
+
+
+def sync_graph_artifact(
+    session: Session,
+    path: str | Path | None = None,
+    preview_level_up: str | None = None,
+    create_if_missing: bool = False,
+) -> Path | None:
+    """Update a linked interactive HTML artifact on disk with live STATE (or full HTML if topology changed)."""
+    raw_target = path if path is not None else session.graph_artifact
+    if not raw_target:
+        return None
+    target = Path(raw_target)
+    if not target.exists():
+        if not create_if_missing:
+            return None
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            render_interactive_graph_html(session, preview_level_up=preview_level_up),
+            encoding="utf-8",
+        )
+        return target
+
+    existing = target.read_text(encoding="utf-8")
+    graph_json = render_graph_structure_json(session)
+    state_json = render_graph_state_json(session, preview_level_up=preview_level_up)
+    graph_re = re.compile(r"^(\s*const GRAPH = )(.+?)(;\s*)$", re.M)
+    state_re = re.compile(r"^(\s*const STATE = )(.+?)(;\s*)$", re.M)
+    gm = graph_re.search(existing)
+    sm = state_re.search(existing)
+    if gm and sm and gm.group(2) == graph_json:
+        updated = state_re.sub(lambda m: f"{m.group(1)}{state_json}{m.group(3)}", existing, count=1)
+    else:
+        updated = render_interactive_graph_html(session, preview_level_up=preview_level_up)
+
+    if updated != existing:
+        target.write_text(updated, encoding="utf-8")
+    return target
 
 
 def render_graph_data_json(session: Session, preview_level_up: str | None = None) -> str:

@@ -9,7 +9,12 @@ from pathlib import Path
 from typing import Optional
 
 from .exercises import create_exercise, run_exercise
-from .graph_widget import render_graph_data_json, render_graph_state_json, render_interactive_graph_html
+from .graph_widget import (
+    render_graph_data_json,
+    render_graph_state_json,
+    render_interactive_graph_html,
+    sync_graph_artifact,
+)
 from .models import (
     VALID_DEVIL_ADVOCATE,
     VALID_DIFFICULTIES,
@@ -184,6 +189,39 @@ def _cmd_map(args: argparse.Namespace, store: SessionStore) -> int:
 def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     preview = getattr(args, "preview_level_up", None)
+    if args.unlink:
+        session.graph_artifact = None
+        store.save(session, event={"type": "graph_unlink"})
+        print(f"Unlinked interactive knowledge graph artifact for '{session.slug}'.")
+        return 0
+    if args.link:
+        target = Path(args.link).expanduser().resolve()
+        session.graph_artifact = str(target)
+        store.save(session, event={"type": "graph_link", "path": session.graph_artifact})
+        if target.exists():
+            print(f"Linked and synced interactive knowledge graph -> {target}")
+        else:
+            print(
+                f"Linked interactive knowledge graph -> {target} "
+                "(will auto-sync once the artifact file is created)"
+            )
+        return 0
+    if args.sync is not None:
+        raw_path = args.sync or session.graph_artifact
+        if not raw_path:
+            raise ValueError(
+                "No graph artifact linked yet. Pass '--sync <path>' or link one first via '--link <path>'."
+            )
+        target = sync_graph_artifact(
+            session,
+            path=raw_path,
+            preview_level_up=preview,
+            create_if_missing=False,
+        )
+        if target is None:
+            raise FileNotFoundError(f"Graph artifact not found at '{raw_path}'. Create it first via write_file.")
+        print(f"Synced interactive knowledge graph -> {target}")
+        return 0
     if args.state:
         print(render_graph_state_json(session, preview_level_up=preview))
         return 0
@@ -714,6 +752,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--html",
         default=None,
         help="Write interactive HTML knowledge graph to path (or '-' for stdout)",
+    )
+    sp.add_argument(
+        "--link",
+        default=None,
+        help="Link an existing HTML artifact path so every session save auto-syncs STATE/GRAPH",
+    )
+    sp.add_argument(
+        "--unlink",
+        action="store_true",
+        help="Remove the linked HTML artifact path from this session",
+    )
+    sp.add_argument(
+        "--sync",
+        nargs="?",
+        const="",
+        default=None,
+        help="Sync live STATE (or full HTML if topology changed) into an existing artifact path",
     )
     sp.add_argument(
         "--preview-level-up",
