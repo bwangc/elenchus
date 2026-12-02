@@ -542,8 +542,7 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       }};
       defs.appendChild(mkMarker('arrow-muted', 'var(--muted-foreground)'));
       defs.appendChild(mkMarker('arrow-fire', 'var(--qt-amber)'));
-      defs.appendChild(mkMarker('arrow-anc', 'var(--qt-teal)'));
-      defs.appendChild(mkMarker('arrow-desc', 'var(--qt-sky)'));
+      DATA.branches.forEach(b => defs.appendChild(mkMarker(`arrow-b-${{b.id}}`, b.color)));
       const pinBlur = el('filter', {{ id: 'pin-blur', x: '-35%', y: '-45%', width: '170%', height: '190%' }});
       pinBlur.appendChild(el('feGaussianBlur', {{ stdDeviation: '5.5' }}));
       defs.appendChild(pinBlur);
@@ -986,23 +985,22 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
           return;
         }}
 
-        if (isAncEdge) {{
-          e.path.setAttribute('stroke', 'var(--qt-teal)');
-          e.path.setAttribute('stroke-width', '2.3');
-          e.path.setAttribute('opacity', '0.95');
-          e.path.setAttribute('marker-end', 'url(#arrow-anc)');
-          if (e.badge) e.badge.style.opacity = '1';
-        }} else if (isDescEdge) {{
-          e.path.setAttribute('stroke', showFire ? 'var(--qt-amber)' : 'var(--qt-sky)');
-          e.path.setAttribute('stroke-width', '2.1');
-          e.path.setAttribute('opacity', branchMatch || inspecting ? '0.92' : '0.45');
-          e.path.setAttribute('marker-end', showFire ? 'url(#arrow-fire)' : 'url(#arrow-desc)');
-          if (e.badge) e.badge.style.opacity = branchMatch || inspecting ? '1' : '0.45';
+        const srcBranch = byId[e.srcId].branch;
+        const srcColor = (BRANCH_MAP[srcBranch] || DATA.branches[0]).color;
+        const srcMarker = `url(#arrow-b-${{srcBranch}})`;
+
+        if (isAncEdge || isDescEdge) {{
+          const useFire = showFire && isDescEdge;
+          e.path.setAttribute('stroke', useFire ? 'var(--qt-amber)' : srcColor);
+          e.path.setAttribute('stroke-width', isAncEdge ? '2.2' : '2.1');
+          e.path.setAttribute('opacity', (isAncEdge || branchMatch || inspecting) ? '0.92' : '0.45');
+          e.path.setAttribute('marker-end', useFire ? 'url(#arrow-fire)' : srcMarker);
+          if (e.badge) e.badge.style.opacity = (isAncEdge || branchMatch || inspecting) ? '1' : '0.45';
         }} else {{
-          e.path.setAttribute('stroke', showFire ? 'var(--qt-amber)' : 'var(--muted-foreground)');
-          e.path.setAttribute('stroke-width', showFire ? '1.8' : '1.15');
-          e.path.setAttribute('opacity', inspecting ? '0.12' : (branchMatch ? (showFire ? '0.82' : '0.48') : '0.14'));
-          e.path.setAttribute('marker-end', showFire ? 'url(#arrow-fire)' : 'url(#arrow-muted)');
+          e.path.setAttribute('stroke', showFire ? 'var(--qt-amber)' : (branchMatch ? srcColor : 'var(--muted-foreground)'));
+          e.path.setAttribute('stroke-width', showFire ? '1.8' : (branchMatch ? '1.45' : '1.15'));
+          e.path.setAttribute('opacity', inspecting ? '0.12' : (branchMatch ? (showFire ? '0.82' : '0.58') : '0.14'));
+          e.path.setAttribute('marker-end', showFire ? 'url(#arrow-fire)' : (branchMatch ? srcMarker : 'url(#arrow-muted)'));
           if (e.badge) e.badge.style.opacity = inspecting ? '0.18' : (branchMatch ? '0.85' : '0.18');
         }}
       }});
