@@ -405,7 +405,7 @@ class TestTutorCLI(unittest.TestCase):
         code, out, _ = self.run_cli("graph", "rome", "--html", str(graph_html_path))
         self.assertEqual(code, 0)
         graph_html = graph_html_path.read_text(encoding="utf-8")
-        self.assertIn("`L${c}`", graph_html)
+        self.assertIn("const GRAPH =", graph_html)
         self.assertIn("Advanced display", graph_html)
         self.assertIn("contextmenu", graph_html)
         self.assertIn("Republican Constitution & Checks", graph_html)

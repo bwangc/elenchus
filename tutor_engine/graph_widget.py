@@ -302,18 +302,28 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       --qt-royal: #3B82F6;
     }}
     .node-group {{ cursor: pointer; transition: opacity 150ms ease; }}
-    .card-body {{ transition: transform 150ms ease; }}
-    .node-group.is-pinned .card-body {{ transform: translateY(-2.5px); }}
+    .card-bg {{ transition: fill 180ms ease; }}
+    .card-border {{ transition: stroke 180ms ease, stroke-width 180ms ease; }}
     .card-glow {{ transition: opacity 180ms ease; }}
     .edge-path {{ transition: opacity 150ms ease, stroke-width 150ms ease; fill: none; stroke-linecap: round; }}
     .pill-btn {{
-      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 160ms ease;
     }}
     .pill-btn[data-active="true"] {{
       background: color-mix(in srgb, var(--pill-accent, var(--qt-sky)) 16%, var(--card));
       color: var(--foreground);
       border-color: var(--pill-accent, var(--qt-sky));
+      box-shadow: 0 0 10px -1px color-mix(in srgb, var(--pill-accent, var(--qt-sky)) 42%, transparent);
     }}
+    html.light .pill-btn[data-active="true"] {{ box-shadow: none; }}
+    .insp-sub {{ color: var(--insp-accent, var(--foreground)); }}
+    .insp-br {{ color: var(--foreground); }}
+    html.light .insp-sub {{ color: var(--foreground); }}
+    html.light .insp-br {{ color: var(--insp-accent, var(--foreground)); }}
+    .scope-lbl {{ color: var(--muted-foreground); }}
+    .scope-pct {{ color: var(--scope-accent, var(--foreground)); font-weight: 700; }}
+    html.light .scope-lbl {{ color: var(--scope-accent, var(--muted-foreground)); font-weight: 600; }}
+    html.light .scope-pct {{ color: var(--foreground); font-weight: 700; }}
     @keyframes pulseBorder {{
       0%, 100% {{ stroke-opacity: 1; }}
       50% {{ stroke-opacity: 0.35; }}
@@ -365,9 +375,9 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
 
     <!-- Top Bar: Branch Filter Pills + Live Progress Readout (Right-click anywhere for Advanced Display) -->
     <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)] text-xs">
-      <div id="branch-filters" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap min-w-0"></div>
-      <div class="flex items-center gap-2.5 shrink-0 font-mono tabular-nums text-[var(--muted-foreground)]">
-        <span id="adv-indicator" class="hidden px-1.5 py-0.5 rounded border border-[var(--qt-amber)] bg-[var(--card)] text-[var(--qt-amber)]">FIRe</span>
+      <div id="branch-filters" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap min-w-0 py-1.5 px-1 -my-1.5 -mx-1"></div>
+      <div class="flex items-center gap-2.5 shrink-0 font-medium tabular-nums text-[var(--muted-foreground)]">
+        <span id="adv-indicator" class="hidden px-1.5 py-0.5 rounded border border-[var(--qt-amber)] bg-[var(--card)] text-[var(--qt-amber)] italic font-bold" style="box-shadow:0 0 5px color-mix(in srgb,var(--qt-amber) 50%,transparent)">FIRe</span>
         <span id="overall-readout"></span>
       </div>
     </div>
@@ -381,15 +391,14 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
     <div id="inspector" class="pt-2 border-t border-[var(--card-border)] space-y-1.5 text-xs">
       <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <div class="flex items-center gap-2 min-w-0">
-          <span id="insp-dot" class="inline-block w-2 h-2 rounded-full shrink-0"></span>
           <span id="insp-title" class="font-semibold text-[var(--foreground)]"></span>
-          <span id="insp-badge" class="px-1.5 py-0.5 rounded font-mono text-xs"></span>
+          <span id="insp-badge" class="italic font-semibold text-xs"></span>
         </div>
-        <div id="insp-metrics" class="font-mono tabular-nums text-[var(--muted-foreground)]"></div>
+        <div id="insp-metrics" class="font-medium tabular-nums text-[var(--muted-foreground)]"></div>
       </div>
       <div id="insp-adv" class="hidden flex-wrap items-center justify-between gap-2 text-xs">
-        <div id="insp-facets" class="flex flex-wrap items-center gap-1.5"></div>
-        <div id="insp-fire" class="font-mono text-[var(--muted-foreground)]"></div>
+        <div id="insp-fire" class="font-medium tabular-nums text-[var(--muted-foreground)]"></div>
+        <div id="insp-facets" class="flex flex-wrap items-center gap-1 text-[11px]"></div>
       </div>
     </div>
   </div>
@@ -456,7 +465,7 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
     const COL_GAP = 18;
     const PAD_X = 14;
     const ROW_STEP = 74;
-    const TOP_PAD = 32;
+    const TOP_PAD = 20;
 
     const numCols = Math.max(1, DATA.num_layers);
     const maxRowVal = Math.max(0, ...NODES.map(n => n.row));
@@ -561,18 +570,6 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       cardClip.appendChild(el('rect', {{ x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 8 }}));
       defs.appendChild(cardClip);
       svg.appendChild(defs);
-
-      // L0, L1, L2... column headers
-      for (let c = 0; c < COL_X.length; c++) {{
-        svg.appendChild(el('text', {{
-          x: COL_X[c] + NODE_W / 2,
-          y: 15,
-          'text-anchor': 'middle',
-          'font-size': '12',
-          fill: 'var(--muted-foreground)',
-          'font-weight': '500',
-        }}, `L${{c}}`));
-      }}
 
       const edgesGroup = el('g');
       svg.appendChild(edgesGroup);
@@ -719,7 +716,7 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
 
         const bgRect = el('rect', {{
           x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 8,
-          fill: 'var(--card)',
+          fill: 'var(--card)', class: 'card-bg',
         }});
         body.appendChild(bgRect);
 
@@ -730,7 +727,7 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
 
         const cardRect = el('rect', {{
           x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 8,
-          fill: 'none', stroke: 'var(--card-border)', 'stroke-width': '1',
+          fill: 'none', stroke: 'var(--card-border)', 'stroke-width': '1', class: 'card-border',
         }});
         body.appendChild(cardRect);
 
@@ -824,38 +821,49 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       const desc = getDescendants(id);
       const branch = BRANCH_MAP[n.branch] || DATA.branches[0];
 
-      document.getElementById('insp-dot').style.background = branch.color;
-      document.getElementById('insp-title').textContent = DATA.has_branches ? `${{n.name}} · ${{branch.name}}` : n.name;
+      const titleEl = document.getElementById('insp-title');
+      titleEl.style.setProperty('--insp-accent', branch.color);
+      titleEl.innerHTML = '';
+      const subSpan = document.createElement('span');
+      subSpan.className = 'insp-sub';
+      subSpan.textContent = n.name;
+      titleEl.appendChild(subSpan);
+      if (DATA.has_branches) {{
+        const sep = document.createElement('span');
+        sep.className = 'text-[var(--muted-foreground)] font-normal';
+        sep.textContent = ' · ';
+        titleEl.appendChild(sep);
+        const brSpan = document.createElement('span');
+        brSpan.className = 'insp-br';
+        brSpan.textContent = branch.name;
+        titleEl.appendChild(brSpan);
+      }}
 
       const badge = document.getElementById('insp-badge');
-      const pinSuffix = (customPinned && id === pinnedId && !hoverId) ? ' · PINNED' : '';
+      badge.style.background = 'transparent';
+      badge.style.boxShadow = 'none';
       if (LEVEL_UP && LEVEL_UP.id === id) {{
-        badge.textContent = `LEVEL UP · L${{LEVEL_UP.from}} → L${{LEVEL_UP.to}}`;
-        badge.style.background = branch.color;
-        badge.style.color = '#ffffff';
+        badge.textContent = `Level Up! · L${{LEVEL_UP.from}} → L${{LEVEL_UP.to}}`;
+        badge.style.color = branch.color;
         badge.style.cursor = 'pointer';
         badge.title = 'Click to replay level-up pulse';
       }} else if (n.focus) {{
-        badge.textContent = `FOCUS${{pinSuffix}}`;
-        badge.style.background = branch.color;
-        badge.style.color = '#ffffff';
+        badge.textContent = 'Focus';
+        badge.style.color = 'var(--muted-foreground)';
         badge.style.cursor = 'default';
         badge.title = '';
       }} else if (n.status === 'mastered') {{
-        badge.textContent = `MASTERED${{pinSuffix}}`;
-        badge.style.background = `color-mix(in srgb, ${{branch.color}} 18%, var(--card))`;
+        badge.textContent = 'Mastered';
         badge.style.color = branch.color;
         badge.style.cursor = 'default';
         badge.title = '';
       }} else if (n.status === 'frontier') {{
-        badge.textContent = `FRONTIER${{pinSuffix}}`;
-        badge.style.background = `color-mix(in srgb, ${{branch.color}} 12%, var(--card))`;
-        badge.style.color = branch.color;
+        badge.textContent = 'Frontier';
+        badge.style.color = 'var(--muted-foreground)';
         badge.style.cursor = 'default';
         badge.title = '';
       }} else {{
-        badge.textContent = `LOCKED${{pinSuffix}}`;
-        badge.style.background = 'var(--card)';
+        badge.textContent = 'Locked';
         badge.style.color = 'var(--muted-foreground)';
         badge.style.cursor = 'default';
         badge.title = '';
@@ -863,9 +871,9 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
 
       const metrics = document.getElementById('insp-metrics');
       if (advancedMode) {{
-        metrics.textContent = `L${{n.level}}/5  ·  prereqs: ${{anc.size}}  ·  core fan-out: ×${{desc.size}}  ·  speed: ${{n.speed.toFixed(2)}}x`;
+        metrics.innerHTML = `<span class="font-bold">L${{n.level}}/5</span> · prereqs <span class="font-bold">${{anc.size}}</span> · fan-out <span class="font-bold">×${{desc.size}}</span> · speed <span class="font-bold">${{n.speed.toFixed(2)}}x</span>`;
       }} else {{
-        metrics.textContent = `L${{n.level}}/5  ·  ${{anc.size}} prereq${{anc.size === 1 ? '' : 's'}}  ·  unlocks ${{desc.size}}`;
+        metrics.innerHTML = `<span class="font-bold">L${{n.level}}/5</span> · <span class="font-bold">${{anc.size}}</span> prereq${{anc.size === 1 ? '' : 's'}} · unlocks <span class="font-bold">${{desc.size}}</span>`;
       }}
 
       const advRow = document.getElementById('insp-adv');
@@ -876,7 +884,7 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
         const facetsEl = document.getElementById('insp-facets');
         if (n.facets.length) {{
           facetsEl.innerHTML = n.facets.map(([fname, done]) =>
-            `<span class="px-1.5 py-0.5 rounded border border-[var(--card-border)] bg-[var(--card)] font-mono ${{done ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'}}">${{done ? '✓' : '○'}} ${{fname}}</span>`
+            `<span class="px-1.5 py-0.5 leading-tight rounded border border-[var(--card-border)] bg-[var(--card)] font-mono ${{done ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'}}">${{done ? '✓' : '○'}} ${{fname}}</span>`
           ).join('');
         }} else {{
           facetsEl.innerHTML = `<span class="text-[var(--muted-foreground)] font-mono">No facets tagged yet</span>`;
@@ -900,7 +908,10 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       const scoped = activeBranch === 'all' ? NODES : NODES.filter(n => n.branch === activeBranch);
       const pct = scoped.length ? Math.round(scoped.reduce((s, n) => s + n.level, 0) / (scoped.length * 5) * 100) : 0;
       const scopeLbl = activeBranch === 'all' ? 'Course' : (BRANCH_MAP[activeBranch]?.short.split(' ')[0] || 'Branch');
-      document.getElementById('overall-readout').textContent = `${{scopeLbl}}: ${{pct}}%`;
+      const scopeColor = activeBranch === 'all' ? 'var(--muted-foreground)' : (BRANCH_MAP[activeBranch]?.color || 'var(--foreground)');
+      const readoutEl = document.getElementById('overall-readout');
+      readoutEl.style.setProperty('--scope-accent', activeBranch === 'all' ? 'var(--foreground)' : scopeColor);
+      readoutEl.innerHTML = `<span class="scope-lbl">${{scopeLbl}}</span> <span class="scope-pct">${{pct}}%</span>`;
 
       const advInd = document.getElementById('adv-indicator');
       if (advancedMode) advInd.classList.remove('hidden');
