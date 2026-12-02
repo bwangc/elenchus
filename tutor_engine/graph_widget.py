@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import textwrap
 from typing import Any
 
 from .graph import (
@@ -24,19 +23,42 @@ CHART_VARS = [
 ]
 
 
-def _split_two_lines(name: str, line1_max: int = 13, line2_max: int = 16) -> tuple[str, str]:
-    """Split a subskill name cleanly onto 1 or 2 compact card lines with room for the level badge."""
+def _card_lines(name: str, line1_max: int = 12, line2_max: int = 15) -> list[str]:
+    """Wrap a punchy subskill display name cleanly onto 1-2 lines (never switching to subskill ID)."""
     clean = " ".join(name.strip().split())
+    if not clean:
+        return [""]
+    words = clean.split(" ")
     if len(clean) <= line1_max:
-        return clean, ""
-    wrapped = textwrap.wrap(clean, width=line1_max, break_long_words=False)
-    if len(wrapped) == 1:
-        return wrapped[0], ""
-    line1 = wrapped[0]
-    rest = " ".join(wrapped[1:])
-    if len(rest) > line2_max:
-        rest = rest[: line2_max - 1].rstrip(" ,&-") + "…"
-    return line1, rest
+        return [clean]
+
+    line1_words: list[str] = []
+    idx = 0
+    for i, w in enumerate(words):
+        cand = " ".join(line1_words + [w])
+        if not line1_words or len(cand) <= line1_max:
+            line1_words.append(w)
+            idx = i + 1
+        else:
+            break
+    line1 = " ".join(line1_words)
+    rem = words[idx:]
+    if not rem:
+        return [line1]
+
+    line2_words: list[str] = []
+    truncated = False
+    for w in rem:
+        cand = " ".join(line2_words + [w])
+        if not line2_words or len(cand) <= line2_max:
+            line2_words.append(w)
+        else:
+            truncated = True
+            break
+    line2 = " ".join(line2_words)
+    if truncated:
+        line2 = line2.rstrip(" ,&-") + "…"
+    return [line1, line2]
 
 
 def _short_branch_label(index: int, branch_name: str) -> str:
@@ -122,7 +144,7 @@ def build_graph_payload(session: Session) -> dict[str, Any]:
 
     nodes_out: list[dict[str, Any]] = []
     for sub in session.subskills:
-        l1, l2 = _split_two_lines(sub.name)
+        card_lines = _card_lines(sub.short_name or sub.name)
         enc_explicit = {k: round(float(v), 2) for k, v in sub.encompasses.items() if k in by_id}
         enc_effective = encompassing_weights_for(session, sub.id)
         facets_list = [[fid, fid in sub.covered_facets] for fid in sub.facets]
@@ -130,8 +152,7 @@ def build_graph_payload(session: Session) -> dict[str, Any]:
             {
                 "id": sub.id,
                 "name": sub.name,
-                "label": l1,
-                "label2": l2,
+                "lines": card_lines,
                 "branch": sub.branch or "_all",
                 "level": sub.level,
                 "status": statuses.get(sub.id, "locked"),
@@ -179,6 +200,9 @@ def render_interactive_graph_html(session: Session) -> str:
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     .node-group {{ cursor: pointer; transition: opacity 150ms ease; }}
+    .card-body {{ transition: transform 150ms ease; }}
+    .node-group.is-pinned .card-body {{ transform: translateY(-2.5px); }}
+    .card-glow {{ transition: opacity 180ms ease; }}
     .edge-path {{ transition: opacity 150ms ease, stroke-width 150ms ease; fill: none; }}
     .pill-btn[data-active="true"] {{
       background: var(--primary);
@@ -235,11 +259,11 @@ def render_interactive_graph_html(session: Session) -> str:
   <!-- Right-Click Context Menu -->
   <div id="ctx-menu" class="hidden rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-xs text-[var(--foreground)]">
     <button id="ctx-toggle-adv" class="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[var(--secondary)] flex items-center justify-between gap-3">
-      <span>Advanced Display (FIRe)</span>
+      <span>Advanced display</span>
       <span id="ctx-adv-check" class="font-mono text-[var(--muted-foreground)]">OFF</span>
     </button>
     <button id="ctx-reset-pin" class="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[var(--secondary)] text-[var(--muted-foreground)]">
-      Reset selection to focus
+      Reset selection
     </button>
   </div>
 
@@ -275,24 +299,25 @@ def render_interactive_graph_html(session: Session) -> str:
       return seen;
     }}
 
-    const NODE_W = 148;
-    const NODE_H = 56;
-    const COL_GAP = 26;
+    const NODE_W = 128;
+    const NODE_H = 58;
+    const COL_GAP = 18;
     const PAD_X = 14;
-    const ROW_STEP = 72;
+    const ROW_STEP = 74;
     const TOP_PAD = 32;
 
     const numCols = Math.max(1, DATA.num_layers);
     const maxRowVal = Math.max(0, ...NODES.map(n => n.row));
-    const SVG_W = Math.max(540, PAD_X * 2 + numCols * NODE_W + (numCols - 1) * COL_GAP);
-    const SVG_H = Math.max(150, Math.round(TOP_PAD + maxRowVal * ROW_STEP + NODE_H + 22));
+    const FULL_SVG_W = Math.max(540, PAD_X * 2 + numCols * NODE_W + (numCols - 1) * COL_GAP);
+    const FULL_SVG_H = Math.max(160, Math.round(TOP_PAD + maxRowVal * ROW_STEP + NODE_H + 26));
     const COL_X = Array.from({{ length: numCols }}, (_, i) => PAD_X + i * (NODE_W + COL_GAP));
     const ROW_Y = r => TOP_PAD + r * ROW_STEP;
 
     const svgNS = 'http://www.w3.org/2000/svg';
     const svg = document.getElementById('dag');
-    svg.setAttribute('viewBox', `0 0 ${{SVG_W}} ${{SVG_H}}`);
-    svg.style.minWidth = `${{Math.min(SVG_W, Math.max(520, numCols * 116))}}px`;
+    svg.setAttribute('viewBox', `0 0 ${{FULL_SVG_W}} ${{FULL_SVG_H}}`);
+    svg.style.width = '100%';
+    svg.style.minWidth = `${{Math.min(FULL_SVG_W, 680)}}px`;
 
     function el(tag, attrs = {{}}, text = null) {{
       const node = document.createElementNS(svgNS, tag);
@@ -304,6 +329,7 @@ def render_interactive_graph_html(session: Session) -> str:
     let activeBranch = DATA.default_branch;
     let advancedMode = false;
     let pinnedId = DATA.default_pin;
+    let customPinned = false;
     let hoverId = null;
 
     let edgeElements = [];
@@ -363,6 +389,12 @@ def render_interactive_graph_html(session: Session) -> str:
       defs.appendChild(mkMarker('arrow-fire', 'var(--warning)'));
       defs.appendChild(mkMarker('arrow-anc', 'var(--success)'));
       defs.appendChild(mkMarker('arrow-desc', 'var(--primary)'));
+      const pinBlur = el('filter', {{ id: 'pin-blur', x: '-35%', y: '-45%', width: '170%', height: '190%' }});
+      pinBlur.appendChild(el('feGaussianBlur', {{ stdDeviation: '5.5' }}));
+      defs.appendChild(pinBlur);
+      const cardClip = el('clipPath', {{ id: 'card-clip' }});
+      cardClip.appendChild(el('rect', {{ x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 8 }}));
+      defs.appendChild(cardClip);
       svg.appendChild(defs);
 
       // L0 · Root, L1, L2... column headers
@@ -392,7 +424,7 @@ def render_interactive_graph_html(session: Session) -> str:
 
           let d;
           if (target.col - src.col > 2) {{
-            const bottomY = SVG_H - 6;
+            const bottomY = FULL_SVG_H - 6;
             d = `M ${{x1}} ${{y1 + 14}} C ${{x1 + 110}} ${{bottomY}}, ${{x2 - 140}} ${{bottomY}}, ${{x2}} ${{y2 + 10}}`;
           }} else {{
             const dx = Math.max(24, (x2 - x1) * 0.5);
@@ -400,17 +432,18 @@ def render_interactive_graph_html(session: Session) -> str:
           }}
 
           const explicitW = target.encompasses[pid];
+          const isNonDefaultFire = explicitW !== undefined && Math.abs(explicitW - 0.5) > 0.001;
           const isHighFire = explicitW !== undefined && explicitW >= 0.7;
           const isZeroFire = explicitW !== undefined && explicitW === 0;
           const path = el('path', {{ d, class: 'edge-path' }});
           edgesGroup.appendChild(path);
 
           let badge = null;
-          if (isHighFire || isZeroFire) {{
+          if (isNonDefaultFire) {{
             const mx = (x1 + x2) / 2;
             const my = (y1 + y2) / 2 - 8;
-            const col = isZeroFire ? 'var(--muted-foreground)' : 'var(--warning)';
-            const label = isZeroFire ? '0' : explicitW.toFixed(2).replace(/^0/, '');
+            const col = isHighFire ? 'var(--warning)' : 'var(--muted-foreground)';
+            const label = isZeroFire ? '0' : (explicitW >= 1 ? '1.0' : explicitW.toFixed(2).replace(/^0/, '').replace(/0$/, ''));
             badge = el('g');
             badge.appendChild(el('rect', {{
               x: mx - 17, y: my - 9, width: 34, height: 15, rx: 4,
@@ -423,7 +456,41 @@ def render_interactive_graph_html(session: Session) -> str:
             edgesGroup.appendChild(badge);
           }}
 
-          edgeElements.push({{ srcId: pid, dstId: target.id, path, badge, isHighFire, isZeroFire }});
+          edgeElements.push({{ srcId: pid, dstId: target.id, path, badge, isHighFire, isZeroFire, isExtraFire: false }});
+        }});
+
+        // Non-direct-prereq FIRe encompassing links (shown only on hover/pin in Advanced display)
+        Object.entries(target.encompasses || {{}}).forEach(([pid, w]) => {{
+          if (target.prereqs.includes(pid) || w <= 0) return;
+          const src = byId[pid];
+          if (!src) return;
+          const x1 = COL_X[src.col] + (target.col > src.col ? NODE_W : NODE_W / 2);
+          const y1 = ROW_Y(src.row) + (target.col > src.col ? NODE_H / 2 : 0);
+          const x2 = COL_X[target.col] + (target.col > src.col ? 0 : NODE_W / 2);
+          const y2 = ROW_Y(target.row) + (target.col > src.col ? NODE_H / 2 : 0);
+          const midX = (x1 + x2) / 2;
+          const arcY = Math.max(24, Math.min(y1, y2) - 34);
+          const d = `M ${{x1}} ${{y1}} Q ${{midX}} ${{arcY}}, ${{x2}} ${{y2}}`;
+
+          const path = el('path', {{
+            d, class: 'edge-path', stroke: 'var(--warning)', 'stroke-width': '1.6',
+            'stroke-dasharray': '4 3', 'marker-end': 'url(#arrow-fire)',
+          }});
+          edgesGroup.appendChild(path);
+
+          const label = w >= 1 ? '1.0' : w.toFixed(2).replace(/^0/, '').replace(/0$/, '');
+          const badge = el('g');
+          badge.appendChild(el('rect', {{
+            x: midX - 17, y: arcY - 9, width: 34, height: 15, rx: 4,
+            fill: 'var(--card)', stroke: 'var(--warning)', 'stroke-width': '1',
+          }}));
+          badge.appendChild(el('text', {{
+            x: midX, y: arcY + 2.5, 'text-anchor': 'middle', 'font-size': '12',
+            fill: 'var(--warning)', 'font-weight': '600',
+          }}, label));
+          edgesGroup.appendChild(badge);
+
+          edgeElements.push({{ srcId: pid, dstId: target.id, path, badge, isHighFire: w >= 0.7, isZeroFire: false, isExtraFire: true }});
         }});
       }});
 
@@ -436,42 +503,57 @@ def render_interactive_graph_html(session: Session) -> str:
         const bColor = (BRANCH_MAP[n.branch] || DATA.branches[0]).color;
         const fanout = getDescendants(n.id).size;
         const g = el('g', {{ class: 'node-group', transform: `translate(${{x}}, ${{y}})` }});
+        const body = el('g', {{ class: 'card-body' }});
+        g.appendChild(body);
 
-        const strokeColor = n.focus
+        const baseStroke = n.focus
           ? 'var(--primary)'
           : (n.status === 'mastered' || n.status === 'frontier' ? 'var(--success)' : 'var(--card-border)');
-        const strokeW = n.focus ? '2.2' : (n.status === 'frontier' || n.status === 'mastered' ? '1.6' : '1.1');
+        const baseStrokeW = n.focus ? '2.3' : (n.level >= 3 ? '2.1' : '1.5');
+        const glowColor = n.focus ? 'var(--primary)' : bColor;
+
+        const glowRect = el('rect', {{
+          x: -2, y: -2, width: NODE_W + 4, height: NODE_H + 4, rx: 10,
+          fill: glowColor, filter: 'url(#pin-blur)', class: 'card-glow', opacity: '0', 'pointer-events': 'none',
+        }});
+        body.appendChild(glowRect);
 
         if (n.focus) {{
-          g.appendChild(el('rect', {{
+          body.appendChild(el('rect', {{
             x: -3, y: -3, width: NODE_W + 6, height: NODE_H + 6, rx: 10,
-            fill: 'none', stroke: 'var(--primary)', 'stroke-width': '1.5', class: 'focus-ring',
+            fill: 'none', stroke: 'var(--primary)', 'stroke-width': '1.6', class: 'focus-ring',
           }}));
         }}
 
-        g.appendChild(el('rect', {{
+        const bgRect = el('rect', {{
           x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 8,
-          fill: 'var(--card)', stroke: strokeColor, 'stroke-width': strokeW,
+          fill: 'var(--card)',
+        }});
+        body.appendChild(bgRect);
+
+        body.appendChild(el('rect', {{
+          x: 0, y: 0, width: 6, height: NODE_H,
+          fill: bColor, 'clip-path': 'url(#card-clip)',
         }}));
 
-        g.appendChild(el('rect', {{
-          x: 0, y: 0, width: 5, height: NODE_H, rx: 2,
-          fill: bColor,
-        }}));
+        const cardRect = el('rect', {{
+          x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 8,
+          fill: 'none', stroke: baseStroke, 'stroke-width': baseStrokeW,
+        }});
+        body.appendChild(cardRect);
 
         const lblWeight = (n.focus || n.status === 'frontier' || n.status === 'mastered') ? '600' : '500';
-        g.appendChild(el('text', {{
-          x: 11, y: n.label2 ? 18 : 26, 'font-size': '12', 'font-weight': lblWeight, fill: 'var(--foreground)',
-        }}, n.label));
-        if (n.label2) {{
-          g.appendChild(el('text', {{
-            x: 11, y: 33, 'font-size': '12', 'font-weight': lblWeight, fill: 'var(--foreground)',
-          }}, n.label2));
-        }}
+        const lines = n.lines || [n.name];
+        const startY = lines.length === 1 ? 28 : 20;
+        lines.forEach((lineTxt, li) => {{
+          body.appendChild(el('text', {{
+            x: 10, y: startY + li * 16, 'font-size': '13.5', 'font-weight': lblWeight, fill: 'var(--foreground)',
+          }}, lineTxt));
+        }});
 
         const lvlColor = n.level >= 3 ? 'var(--success)' : (n.focus ? 'var(--primary)' : 'var(--muted-foreground)');
-        g.appendChild(el('text', {{
-          x: NODE_W - 8, y: 18, 'text-anchor': 'end', 'font-size': '12',
+        body.appendChild(el('text', {{
+          x: NODE_W - 7, y: 18, 'text-anchor': 'end', 'font-size': '12.5',
           'font-weight': '600', fill: lvlColor,
         }}, `${{n.level}}/5`));
 
@@ -480,21 +562,21 @@ def render_interactive_graph_html(session: Session) -> str:
           const tagTxt = n.penalty > 0 ? `!${{n.penalty.toFixed(1)}}` : (n.credit > 0 ? `+${{n.credit.toFixed(1)}}` : `×${{fanout}}`);
           const tagCol = n.penalty > 0 ? 'var(--error)' : (n.credit > 0 ? 'var(--warning)' : 'var(--muted-foreground)');
           advTag = el('text', {{
-            x: NODE_W - 8, y: 33, 'text-anchor': 'end', 'font-size': '12',
+            x: NODE_W - 7, y: 34, 'text-anchor': 'end', 'font-size': '12',
             'font-weight': n.penalty > 0 || n.credit > 0 ? '600' : '500', fill: tagCol,
           }}, tagTxt);
-          g.appendChild(advTag);
+          body.appendChild(advTag);
         }}
 
         // 5-pip discrete mastery bar
-        const pipStart = 11;
+        const pipStart = 10;
         const pipGap = 3;
-        const pipW = (NODE_W - 20 - pipGap * 4) / 5;
+        const pipW = (NODE_W - 18 - pipGap * 4) / 5;
         for (let i = 0; i < 5; i++) {{
           const lit = i < n.level;
-          g.appendChild(el('rect', {{
+          body.appendChild(el('rect', {{
             x: pipStart + i * (pipW + pipGap),
-            y: NODE_H - 11,
+            y: NODE_H - 10,
             width: pipW,
             height: 4.5,
             rx: 1.5,
@@ -505,12 +587,18 @@ def render_interactive_graph_html(session: Session) -> str:
         g.addEventListener('mouseenter', () => {{ hoverId = n.id; renderVisualState(); }});
         g.addEventListener('click', (ev) => {{
           ev.stopPropagation();
-          pinnedId = (pinnedId === n.id) ? DATA.default_pin : n.id;
+          if (customPinned && pinnedId === n.id) {{
+            pinnedId = DATA.default_pin;
+            customPinned = false;
+          }} else {{
+            pinnedId = n.id;
+            customPinned = true;
+          }}
           renderVisualState();
         }});
 
         nodesGroup.appendChild(g);
-        nodeElements[n.id] = {{ g, advTag, node: n }};
+        nodeElements[n.id] = {{ g, bgRect, cardRect, glowRect, bColor, glowColor, advTag, node: n }};
       }});
     }}
 
@@ -525,20 +613,21 @@ def render_interactive_graph_html(session: Session) -> str:
       document.getElementById('insp-title').textContent = DATA.has_branches ? `${{n.name}} · ${{branch.name}}` : n.name;
 
       const badge = document.getElementById('insp-badge');
+      const pinSuffix = (customPinned && id === pinnedId && !hoverId) ? ' · PINNED' : '';
       if (n.focus) {{
-        badge.textContent = 'FOCUS';
+        badge.textContent = `FOCUS${{pinSuffix}}`;
         badge.style.background = 'var(--primary)';
         badge.style.color = 'var(--primary-foreground)';
       }} else if (n.status === 'mastered') {{
-        badge.textContent = 'MASTERED';
+        badge.textContent = `MASTERED${{pinSuffix}}`;
         badge.style.background = 'var(--card)';
         badge.style.color = 'var(--success)';
       }} else if (n.status === 'frontier') {{
-        badge.textContent = 'FRONTIER';
+        badge.textContent = `FRONTIER${{pinSuffix}}`;
         badge.style.background = 'var(--card)';
         badge.style.color = 'var(--success)';
       }} else {{
-        badge.textContent = 'LOCKED';
+        badge.textContent = `LOCKED${{pinSuffix}}`;
         badge.style.background = 'var(--card)';
         badge.style.color = 'var(--muted-foreground)';
       }}
@@ -588,25 +677,66 @@ def render_interactive_graph_html(session: Session) -> str:
       if (advancedMode) advInd.classList.remove('hidden');
       else advInd.classList.add('hidden');
 
+      const inspecting = Boolean(hoverId || customPinned);
+      const LEVEL_GLOW = [0, 0.22, 0.36, 0.52, 0.66, 0.80];
+
       NODES.forEach(n => {{
-        const {{ g, advTag }} = nodeElements[n.id];
+        const {{ g, bgRect, cardRect, glowRect, bColor, glowColor, advTag }} = nodeElements[n.id];
         if (advTag) advTag.style.display = advancedMode ? 'block' : 'none';
 
+        const isPinned = customPinned && n.id === pinnedId;
         const branchMatch = activeBranch === 'all' || n.branch === activeBranch;
-        if (!branchMatch) {{
-          g.style.opacity = (hoverId && (n.id === hoverId || anc.has(n.id) || desc.has(n.id))) ? '0.78' : '0.18';
-          return;
-        }}
-        if (!hoverId && activeBranch !== 'all') {{
-          g.style.opacity = '1';
-        }} else if (n.id === targetId || anc.has(n.id) || desc.has(n.id)) {{
-          g.style.opacity = '1';
+        const onChain = n.id === targetId || anc.has(n.id) || desc.has(n.id);
+        const litCard = inspecting ? onChain : branchMatch;
+        const lvlGlow = LEVEL_GLOW[Math.min(5, Math.max(0, n.level))];
+
+        g.classList.toggle('is-pinned', isPinned);
+
+        if (isPinned) {{
+          bgRect.style.fill = `color-mix(in srgb, ${{glowColor}} 14%, var(--card))`;
+          cardRect.setAttribute('stroke', glowColor);
+          cardRect.setAttribute('stroke-width', '2.5');
+          glowRect.setAttribute('opacity', String(Math.max(lvlGlow, 0.48)));
+        }} else if (litCard) {{
+          bgRect.style.fill = 'var(--card)';
+          if (n.focus) {{
+            cardRect.setAttribute('stroke', 'var(--primary)');
+            cardRect.setAttribute('stroke-width', '2.2');
+            glowRect.setAttribute('opacity', String(lvlGlow));
+          }} else if (n.level > 0) {{
+            cardRect.setAttribute('stroke', bColor);
+            cardRect.setAttribute('stroke-width', n.level >= 3 ? '2.1' : '1.6');
+            glowRect.setAttribute('opacity', String(lvlGlow));
+          }} else {{
+            cardRect.setAttribute('stroke', 'var(--card-border)');
+            cardRect.setAttribute('stroke-width', '1');
+            glowRect.setAttribute('opacity', '0');
+          }}
         }} else {{
-          g.style.opacity = '0.32';
+          bgRect.style.fill = 'var(--card)';
+          cardRect.setAttribute('stroke', 'var(--card-border)');
+          cardRect.setAttribute('stroke-width', '1');
+          glowRect.setAttribute('opacity', '0');
+        }}
+
+        if (inspecting) {{
+          if (onChain) g.style.opacity = '1';
+          else g.style.opacity = branchMatch ? '0.26' : '0.12';
+        }} else {{
+          g.style.opacity = branchMatch ? '1' : '0.18';
         }}
       }});
 
       edgeElements.forEach(e => {{
+        if (e.isExtraFire) {{
+          const showExtra = advancedMode && inspecting && (e.srcId === targetId || e.dstId === targetId);
+          e.path.style.display = showExtra ? 'block' : 'none';
+          if (e.badge) e.badge.style.display = showExtra ? 'block' : 'none';
+          e.path.setAttribute('stroke-opacity', showExtra ? '0.88' : '0');
+          if (e.badge) e.badge.style.opacity = showExtra ? '1' : '0';
+          return;
+        }}
+
         const srcInBranch = activeBranch === 'all' || byId[e.srcId].branch === activeBranch;
         const dstInBranch = activeBranch === 'all' || byId[e.dstId].branch === activeBranch;
         const branchMatch = srcInBranch && dstInBranch;
@@ -618,7 +748,7 @@ def render_interactive_graph_html(session: Session) -> str:
 
         if (e.badge) e.badge.style.display = advancedMode ? 'block' : 'none';
 
-        if (!branchTouch && !(hoverId && (isAncEdge || isDescEdge))) {{
+        if (!branchTouch && !(inspecting && (isAncEdge || isDescEdge))) {{
           e.path.setAttribute('stroke-opacity', '0.07');
           if (e.badge) e.badge.style.opacity = '0.1';
           return;
@@ -633,15 +763,15 @@ def render_interactive_graph_html(session: Session) -> str:
         }} else if (isDescEdge) {{
           e.path.setAttribute('stroke', showFire ? 'var(--warning)' : 'var(--primary)');
           e.path.setAttribute('stroke-width', '2.1');
-          e.path.setAttribute('stroke-opacity', branchMatch ? '0.9' : '0.45');
+          e.path.setAttribute('stroke-opacity', branchMatch || inspecting ? '0.9' : '0.45');
           e.path.setAttribute('marker-end', showFire ? 'url(#arrow-fire)' : 'url(#arrow-desc)');
-          if (e.badge) e.badge.style.opacity = branchMatch ? '1' : '0.45';
+          if (e.badge) e.badge.style.opacity = branchMatch || inspecting ? '1' : '0.45';
         }} else {{
           e.path.setAttribute('stroke', showFire ? 'var(--warning)' : 'var(--muted-foreground)');
           e.path.setAttribute('stroke-width', showFire ? '1.8' : '1.15');
-          e.path.setAttribute('stroke-opacity', branchMatch ? (showFire ? '0.78' : '0.42') : '0.14');
+          e.path.setAttribute('stroke-opacity', inspecting ? '0.12' : (branchMatch ? (showFire ? '0.78' : '0.45') : '0.14'));
           e.path.setAttribute('marker-end', showFire ? 'url(#arrow-fire)' : 'url(#arrow-muted)');
-          if (e.badge) e.badge.style.opacity = branchMatch ? '0.85' : '0.18';
+          if (e.badge) e.badge.style.opacity = inspecting ? '0.18' : (branchMatch ? '0.85' : '0.18');
         }}
       }});
 
@@ -674,6 +804,7 @@ def render_interactive_graph_html(session: Session) -> str:
 
     document.getElementById('ctx-reset-pin').addEventListener('click', () => {{
       pinnedId = DATA.default_pin;
+      customPinned = false;
       hoverId = null;
       closeMenu();
       renderVisualState();
@@ -683,7 +814,7 @@ def render_interactive_graph_html(session: Session) -> str:
     document.addEventListener('keydown', (ev) => {{ if (ev.key === 'Escape') closeMenu(); }});
 
     svg.addEventListener('mouseleave', () => {{ hoverId = null; renderVisualState(); }});
-    svg.addEventListener('click', () => {{ pinnedId = DATA.default_pin; renderVisualState(); }});
+    svg.addEventListener('click', () => {{ pinnedId = DATA.default_pin; customPinned = false; renderVisualState(); }});
 
     buildBranchFilters();
     buildGraph();

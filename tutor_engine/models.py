@@ -158,6 +158,7 @@ class Misconception:
 class Subskill:
     id: str
     name: str
+    short_name: str = ""  # optional punchy card label for knowledge-graph display
     branch: Optional[str] = None
     description: str = ""
     level: int = 0

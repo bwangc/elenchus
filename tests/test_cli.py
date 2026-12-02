@@ -278,7 +278,7 @@ class TestTutorCLI(unittest.TestCase):
             "--mode",
             "open",
             "--subskill",
-            "republican-constitution:Republican Constitution",
+            "republican-constitution:Republican Constitution & Checks|Constitution",
             "--subskill",
             "gracchi-norms:Gracchi & Political Norms",
             "--subskill",
@@ -406,9 +406,10 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         graph_html = graph_html_path.read_text(encoding="utf-8")
         self.assertIn("L0 · Root", graph_html)
-        self.assertIn("Advanced Display (FIRe)", graph_html)
+        self.assertIn("Advanced display", graph_html)
         self.assertIn("contextmenu", graph_html)
-        self.assertIn("republican-constitution", graph_html)
+        self.assertIn("Republican Constitution & Checks", graph_html)
+        self.assertIn('"lines": ["Constitution"]', graph_html)
 
         # Attempting to add a cycle on existing DAG fails cleanly
         code, _, err = self.run_cli("prereq", "add", "rome", "republican-constitution", "gracchi-norms")

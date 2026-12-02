@@ -307,6 +307,7 @@ def add_subskill(
     session: Session,
     subskill_id: str,
     name: str,
+    short_name: str = "",
     level: int = 0,
     branch: Optional[str] = None,
     description: str = "",
@@ -338,6 +339,7 @@ def add_subskill(
     sub = Subskill(
         id=subskill_id,
         name=name.strip(),
+        short_name=short_name.strip(),
         branch=resolved_branch,
         description=description.strip(),
         level=level,

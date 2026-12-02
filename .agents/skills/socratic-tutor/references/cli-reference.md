@@ -9,11 +9,11 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ./tutor list                                          # List existing sessions
 ./tutor init <slug> --topic "Title" --mode exact|open --target 4 \
   [--external-prereq "..."] \
-  --subskill "s1:Subskill A" --subskill "s2:Subskill B"
+  --subskill "s1:Full Subskill Name|Punchy Name" --subskill "s2:Short Name"
 ./tutor mode <slug> exact|open                        # Switch evaluation mode anytime
 ./tutor init <slug> --topic "Broad Topic" --mode exact|open \
   --branch "b1:Branch One" --branch "b2:Branch Two" \
-  --subskill "b1/s1:Subskill 1" --subskill "b2/s2:Subskill 2"
+  --subskill "b1/s1:Full Subskill Name|Punchy Name" --subskill "b2/s2:Subskill 2"
 ```
 
 ## Diagnostic Phase
@@ -43,7 +43,7 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ./tutor explain <slug> <subskill> --reason after_failures|user_override|new_material --note "..."
 ./tutor focus <slug> <subskill>                       # Override current focus
 ./tutor branch <slug> <branch_id>                     # Switch branch in a 2-level topic tree
-./tutor subskill add <slug> <id> "Name" [--level 0-5] [--position start|end] [--prereq <id>]
+./tutor subskill add <slug> <id> "Full Name" [--short-name "Punchy"] [--level 0-5] [--position start|end] [--prereq <id>]
 ./tutor subskill remove <slug> <id>                   # Remove a subskill mid-session
 ./tutor prereq add|remove <slug> <subskill> <prereq>  # Wire/remove DAG prerequisite edges (cycle-checked)
 ./tutor encompass set|remove <slug> <subskill> <target> [0.0-1.0] # Override FIRe implicit credit weight

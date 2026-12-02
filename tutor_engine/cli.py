@@ -93,7 +93,11 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     subskills: list[Subskill] = []
     seen_ids: set[str] = set()
     for s_raw in args.subskill:
-        left, name = _parse_kv(s_raw, ":")
+        left, right = _parse_kv(s_raw, ":")
+        if "|" in right:
+            name, short_name = (part.strip() for part in right.split("|", 1))
+        else:
+            name, short_name = right, ""
         branch: Optional[str] = None
         if "/" in left:
             b_part, sid_part = left.split("/", 1)
@@ -106,7 +110,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         if sid in seen_ids:
             raise ValueError(f"Duplicate subskill id: {sid}")
         seen_ids.add(sid)
-        subskills.append(Subskill(id=sid, name=name, branch=branch))
+        subskills.append(Subskill(id=sid, name=name, short_name=short_name, branch=branch))
 
     active_branch = args.active_branch
     if branches and not active_branch:
@@ -346,6 +350,7 @@ def _cmd_subskill(args: argparse.Namespace, store: SessionStore) -> int:
             session=session,
             subskill_id=sid,
             name=args.name,
+            short_name=args.short_name or "",
             level=args.level,
             branch=args.branch,
             description=args.description or "",
@@ -653,7 +658,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--subskill",
         action="append",
-        help="Subskill 'id:Display Name' or 'branch/id:Display Name' (repeatable)",
+        help="Subskill 'id:Full Name[|Short Name]' or 'branch/id:Full Name[|Short Name]' (repeatable)",
     )
     sp.add_argument(
         "--external-prereq",
@@ -756,7 +761,8 @@ def build_parser() -> argparse.ArgumentParser:
     ss_add = ss_sub.add_parser("add", help="Add a subskill to the session")
     ss_add.add_argument("slug")
     ss_add.add_argument("id", help="Subskill identifier (e.g. probability-foundations)")
-    ss_add.add_argument("name", help="Human-readable subskill name")
+    ss_add.add_argument("name", help="Human-readable full subskill name")
+    ss_add.add_argument("--short-name", default="", help="Optional punchy 2-3 word label for graph cards")
     ss_add.add_argument("--level", type=int, choices=range(0, 6), default=0)
     ss_add.add_argument("--branch", default=None, help="Branch id (defaults to active branch)")
     ss_add.add_argument("--position", choices=["start", "end"], default="end")
