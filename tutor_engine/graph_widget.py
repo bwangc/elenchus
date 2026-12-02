@@ -546,20 +546,6 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       nodeElements = {{}};
 
       const defs = el('defs');
-      const mkArrow = (id, color) => {{
-        const m = el('marker', {{
-          id, viewBox: '0 0 8 8', refX: '6.3', refY: '4',
-          markerWidth: '9', markerHeight: '9', markerUnits: 'userSpaceOnUse', orient: 'auto',
-        }});
-        m.appendChild(el('path', {{
-          d: 'M 1.5 1.2 L 6 4 L 1.5 6.8', fill: 'none', stroke: color,
-          'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
-        }}));
-        return m;
-      }};
-      defs.appendChild(mkArrow('arrow-muted', 'var(--muted-foreground)'));
-      defs.appendChild(mkArrow('arrow-fire', 'var(--qt-amber)'));
-      DATA.branches.forEach(b => defs.appendChild(mkArrow(`arrow-b-${{b.id}}`, b.color)));
       const pinBlur = el('filter', {{ id: 'pin-blur', x: '-35%', y: '-45%', width: '170%', height: '190%' }});
       pinBlur.appendChild(el('feGaussianBlur', {{ stdDeviation: '5.5' }}));
       defs.appendChild(pinBlur);
@@ -588,9 +574,9 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
             const bottomY = FULL_SVG_H - 6;
             d = `M ${{x1}} ${{y1 + 14}} C ${{x1 + 110}} ${{bottomY}}, ${{x2 - 140}} ${{bottomY}}, ${{x2}} ${{y2 + 10}}`;
           }} else {{
-            const dx = Math.max(24, (x2 - x1) * 0.5);
-            const arriveY = y2 + (y1 - y2) * 0.28;
-            d = `M ${{x1}} ${{y1}} C ${{x1 + dx}} ${{y1}}, ${{x2 - dx * 0.72}} ${{arriveY}}, ${{x2}} ${{y2}}`;
+            const spanX = Math.max(12, x2 - x1);
+            const arriveY = y2 + (y1 - y2) * 0.42;
+            d = `M ${{x1}} ${{y1}} C ${{x1 + spanX * 0.45}} ${{y1}}, ${{x2 - spanX * 0.38}} ${{arriveY}}, ${{x2}} ${{y2}}`;
           }}
 
           const explicitW = target.encompasses[pid];
@@ -641,7 +627,7 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
 
           const path = el('path', {{
             d, class: 'edge-path', stroke: 'var(--qt-amber)', 'stroke-width': '1.5',
-            'stroke-dasharray': '4 3', 'marker-end': 'url(#arrow-fire)',
+            'stroke-dasharray': '4 3',
           }});
           extraEdgesGroup.appendChild(path);
 
@@ -822,7 +808,7 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       const branch = BRANCH_MAP[n.branch] || DATA.branches[0];
 
       const titleEl = document.getElementById('insp-title');
-      titleEl.style.setProperty('--insp-accent', branch.color);
+      titleEl.style.setProperty('--insp-accent', DATA.has_branches ? branch.color : 'var(--foreground)');
       titleEl.innerHTML = '';
       const subSpan = document.createElement('span');
       subSpan.className = 'insp-sub';
@@ -852,8 +838,13 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
         badge.style.color = 'var(--muted-foreground)';
         badge.style.cursor = 'default';
         badge.title = '';
-      }} else if (n.status === 'mastered') {{
+      }} else if (n.level >= 5) {{
         badge.textContent = 'Mastered';
+        badge.style.color = branch.color;
+        badge.style.cursor = 'default';
+        badge.title = '';
+      }} else if (n.status === 'mastered') {{
+        badge.textContent = 'Strong';
         badge.style.color = branch.color;
         badge.style.cursor = 'default';
         badge.title = '';
@@ -908,10 +899,16 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       const scoped = activeBranch === 'all' ? NODES : NODES.filter(n => n.branch === activeBranch);
       const pct = scoped.length ? Math.round(scoped.reduce((s, n) => s + n.level, 0) / (scoped.length * 5) * 100) : 0;
       const scopeLbl = activeBranch === 'all' ? 'Course' : (BRANCH_MAP[activeBranch]?.short.split(' ')[0] || 'Branch');
-      const scopeColor = activeBranch === 'all' ? 'var(--muted-foreground)' : (BRANCH_MAP[activeBranch]?.color || 'var(--foreground)');
+      const scopeColor = activeBranch === 'all'
+        ? 'var(--foreground)'
+        : (BRANCH_MAP[activeBranch]?.color || 'var(--foreground)');
       const readoutEl = document.getElementById('overall-readout');
-      readoutEl.style.setProperty('--scope-accent', activeBranch === 'all' ? 'var(--foreground)' : scopeColor);
-      readoutEl.innerHTML = `<span class="scope-lbl">${{scopeLbl}}</span> <span class="scope-pct">${{pct}}%</span>`;
+      readoutEl.style.setProperty('--scope-accent', DATA.has_branches ? scopeColor : 'var(--muted-foreground)');
+      if (!DATA.has_branches) {{
+        readoutEl.innerHTML = `<span class="text-[var(--muted-foreground)]">${{scopeLbl}}</span> <span class="font-bold text-[var(--foreground)]">${{pct}}%</span>`;
+      }} else {{
+        readoutEl.innerHTML = `<span class="scope-lbl">${{scopeLbl}}</span> <span class="scope-pct">${{pct}}%</span>`;
+      }}
 
       const advInd = document.getElementById('adv-indicator');
       if (advancedMode) advInd.classList.remove('hidden');
@@ -1010,12 +1007,10 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
 
         const srcBranch = byId[e.srcId].branch;
         const srcColor = (BRANCH_MAP[srcBranch] || DATA.branches[0]).color;
-        const srcMarker = `url(#arrow-b-${{srcBranch}})`;
 
         if (!branchTouch && !(inspecting && (isAncEdge || isDescEdge))) {{
           e.path.setAttribute('stroke', 'var(--muted-foreground)');
           e.path.setAttribute('stroke-width', '1.15');
-          e.path.setAttribute('marker-end', 'url(#arrow-muted)');
           e.path.setAttribute('opacity', '0.09');
           if (e.badge) e.badge.style.opacity = '0.1';
           return;
@@ -1024,13 +1019,11 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
         if (isAncEdge || isDescEdge) {{
           e.path.setAttribute('stroke', srcColor);
           e.path.setAttribute('stroke-width', isAncEdge ? '2.1' : '2.0');
-          e.path.setAttribute('marker-end', srcMarker);
           e.path.setAttribute('opacity', (isAncEdge || branchMatch || inspecting) ? '0.92' : '0.45');
           if (e.badge) e.badge.style.opacity = (isAncEdge || branchMatch || inspecting) ? '1' : '0.45';
         }} else {{
           e.path.setAttribute('stroke', branchMatch ? srcColor : 'var(--muted-foreground)');
           e.path.setAttribute('stroke-width', branchMatch ? '1.45' : '1.15');
-          e.path.setAttribute('marker-end', branchMatch ? srcMarker : 'url(#arrow-muted)');
           e.path.setAttribute('opacity', inspecting ? '0.12' : (branchMatch ? '0.58' : '0.14'));
           if (e.badge) e.badge.style.opacity = inspecting ? '0.18' : (branchMatch ? '0.85' : '0.18');
         }}
