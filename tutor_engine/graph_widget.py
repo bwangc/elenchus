@@ -890,7 +890,7 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
         badge.style.cursor = 'default';
         badge.title = '';
       }} else if (n.status === 'frontier') {{
-        badge.textContent = 'Frontier';
+        badge.textContent = '';
         badge.style.color = 'var(--muted-foreground)';
         badge.style.cursor = 'default';
         badge.title = '';
