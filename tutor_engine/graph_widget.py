@@ -458,44 +458,51 @@ def render_interactive_graph_html(session: Session) -> str:
 
           edgeElements.push({{ srcId: pid, dstId: target.id, path, badge, isHighFire, isZeroFire, isExtraFire: false }});
         }});
-
-        // Non-direct-prereq FIRe encompassing links (shown only on hover/pin in Advanced display)
-        Object.entries(target.encompasses || {{}}).forEach(([pid, w]) => {{
-          if (target.prereqs.includes(pid) || w <= 0) return;
-          const src = byId[pid];
-          if (!src) return;
-          const x1 = COL_X[src.col] + (target.col > src.col ? NODE_W : NODE_W / 2);
-          const y1 = ROW_Y(src.row) + (target.col > src.col ? NODE_H / 2 : 0);
-          const x2 = COL_X[target.col] + (target.col > src.col ? 0 : NODE_W / 2);
-          const y2 = ROW_Y(target.row) + (target.col > src.col ? NODE_H / 2 : 0);
-          const midX = (x1 + x2) / 2;
-          const arcY = Math.max(24, Math.min(y1, y2) - 34);
-          const d = `M ${{x1}} ${{y1}} Q ${{midX}} ${{arcY}}, ${{x2}} ${{y2}}`;
-
-          const path = el('path', {{
-            d, class: 'edge-path', stroke: 'var(--warning)', 'stroke-width': '1.6',
-            'stroke-dasharray': '4 3', 'marker-end': 'url(#arrow-fire)',
-          }});
-          edgesGroup.appendChild(path);
-
-          const label = w >= 1 ? '1.0' : w.toFixed(2).replace(/^0/, '').replace(/0$/, '');
-          const badge = el('g');
-          badge.appendChild(el('rect', {{
-            x: midX - 17, y: arcY - 9, width: 34, height: 15, rx: 4,
-            fill: 'var(--card)', stroke: 'var(--warning)', 'stroke-width': '1',
-          }}));
-          badge.appendChild(el('text', {{
-            x: midX, y: arcY + 2.5, 'text-anchor': 'middle', 'font-size': '12',
-            fill: 'var(--warning)', 'font-weight': '600',
-          }}, label));
-          edgesGroup.appendChild(badge);
-
-          edgeElements.push({{ srcId: pid, dstId: target.id, path, badge, isHighFire: w >= 0.7, isZeroFire: false, isExtraFire: true }});
-        }});
       }});
 
       const nodesGroup = el('g');
       svg.appendChild(nodesGroup);
+
+      const extraEdgesGroup = el('g', {{ 'pointer-events': 'none' }});
+      svg.appendChild(extraEdgesGroup);
+
+      // Non-direct-prereq FIRe encompassing links (overlay shown only on hover/pin in Advanced display)
+      NODES.forEach(target => {{
+        Object.entries(target.encompasses || {{}}).forEach(([pid, w]) => {{
+          if (target.prereqs.includes(pid) || w <= 0) return;
+          const src = byId[pid];
+          if (!src) return;
+          const x1 = COL_X[src.col] + NODE_W / 2;
+          const y1 = ROW_Y(src.row);
+          const x2 = COL_X[target.col] + NODE_W / 2;
+          const y2 = ROW_Y(target.row);
+          const midX = (x1 + x2) / 2;
+          const arcY = Math.max(12, Math.min(y1, y2) - 34);
+          const d = `M ${{x1}} ${{y1}} Q ${{midX}} ${{arcY}}, ${{x2}} ${{y2}}`;
+
+          const path = el('path', {{
+            d, class: 'edge-path', stroke: 'var(--warning)', 'stroke-width': '1.8',
+            'stroke-dasharray': '5 3', 'marker-end': 'url(#arrow-fire)',
+          }});
+          extraEdgesGroup.appendChild(path);
+
+          const bx = midX;
+          const by = 0.25 * y1 + 0.5 * arcY + 0.25 * y2;
+          const label = w >= 1 ? '1.0' : w.toFixed(2).replace(/^0/, '').replace(/0$/, '');
+          const badge = el('g');
+          badge.appendChild(el('rect', {{
+            x: bx - 17, y: by - 8, width: 34, height: 15, rx: 4,
+            fill: 'var(--card)', stroke: 'var(--warning)', 'stroke-width': '1.1',
+          }}));
+          badge.appendChild(el('text', {{
+            x: bx, y: by + 3.5, 'text-anchor': 'middle', 'font-size': '12',
+            fill: 'var(--warning)', 'font-weight': '600',
+          }}, label));
+          extraEdgesGroup.appendChild(badge);
+
+          edgeElements.push({{ srcId: pid, dstId: target.id, path, badge, isHighFire: w >= 0.7, isZeroFire: false, isExtraFire: true }});
+        }});
+      }});
 
       NODES.forEach(n => {{
         const x = COL_X[n.col];
@@ -678,6 +685,14 @@ def render_interactive_graph_html(session: Session) -> str:
       else advInd.classList.add('hidden');
 
       const inspecting = Boolean(hoverId || customPinned);
+      const extraPeers = new Set();
+      if (advancedMode && inspecting && targetId) {{
+        edgeElements.forEach(e => {{
+          if (!e.isExtraFire) return;
+          if (e.srcId === targetId) extraPeers.add(e.dstId);
+          if (e.dstId === targetId) extraPeers.add(e.srcId);
+        }});
+      }}
       const LEVEL_GLOW = [0, 0.22, 0.36, 0.52, 0.66, 0.80];
 
       NODES.forEach(n => {{
@@ -686,7 +701,7 @@ def render_interactive_graph_html(session: Session) -> str:
 
         const isPinned = customPinned && n.id === pinnedId;
         const branchMatch = activeBranch === 'all' || n.branch === activeBranch;
-        const onChain = n.id === targetId || anc.has(n.id) || desc.has(n.id);
+        const onChain = n.id === targetId || anc.has(n.id) || desc.has(n.id) || extraPeers.has(n.id);
         const litCard = inspecting ? onChain : branchMatch;
         const lvlGlow = LEVEL_GLOW[Math.min(5, Math.max(0, n.level))];
 
