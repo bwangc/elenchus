@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from .graph import (
-    encompassing_weights_for,
     frontier_classification,
     topological_layers,
 )
@@ -71,10 +71,9 @@ def _short_branch_label(index: int, branch_name: str) -> str:
     return f"B{index + 1} {compact}"
 
 
-def build_graph_payload(session: Session) -> dict[str, Any]:
-    """Compute auto-laid-out DAG coordinates, branch metadata, and node telemetry for any Session."""
+def build_graph_structure(session: Session) -> dict[str, Any]:
+    """Compute static DAG topology & layout (changes only when subskills/prereqs/encompasses change)."""
     layers = topological_layers(session, scope="all")
-    statuses = frontier_classification(session, scope="all")
     by_id = {s.id: s for s in session.subskills}
 
     # Build branch metadata
@@ -125,7 +124,6 @@ def build_graph_payload(session: Session) -> dict[str, Any]:
 
         n = len(ordered)
         if n == 1:
-            # Center singletons vertically (or align with parent average if close)
             only = ordered[0]
             parent_rows = [row_of[p] for p in only.prereqs if p in row_of]
             row_of[only.id] = (
@@ -140,7 +138,6 @@ def build_graph_payload(session: Session) -> dict[str, Any]:
                 if n == max_layer_size:
                     row_of[sub.id] = float(i)
                 else:
-                    # Spread evenly within the vertical span
                     row_of[sub.id] = round((i + 0.5) * (span + 1) / n - 0.5, 2)
                 col_of[sub.id] = col_idx
 
@@ -148,52 +145,112 @@ def build_graph_payload(session: Session) -> dict[str, Any]:
     for sub in session.subskills:
         card_lines = _card_lines(sub.short_name or sub.name)
         enc_explicit = {k: round(float(v), 2) for k, v in sub.encompasses.items() if k in by_id}
-        enc_effective = encompassing_weights_for(session, sub.id)
-        facets_list = [[fid, fid in sub.covered_facets] for fid in sub.facets]
-        nodes_out.append(
-            {
-                "id": sub.id,
-                "name": sub.name,
-                "lines": card_lines,
-                "branch": sub.branch or "_all",
-                "level": sub.level,
-                "status": statuses.get(sub.id, "locked"),
-                "focus": (sub.id == session.current_focus and session.phase == "teaching"),
-                "col": col_of.get(sub.id, 0),
-                "row": row_of.get(sub.id, 0.0),
-                "prereqs": [p for p in sub.prereqs if p in by_id],
-                "encompasses": enc_explicit,
-                "effective_encompasses": enc_effective,
-                "credit": round(sub.implicit_review_credit, 2),
-                "penalty": round(sub.upward_penalty, 2),
-                "speed": _topic_learning_speed(sub),
-                "facets": facets_list,
-            }
-        )
-
-    default_branch = session.active_branch if (session.active_branch and len(branch_ids) > 1) else "all"
-    default_pin = session.current_focus or (nodes_out[0]["id"] if nodes_out else "")
+        prereqs = [p for p in sub.prereqs if p in by_id]
+        node: dict[str, Any] = {
+            "id": sub.id,
+            "name": sub.name,
+            "lines": card_lines,
+            "branch": sub.branch or "_all",
+            "col": col_of.get(sub.id, 0),
+            "row": row_of.get(sub.id, 0.0),
+        }
+        if prereqs:
+            node["prereqs"] = prereqs
+        if enc_explicit:
+            node["encompasses"] = enc_explicit
+        if sub.facets:
+            node["facets"] = list(sub.facets)
+        nodes_out.append(node)
 
     return {
         "topic": session.topic,
-        "slug": session.slug,
-        "target_level": session.target_level,
         "num_layers": len(layers),
-        "max_rows": max_layer_size,
-        "default_branch": default_branch,
-        "default_pin": default_pin,
         "has_branches": len(branch_ids) > 1,
         "branches": branches_out,
         "nodes": nodes_out,
     }
 
 
-def render_interactive_graph_html(session: Session) -> str:
-    """Render a self-contained, theme-adaptive interactive HTML knowledge graph for any Session."""
-    payload = build_graph_payload(session)
-    payload_json = json.dumps(payload, ensure_ascii=False)
+def build_graph_state(session: Session) -> dict[str, Any]:
+    """Compute ultra-compact dynamic progress payload (only what changes on level/focus/facet/FIRe updates)."""
+    statuses = frontier_classification(session, scope="all")
+    branch_ids = list(session.branches.keys()) if session.branches else []
+    for s in session.subskills:
+        if s.branch and s.branch not in branch_ids:
+            branch_ids.append(s.branch)
 
-    return f"""<!DOCTYPE html>
+    default_branch = session.active_branch if (session.active_branch and len(branch_ids) > 1) else "all"
+    default_pin = session.current_focus or (session.subskills[0].id if session.subskills else "")
+    focus_id = session.current_focus if (session.current_focus and session.phase == "teaching") else ""
+
+    states: dict[str, list[Any]] = {}
+    for sub in session.subskills:
+        st = statuses.get(sub.id, "locked")
+        credit = round(sub.implicit_review_credit, 2)
+        penalty = round(sub.upward_penalty, 2)
+        speed = _topic_learning_speed(sub)
+        covered = [fid for fid in sub.facets if fid in sub.covered_facets]
+        if sub.level == 0 and st == "locked" and credit == 0 and penalty == 0 and speed == 1.0 and not covered:
+            continue
+        entry: list[Any] = [sub.level, st]
+        if covered:
+            entry.extend([credit, penalty, speed, covered])
+        elif speed != 1.0:
+            entry.extend([credit, penalty, speed])
+        elif penalty > 0:
+            entry.extend([credit, penalty])
+        elif credit > 0:
+            entry.append(credit)
+        states[sub.id] = entry
+
+    return {
+        "b": default_branch,
+        "p": default_pin,
+        "f": focus_id,
+        "s": states,
+    }
+
+
+def build_graph_payload(session: Session) -> dict[str, Any]:
+    """Return combined static structure + dynamic progress payload."""
+    return {"graph": build_graph_structure(session), "state": build_graph_state(session)}
+
+
+def render_graph_state_json(session: Session) -> str:
+    """Render ultra-compact STATE JSON (~80-150 tokens) for 1-line `edit_file` artifact updates."""
+    return json.dumps(build_graph_state(session), ensure_ascii=False, separators=(",", ":"))
+
+
+def render_graph_data_json(session: Session) -> str:
+    """Render compact full JSON payload (graph structure + live state)."""
+    return json.dumps(build_graph_payload(session), ensure_ascii=False, separators=(",", ":"))
+
+
+def _compact_html(doc: str) -> str:
+    """Strip comments, blank lines, and CSS whitespace while keeping GRAPH/STATE on clean single lines."""
+    doc = re.sub(r"<!--.*?-->", "", doc, flags=re.S)
+
+    def _min_css(m: re.Match[str]) -> str:
+        css = re.sub(r"\s+", " ", m.group(1)).strip()
+        css = re.sub(r"\s*([{}:;,])\s*", r"\1", css)
+        return f"<style>{css}</style>"
+
+    doc = re.sub(r"<style>(.*?)</style>", _min_css, doc, flags=re.S)
+    out: list[str] = []
+    for raw in doc.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("//"):
+            continue
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def render_interactive_graph_html(session: Session) -> str:
+    """Render a compact, self-contained, theme-adaptive interactive HTML knowledge graph for any Session."""
+    graph_json = json.dumps(build_graph_structure(session), ensure_ascii=False, separators=(",", ":"))
+    state_json = render_graph_state_json(session)
+
+    raw_html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -281,9 +338,20 @@ def render_interactive_graph_html(session: Session) -> str:
   </div>
 
   <script>
-    const DATA = {payload_json};
+    const GRAPH = {graph_json};
+    const STATE = {state_json};
+    const DATA = {{ ...GRAPH, default_branch: STATE.b, default_pin: STATE.p }};
     const BRANCH_MAP = Object.fromEntries(DATA.branches.map(b => [b.id, b]));
-    const NODES = DATA.nodes;
+    const NODES = DATA.nodes.map(n => {{
+      const st = (STATE.s || {{}})[n.id] || [0, 'locked'];
+      const cov = new Set(st[5] || []);
+      return {{
+        prereqs: [], encompasses: {{}}, ...n,
+        level: st[0] || 0, status: st[1] || 'locked', focus: n.id === STATE.f,
+        credit: st[2] || 0, penalty: st[3] || 0, speed: st[4] ?? 1,
+        facets: (n.facets || []).map(f => [f, cov.has(f)]),
+      }};
+    }});
     const byId = Object.fromEntries(NODES.map(n => [n.id, n]));
     const childrenOf = Object.fromEntries(NODES.map(n => [n.id, []]));
     NODES.forEach(n => n.prereqs.forEach(p => {{ if (childrenOf[p]) childrenOf[p].push(n.id); }}));
@@ -851,3 +919,4 @@ def render_interactive_graph_html(session: Session) -> str:
 </body>
 </html>
 """
+    return _compact_html(raw_html)

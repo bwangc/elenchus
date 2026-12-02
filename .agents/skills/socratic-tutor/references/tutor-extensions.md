@@ -11,7 +11,7 @@ These workspace extensions sit alongside Jane Street's verbatim [SKILL.md](../SK
      - **2-level branch tree rule (atomic slicing & non-interference)**: Use `--branch` (3–5 **atomic, single-concept** subskills per branch across 2–5 branches instead of bundling 3–4 big ideas into one subskill) whenever *either* the topic needs **7+ subskills** *or* it spans **distinct prerequisite tiers** (e.g., core mechanics vs. advanced/applied topics that build on them). Whenever a branch or subskill full name is long (`> 20` chars), attach a punchy 1–3 word display label via `--branch "id:Full Name|Punchy Name"` and `--subskill "branch/id:Full Name|Punchy Name"` (or `--short-name` on `subskill add`) so the graph pills and cards stay crisp while hovering reveals the full name. Order branches by dependency, start on Branch 1, and avoid introducing two easily confusable sibling concepts back-to-back at L0–L1.
      - **Choose `--mode exact|open` by judgment**: `--mode exact|open` is required on `./tutor init` (overridable anytime via `./tutor mode <slug> exact|open`). Choose `exact` when answers are formally/empirically verifiable (math, CS, systems, pricing, music theory) and `open` when conclusions are interpretive or contested (history, policy, economics, philosophy, strategy, management, life).
 2. During diagnostic (3–5 probing questions, zero teaching), follow the graph-guided `Suggested node` (minimax DAG split and `+/-` prereq-postreq conflict probes) from `./tutor next`, logging each answer silently via `./tutor diagnostic-q <slug> <subskill> --outcome ... --band ... --summary "..."`.
-3. Finish placement with `./tutor place <slug> s1=2 s2=0 ...`, display the exact ASCII map, and let the user override focus (`./tutor focus <slug> <subskill>`) or add/remove subskills (`./tutor subskill add|remove`).
+3. Finish placement with `./tutor place <slug> s1=2 s2=0 ...`, render the interactive skill graph (`./tutor graph <slug> --html -` saved to an artifact and embedded via `<agent-embed>`, or `./tutor map <slug>` in text-only environments), and let the user override focus (`./tutor focus <slug> <subskill>`) or add/remove subskills (`./tutor subskill add|remove`).
 
 ## 2. Teaching Loop & Strict Promotion Floor
 
@@ -28,7 +28,10 @@ Before replying to a learner's answer:
    - **`STEALTH_REVIEW`**: Ask ONE question on the indicated earlier subskill **without warning** it is a review, and log with `--review`. A failed/partial review automatically lowers the level and pulls focus back.
    - **`TEACH_FOCUS`**: Craft ONE targeted question addressing missing evidence or an open misconception.
    - **`START_FINAL_ASSESSMENT`**: Run `./tutor final-start <slug>` and cover every active subskill plus 1 integrative problem (`--kind integrative`).
-3. **Render `./tutor map <slug>`** whenever a level changes or the user asks `"show progress"`.
+3. **Render the interactive skill graph** after every level change (promotion, review demotion, or approved override), after diagnostic placement, on completion, and whenever the user asks `"show progress"` or `"show graph"`:
+   - First render in a conversation: run `./tutor graph <slug> --html <scratch>/<slug>-graph.html`, read it via `read_file`, save via `write_file` to `<artifact-dir>/<slug>-graph.html` (with `UserFacing: true, RequestFeedback: false`), and embed via `<agent-embed>`.
+   - Subsequent updates (every level change): run `./tutor graph <slug> --state` and use `edit_file` to replace only the single `const STATE = ...;` line in the existing artifact (~80–150 tokens instead of rewriting the full HTML), then embed via `<agent-embed>`. (If subskills, prereqs, or FIRe weights change mid-session, refresh via `--html`.)
+   - In text-only environments without `generative_ui`, fall back to `./tutor map <slug>`.
 4. **Verify practical work**: When code, math simulation, SQL, shell, or writing (`essay`/`debrief`) fits the topic, scaffold via `./tutor exercise create` and grade actual output with `./tutor exercise run`.
 
 ## 3. Open-Ended Domains (`mode=open`: History, Policy, Philosophy, Strategy)
@@ -44,8 +47,7 @@ See [questioning-craft.md](./questioning-craft.md) for full question archetypes,
 
 ## 5. User Commands & Two-Key Overrides
 
-- `"show progress"` → `./tutor map <slug>`
-- `"show graph"` → run `./tutor graph <slug> --html -`, save via `write_file` to the artifact directory and embed inline (`<agent-embed>`) when `generative_ui` is available, or render `./tutor graph <slug>` in text-only environments
+- `"show progress"` / `"show graph"` → render the interactive skill graph (`./tutor graph <slug> --html -` → artifact + `<agent-embed>`, or `./tutor map <slug>` in text-only environments)
 - `"harder"` / `"easier"` → `./tutor difficulty <slug> harder|easier`
 - `"just tell me"` → `./tutor explain <slug> <subskill> --reason user_override`, answer concisely for the current question only, then re-test from a different angle
 - `"save state"` → `./tutor save <slug>`

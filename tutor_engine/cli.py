@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from .exercises import create_exercise, run_exercise
-from .graph_widget import render_interactive_graph_html
+from .graph_widget import render_graph_data_json, render_graph_state_json, render_interactive_graph_html
 from .models import (
     VALID_DEVIL_ADVOCATE,
     VALID_DIFFICULTIES,
@@ -183,6 +183,12 @@ def _cmd_map(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
+    if args.state:
+        print(render_graph_state_json(session))
+        return 0
+    if args.json:
+        print(render_graph_data_json(session))
+        return 0
     if args.html:
         html_doc = render_interactive_graph_html(session)
         if args.html == "-":
@@ -690,9 +696,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--verbose", action="store_true", help="Show mentor-side evidence, misconceptions & due reviews")
     sp.set_defaults(func=_cmd_map)
 
-    sp = sub.add_parser("graph", help="Render knowledge graph (ASCII or interactive HTML widget)")
+    sp = sub.add_parser("graph", help="Render knowledge graph (ASCII, compact JSON, or interactive HTML)")
     sp.add_argument("slug")
     sp.add_argument("--all-branches", action="store_true", help="Show all branches in ASCII DAG")
+    sp.add_argument(
+        "--state",
+        action="store_true",
+        help="Print ultra-compact STATE JSON for 1-line artifact updates on level/focus changes",
+    )
+    sp.add_argument(
+        "--json",
+        action="store_true",
+        help="Print compact full JSON payload (graph + state)",
+    )
     sp.add_argument(
         "--html",
         default=None,

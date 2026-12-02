@@ -23,8 +23,10 @@ spaced-review scheduler, verifiable exercise runner, and mastery dashboard.
    `./tutor override` unilaterally—only after explicit user request OR after proposing it
    and receiving user approval (`--approved-by-user [--proposed-by-tutor]`).
 4. **Keep mentor telemetry hidden from the learner**: Run `./tutor next <slug>` and
-   `./tutor map <slug> --verbose` to plan your question, but only show the clean
-   `./tutor map <slug>` output to the learner so unannounced spaced reviews stay unannounced.
+   `./tutor map <slug> --verbose` silently to plan your question, and only show the
+   interactive skill graph (`./tutor graph <slug> --html -` embedded via `<agent-embed>`,
+   or clean `./tutor map <slug>` in text-only environments) so unannounced spaced reviews
+   stay unannounced.
 5. **Verify practical work**: When coding, math simulation, SQL, or systems debugging fits
    the topic, use `./tutor exercise create` / `./tutor exercise run` so grading checks real
    execution output.

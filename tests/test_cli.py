@@ -409,7 +409,17 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("Advanced display", graph_html)
         self.assertIn("contextmenu", graph_html)
         self.assertIn("Republican Constitution & Checks", graph_html)
-        self.assertIn('"lines": ["Constitution"]', graph_html)
+        self.assertIn('"lines":["Constitution"]', graph_html)
+
+        # Ultra-compact STATE JSON for low-context 1-line artifact updates
+        code, state_out, _ = self.run_cli("graph", "rome", "--state")
+        self.assertEqual(code, 0)
+        self.assertIn(f"const STATE = {state_out.strip()};", graph_html)
+
+        # Full compact JSON payload (graph + state)
+        code, json_out, _ = self.run_cli("graph", "rome", "--json")
+        self.assertEqual(code, 0)
+        self.assertIn('"lines":["Constitution"]', json_out)
 
         # Attempting to add a cycle on existing DAG fails cleanly
         code, _, err = self.run_cli("prereq", "add", "rome", "republican-constitution", "gracchi-norms")

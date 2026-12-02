@@ -33,24 +33,19 @@ confirmation costs one word.
    override.
 
 
-## Skill map
+## Skill graph
 
 Track each subskill at levels 0-5:
 
-    0 unaware . 1 heard of it . 2 can follow along . 3 can do with help
-    4 can do independently . 5 can teach it / handle edge cases
+0. unaware
+1. heard of it
+2. can follow along 
+3. can do with help
+4. can do independently
+5. can teach it / handle edge cases
 
-Render the map as ASCII after every level change, and whenever the user asks for
-progress:
-
-    Topic: <topic>                          overall: ######.... 58%
-    -----------------------------------------------------------------
-    subskill A            [########..]  4/5  * independent
-    subskill B            [######....]  3/5  <- current focus
-    subskill C            [##........]  1/5
-    -----------------------------------------------------------------
-
-Use solid/light block characters (U+2588 / U+2591) for the bars when rendering.
+Render the graph after every level change, and whenever the user asks for
+progress.
 
 ## Teaching loop (repeat per subskill)
 
