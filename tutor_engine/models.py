@@ -229,6 +229,7 @@ class Session:
     completed_branches: list[str] = field(default_factory=list)
     external_prereqs: list[str] = field(default_factory=list)
     current_focus: Optional[str] = None
+    last_promotion: Optional[dict[str, Any]] = None  # {"id", "from", "to", "turn", "unlocked"}
     last_stealth_review_turn: int = 0
     subskills: list[Subskill] = field(default_factory=list)
     diagnostic_log: list[dict[str, Any]] = field(default_factory=list)
@@ -274,6 +275,7 @@ class Session:
             "completed_branches": self.completed_branches,
             "external_prereqs": self.external_prereqs,
             "current_focus": self.current_focus,
+            "last_promotion": self.last_promotion,
             "last_stealth_review_turn": self.last_stealth_review_turn,
             "subskills": [s.to_dict() for s in self.subskills],
             "diagnostic_log": self.diagnostic_log,
@@ -304,6 +306,7 @@ class Session:
             completed_branches=data.get("completed_branches", []),
             external_prereqs=data.get("external_prereqs", []),
             current_focus=data.get("current_focus"),
+            last_promotion=data.get("last_promotion"),
             last_stealth_review_turn=data.get("last_stealth_review_turn", 0),
             subskills=[Subskill.from_dict(s) for s in data.get("subskills", [])],
             diagnostic_log=data.get("diagnostic_log", []),

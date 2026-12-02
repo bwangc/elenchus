@@ -171,7 +171,10 @@ def build_graph_structure(session: Session) -> dict[str, Any]:
     }
 
 
-def build_graph_state(session: Session) -> dict[str, Any]:
+def build_graph_state(
+    session: Session,
+    preview_level_up: str | None = None,
+) -> dict[str, Any]:
     """Compute ultra-compact dynamic progress payload (only what changes on level/focus/facet/FIRe updates)."""
     statuses = frontier_classification(session, scope="all")
     branch_ids = list(session.branches.keys()) if session.branches else []
@@ -183,16 +186,34 @@ def build_graph_state(session: Session) -> dict[str, Any]:
     default_pin = session.current_focus or (session.subskills[0].id if session.subskills else "")
     focus_id = session.current_focus if (session.current_focus and session.phase == "teaching") else ""
 
+    level_up_payload: list[Any] | None = None
+    if preview_level_up:
+        sub = session.get_subskill(preview_level_up)
+        to_lvl = max(1, sub.level)
+        from_lvl = max(0, to_lvl - 1)
+        level_up_payload = [sub.id, from_lvl, to_lvl]
+        default_pin = sub.id
+    elif session.last_promotion and session.last_promotion.get("turn") == session.turn:
+        lp = session.last_promotion
+        if lp.get("to", 0) > lp.get("from", 0):
+            level_up_payload = [lp["id"], lp["from"], lp["to"]]
+            if lp.get("unlocked"):
+                level_up_payload.append(list(lp["unlocked"]))
+            default_pin = lp["id"]
+
     states: dict[str, list[Any]] = {}
     for sub in session.subskills:
         st = statuses.get(sub.id, "locked")
+        lvl = sub.level
+        if preview_level_up and sub.id == preview_level_up and lvl == 0:
+            lvl = 1
         credit = round(sub.implicit_review_credit, 2)
         penalty = round(sub.upward_penalty, 2)
         speed = _topic_learning_speed(sub)
         covered = [fid for fid in sub.facets if fid in sub.covered_facets]
-        if sub.level == 0 and st == "locked" and credit == 0 and penalty == 0 and speed == 1.0 and not covered:
+        if lvl == 0 and st == "locked" and credit == 0 and penalty == 0 and speed == 1.0 and not covered:
             continue
-        entry: list[Any] = [sub.level, st]
+        entry: list[Any] = [lvl, st]
         if covered:
             entry.extend([credit, penalty, speed, covered])
         elif speed != 1.0:
@@ -203,27 +224,41 @@ def build_graph_state(session: Session) -> dict[str, Any]:
             entry.append(credit)
         states[sub.id] = entry
 
-    return {
+    out: dict[str, Any] = {
         "b": default_branch,
         "p": default_pin,
         "f": focus_id,
         "s": states,
     }
+    if level_up_payload:
+        out["u"] = level_up_payload
+    return out
 
 
-def build_graph_payload(session: Session) -> dict[str, Any]:
+def build_graph_payload(session: Session, preview_level_up: str | None = None) -> dict[str, Any]:
     """Return combined static structure + dynamic progress payload."""
-    return {"graph": build_graph_structure(session), "state": build_graph_state(session)}
+    return {
+        "graph": build_graph_structure(session),
+        "state": build_graph_state(session, preview_level_up=preview_level_up),
+    }
 
 
-def render_graph_state_json(session: Session) -> str:
+def render_graph_state_json(session: Session, preview_level_up: str | None = None) -> str:
     """Render ultra-compact STATE JSON (~80-150 tokens) for 1-line `edit_file` artifact updates."""
-    return json.dumps(build_graph_state(session), ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(
+        build_graph_state(session, preview_level_up=preview_level_up),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
 
 
-def render_graph_data_json(session: Session) -> str:
+def render_graph_data_json(session: Session, preview_level_up: str | None = None) -> str:
     """Render compact full JSON payload (graph structure + live state)."""
-    return json.dumps(build_graph_payload(session), ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(
+        build_graph_payload(session, preview_level_up=preview_level_up),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
 
 
 def _compact_html(doc: str) -> str:
@@ -245,10 +280,10 @@ def _compact_html(doc: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def render_interactive_graph_html(session: Session) -> str:
+def render_interactive_graph_html(session: Session, preview_level_up: str | None = None) -> str:
     """Render a compact, self-contained, theme-adaptive interactive HTML knowledge graph for any Session."""
     graph_json = json.dumps(build_graph_structure(session), ensure_ascii=False, separators=(",", ":"))
-    state_json = render_graph_state_json(session)
+    state_json = render_graph_state_json(session, preview_level_up=preview_level_up)
 
     raw_html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -284,6 +319,39 @@ def render_interactive_graph_html(session: Session) -> str:
       50% {{ stroke-opacity: 0.35; }}
     }}
     .focus-ring {{ animation: pulseBorder 2.2s ease-in-out infinite; }}
+    @keyframes lvlRipple {{
+      0% {{ transform: scale(1); opacity: 0.92; stroke-width: 2.8; }}
+      100% {{ transform: scale(1.18, 1.32); opacity: 0; stroke-width: 0.5; }}
+    }}
+    @keyframes lvlCardPop {{
+      0% {{ transform: scale(1); }}
+      34% {{ transform: scale(1.055); }}
+      100% {{ transform: scale(1); }}
+    }}
+    @keyframes lvlPipIgnite {{
+      0% {{ opacity: 0.15; transform: scaleY(0.4); }}
+      45% {{ opacity: 1; transform: scaleY(2.2); }}
+      100% {{ opacity: 1; transform: scaleY(1); }}
+    }}
+    @keyframes lvlGlowSurge {{
+      0% {{ opacity: 0.98; }}
+      35% {{ opacity: 0.9; }}
+      100% {{ opacity: var(--end-glow, 0.36); }}
+    }}
+    @keyframes lvlBadgeFloat {{
+      0% {{ opacity: 0; transform: translateY(4px) scale(0.86); }}
+      14% {{ opacity: 1; transform: translateY(-7px) scale(1.04); }}
+      26% {{ opacity: 1; transform: translateY(-9px) scale(1); }}
+      78% {{ opacity: 1; transform: translateY(-10px) scale(1); }}
+      100% {{ opacity: 0; transform: translateY(-14px) scale(0.96); }}
+    }}
+    .lvl-ripple {{ transform-box: fill-box; transform-origin: center; animation: lvlRipple 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }}
+    .lvl-ripple-2 {{ transform-box: fill-box; transform-origin: center; animation: lvlRipple 950ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both; }}
+    .lvl-unlock-ripple {{ transform-box: fill-box; transform-origin: center; animation: lvlRipple 900ms cubic-bezier(0.16, 1, 0.3, 1) 360ms both; }}
+    .lvl-pop {{ transform-box: fill-box; transform-origin: center; animation: lvlCardPop 520ms cubic-bezier(0.22, 1, 0.36, 1); }}
+    .lvl-pip {{ transform-box: fill-box; transform-origin: center; animation: lvlPipIgnite 560ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both; }}
+    .lvl-glow {{ animation: lvlGlowSurge 1300ms ease-out forwards; }}
+    .lvl-badge {{ transform-box: fill-box; transform-origin: center; animation: lvlBadgeFloat 2400ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }}
     #ctx-menu {{
       position: fixed;
       z-index: 50;
@@ -340,6 +408,9 @@ def render_interactive_graph_html(session: Session) -> str:
   <script>
     const GRAPH = {graph_json};
     const STATE = {state_json};
+    const LEVEL_UP = Array.isArray(STATE.u) && STATE.u[2] > STATE.u[1]
+      ? {{ id: STATE.u[0], from: STATE.u[1], to: STATE.u[2], unlocked: new Set(STATE.u[3] || []) }}
+      : null;
     const DATA = {{ ...GRAPH, default_branch: STATE.b, default_pin: STATE.p }};
     const BRANCH_MAP = Object.fromEntries(DATA.branches.map(b => [b.id, b]));
     const NODES = DATA.nodes.map(n => {{
@@ -476,6 +547,9 @@ def render_interactive_graph_html(session: Session) -> str:
       const pinBlur = el('filter', {{ id: 'pin-blur', x: '-35%', y: '-45%', width: '170%', height: '190%' }});
       pinBlur.appendChild(el('feGaussianBlur', {{ stdDeviation: '5.5' }}));
       defs.appendChild(pinBlur);
+      const pillBlur = el('filter', {{ id: 'pill-blur', x: '-45%', y: '-65%', width: '190%', height: '230%' }});
+      pillBlur.appendChild(el('feGaussianBlur', {{ stdDeviation: '2' }}));
+      defs.appendChild(pillBlur);
       const cardClip = el('clipPath', {{ id: 'card-clip' }});
       cardClip.appendChild(el('rect', {{ x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 8 }}));
       defs.appendChild(cardClip);
@@ -592,17 +666,35 @@ def render_interactive_graph_html(session: Session) -> str:
         const y = ROW_Y(n.row);
         const bColor = (BRANCH_MAP[n.branch] || DATA.branches[0]).color;
         const fanout = getDescendants(n.id).size;
+        const isLevelUp = Boolean(LEVEL_UP && LEVEL_UP.id === n.id);
+        const isUnlockedNow = Boolean(LEVEL_UP && LEVEL_UP.unlocked.has(n.id));
         const g = el('g', {{ class: 'node-group', transform: `translate(${{x}}, ${{y}})` }});
-        const body = el('g', {{ class: 'card-body' }});
+        const body = el('g', {{ class: isLevelUp ? 'card-body lvl-pop' : 'card-body' }});
         g.appendChild(body);
 
         const glowColor = bColor;
 
         const glowRect = el('rect', {{
           x: -2, y: -2, width: NODE_W + 4, height: NODE_H + 4, rx: 10,
-          fill: glowColor, filter: 'url(#pin-blur)', class: 'card-glow', opacity: '0', 'pointer-events': 'none',
+          fill: glowColor, filter: 'url(#pin-blur)', class: isLevelUp ? 'card-glow lvl-glow' : 'card-glow', opacity: '0', 'pointer-events': 'none',
         }});
         body.appendChild(glowRect);
+
+        if (isLevelUp) {{
+          body.appendChild(el('rect', {{
+            x: -1, y: -1, width: NODE_W + 2, height: NODE_H + 2, rx: 9,
+            fill: 'none', stroke: bColor, class: 'lvl-ripple', 'pointer-events': 'none',
+          }}));
+          body.appendChild(el('rect', {{
+            x: -1, y: -1, width: NODE_W + 2, height: NODE_H + 2, rx: 9,
+            fill: 'none', stroke: bColor, class: 'lvl-ripple-2', 'pointer-events': 'none',
+          }}));
+        }} else if (isUnlockedNow) {{
+          body.appendChild(el('rect', {{
+            x: -1, y: -1, width: NODE_W + 2, height: NODE_H + 2, rx: 9,
+            fill: 'none', stroke: bColor, class: 'lvl-unlock-ripple', 'pointer-events': 'none',
+          }}));
+        }}
 
         if (n.focus) {{
           body.appendChild(el('rect', {{
@@ -659,14 +751,38 @@ def render_interactive_graph_html(session: Session) -> str:
         const pipW = (NODE_W - 18 - pipGap * 4) / 5;
         for (let i = 0; i < 5; i++) {{
           const lit = i < n.level;
-          body.appendChild(el('rect', {{
+          const isNewPip = isLevelUp && i >= LEVEL_UP.from && i < LEVEL_UP.to;
+          const pipAttrs = {{
             x: pipStart + i * (pipW + pipGap),
             y: NODE_H - 10,
             width: pipW,
             height: 4.5,
             rx: 1.5,
             fill: lit ? bColor : 'var(--card-border)',
+          }};
+          if (isNewPip) pipAttrs.class = 'lvl-pip';
+          body.appendChild(el('rect', pipAttrs));
+        }}
+
+        if (isLevelUp) {{
+          const pillW = 78;
+          const pillX = (NODE_W - pillW) / 2;
+          const badgeG = el('g', {{ class: 'lvl-badge', 'pointer-events': 'none' }});
+          badgeG.appendChild(el('rect', {{
+            x: pillX, y: -16, width: pillW, height: 20, rx: 10,
+            fill: bColor, filter: 'url(#pill-blur)', opacity: '0.5',
           }}));
+          badgeG.appendChild(el('rect', {{
+            x: pillX, y: -16, width: pillW, height: 20, rx: 10,
+            fill: bColor,
+          }}));
+          badgeG.appendChild(el('text', {{
+            x: NODE_W / 2, y: -2, 'text-anchor': 'middle', 'font-size': '12',
+            'font-weight': '700', 'font-style': 'italic', 'letter-spacing': '0.02em',
+            fill: '#ffffff',
+          }}, 'Level Up!'));
+          extraEdgesGroup.appendChild(el('g', {{ transform: `translate(${{x}}, ${{y}})` }}));
+          extraEdgesGroup.lastChild.appendChild(badgeG);
         }}
 
         g.addEventListener('mouseenter', () => {{ hoverId = n.id; renderVisualState(); }});
@@ -699,22 +815,36 @@ def render_interactive_graph_html(session: Session) -> str:
 
       const badge = document.getElementById('insp-badge');
       const pinSuffix = (customPinned && id === pinnedId && !hoverId) ? ' · PINNED' : '';
-      if (n.focus) {{
+      if (LEVEL_UP && LEVEL_UP.id === id) {{
+        badge.textContent = `LEVEL UP · L${{LEVEL_UP.from}} → L${{LEVEL_UP.to}}`;
+        badge.style.background = branch.color;
+        badge.style.color = '#ffffff';
+        badge.style.cursor = 'pointer';
+        badge.title = 'Click to replay level-up pulse';
+      }} else if (n.focus) {{
         badge.textContent = `FOCUS${{pinSuffix}}`;
         badge.style.background = branch.color;
         badge.style.color = '#ffffff';
+        badge.style.cursor = 'default';
+        badge.title = '';
       }} else if (n.status === 'mastered') {{
         badge.textContent = `MASTERED${{pinSuffix}}`;
         badge.style.background = `color-mix(in srgb, ${{branch.color}} 18%, var(--card))`;
         badge.style.color = branch.color;
+        badge.style.cursor = 'default';
+        badge.title = '';
       }} else if (n.status === 'frontier') {{
         badge.textContent = `FRONTIER${{pinSuffix}}`;
         badge.style.background = `color-mix(in srgb, ${{branch.color}} 12%, var(--card))`;
         badge.style.color = branch.color;
+        badge.style.cursor = 'default';
+        badge.title = '';
       }} else {{
         badge.textContent = `LOCKED${{pinSuffix}}`;
         badge.style.background = 'var(--card)';
         badge.style.color = 'var(--muted-foreground)';
+        badge.style.cursor = 'default';
+        badge.title = '';
       }}
 
       const metrics = document.getElementById('insp-metrics');
@@ -789,26 +919,32 @@ def render_interactive_graph_html(session: Session) -> str:
           bgRect.style.fill = `color-mix(in srgb, ${{glowColor}} 14%, var(--card))`;
           cardRect.setAttribute('stroke', glowColor);
           cardRect.setAttribute('stroke-width', '2.5');
-          glowRect.setAttribute('opacity', String(Math.max(lvlGlow, 0.48)));
+          const endGlow = String(Math.max(lvlGlow, 0.48));
+          glowRect.style.setProperty('--end-glow', endGlow);
+          glowRect.setAttribute('opacity', endGlow);
         }} else if (litCard) {{
           bgRect.style.fill = 'var(--card)';
           if (n.focus) {{
             cardRect.setAttribute('stroke', bColor);
             cardRect.setAttribute('stroke-width', '2.2');
+            glowRect.style.setProperty('--end-glow', String(lvlGlow));
             glowRect.setAttribute('opacity', String(lvlGlow));
           }} else if (n.level > 0) {{
             cardRect.setAttribute('stroke', bColor);
             cardRect.setAttribute('stroke-width', n.level >= 3 ? '2.1' : '1.6');
+            glowRect.style.setProperty('--end-glow', String(lvlGlow));
             glowRect.setAttribute('opacity', String(lvlGlow));
           }} else {{
             cardRect.setAttribute('stroke', 'var(--card-border)');
             cardRect.setAttribute('stroke-width', '1');
+            glowRect.style.setProperty('--end-glow', '0');
             glowRect.setAttribute('opacity', '0');
           }}
         }} else {{
           bgRect.style.fill = 'var(--card)';
           cardRect.setAttribute('stroke', 'var(--card-border)');
           cardRect.setAttribute('stroke-width', '1');
+          glowRect.style.setProperty('--end-glow', '0');
           glowRect.setAttribute('opacity', '0');
         }}
 
@@ -911,6 +1047,9 @@ def render_interactive_graph_html(session: Session) -> str:
 
     svg.addEventListener('mouseleave', () => {{ hoverId = null; renderVisualState(); }});
     svg.addEventListener('click', () => {{ pinnedId = DATA.default_pin; customPinned = false; renderVisualState(); }});
+    document.getElementById('insp-badge').addEventListener('click', () => {{
+      if (LEVEL_UP) {{ buildGraph(); renderVisualState(); }}
+    }});
 
     buildBranchFilters();
     buildGraph();

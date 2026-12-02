@@ -415,6 +415,12 @@ class TestTutorCLI(unittest.TestCase):
         code, state_out, _ = self.run_cli("graph", "rome", "--state")
         self.assertEqual(code, 0)
         self.assertIn(f"const STATE = {state_out.strip()};", graph_html)
+        self.assertNotIn('"u":', state_out)  # no level-up animation on non-promotion turn
+
+        # Preview level-up emits 'u' payload cleanly without mutating state
+        code, up_state, _ = self.run_cli("graph", "rome", "--state", "--preview-level-up", "gracchi-norms")
+        self.assertEqual(code, 0)
+        self.assertIn('"u":["gracchi-norms",', up_state)
 
         # Full compact JSON payload (graph + state)
         code, json_out, _ = self.run_cli("graph", "rome", "--json")

@@ -183,14 +183,15 @@ def _cmd_map(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
+    preview = getattr(args, "preview_level_up", None)
     if args.state:
-        print(render_graph_state_json(session))
+        print(render_graph_state_json(session, preview_level_up=preview))
         return 0
     if args.json:
-        print(render_graph_data_json(session))
+        print(render_graph_data_json(session, preview_level_up=preview))
         return 0
     if args.html:
-        html_doc = render_interactive_graph_html(session)
+        html_doc = render_interactive_graph_html(session, preview_level_up=preview)
         if args.html == "-":
             print(html_doc)
         else:
@@ -713,6 +714,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--html",
         default=None,
         help="Write interactive HTML knowledge graph to path (or '-' for stdout)",
+    )
+    sp.add_argument(
+        "--preview-level-up",
+        default=None,
+        help="Preview level-up animation on a subskill id without mutating state",
     )
     sp.set_defaults(func=_cmd_graph)
 

@@ -589,10 +589,17 @@ def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[st
         s.id for s in session.active_subskills()
         if s.id in previously_locked and not unmet_prereqs(session, s)
     ]
+    session.last_promotion = {
+        "id": sub.id,
+        "from": old_level,
+        "to": sub.level,
+        "turn": session.turn,
+        "unlocked": newly_unlocked,
+    }
 
     guidance = [
         f"LEVEL UP: '{sub.id}' promoted {old_level} -> {sub.level} "
-        f"({LEVEL_LABELS[sub.level]}). Render updated ASCII skill map!"
+        f"({LEVEL_LABELS[sub.level]}). Render updated interactive skill graph!"
     ]
     if sub.id == session.current_focus and sub.level >= session.target_level:
         next_focus = select_default_focus(session)
@@ -812,6 +819,7 @@ def record_check(
             sub.review_stage = 0
             sub.lapses += 1
             sub.consecutive_failures = 1
+            session.last_promotion = None
             fa.active = False
             session.phase = "teaching"
             session.current_focus = sub.id
@@ -856,6 +864,7 @@ def record_check(
                 sub.review_stage = 0
                 sub.lapses += 1
                 sub.consecutive_failures += 1
+                session.last_promotion = None
                 sub.last_reviewed_turn = session.turn
                 sub.last_reviewed_at = now
                 session.current_focus = sub.id
