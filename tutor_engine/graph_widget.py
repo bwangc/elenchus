@@ -316,14 +316,6 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       box-shadow: 0 0 10px -1px color-mix(in srgb, var(--pill-accent, var(--qt-sky)) 42%, transparent);
     }}
     html.light .pill-btn[data-active="true"] {{ box-shadow: none; }}
-    .insp-sub {{ color: var(--insp-accent, var(--foreground)); }}
-    .insp-br {{ color: var(--foreground); }}
-    html.light .insp-sub {{ color: var(--foreground); }}
-    html.light .insp-br {{ color: var(--insp-accent, var(--foreground)); }}
-    .scope-lbl {{ color: var(--muted-foreground); }}
-    .scope-pct {{ color: var(--scope-accent, var(--foreground)); font-weight: 700; }}
-    html.light .scope-lbl {{ color: var(--scope-accent, var(--muted-foreground)); font-weight: 600; }}
-    html.light .scope-pct {{ color: var(--foreground); font-weight: 700; }}
     @keyframes pulseBorder {{
       0%, 100% {{ stroke-opacity: 1; }}
       50% {{ stroke-opacity: 0.35; }}
@@ -373,13 +365,16 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
 <body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
   <div id="graph-shell" class="py-1.5 space-y-2 min-w-0">
 
-    <!-- Top Bar: Branch Filter Pills + Live Progress Readout (Right-click anywhere for Advanced Display) -->
-    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)] text-xs">
-      <div id="branch-filters" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap min-w-0 py-1.5 px-1 -my-1.5 -mx-1"></div>
-      <div class="flex items-center gap-2.5 shrink-0 font-medium tabular-nums text-[var(--muted-foreground)]">
-        <span id="adv-indicator" class="hidden px-1.5 py-0.5 rounded border border-[var(--qt-amber)] bg-[var(--card)] text-[var(--qt-amber)] italic font-bold" style="box-shadow:0 0 5px color-mix(in srgb,var(--qt-amber) 50%,transparent)">FIRe</span>
-        <span id="overall-readout"></span>
+    <!-- Top Bar: Course Title + Progress Readout, and Branch Filter Pills (Right-click anywhere for Advanced Display) -->
+    <div class="pb-2 border-b border-[var(--card-border)] space-y-2 text-xs">
+      <div class="flex items-center justify-between gap-2 min-w-0">
+        <span id="course-title" class="text-[13px] font-semibold text-[var(--foreground)] truncate"></span>
+        <div class="flex items-center gap-2.5 shrink-0 font-medium tabular-nums text-[var(--muted-foreground)]">
+          <span id="adv-indicator" class="hidden px-1.5 py-0.5 rounded border border-[var(--qt-amber)] bg-[var(--card)] text-[var(--qt-amber)] italic font-bold" style="box-shadow:0 0 5px color-mix(in srgb,var(--qt-amber) 50%,transparent)">FIRe</span>
+          <span id="overall-readout"></span>
+        </div>
       </div>
+      <div id="branch-filters" class="hidden items-center gap-1.5 overflow-x-auto whitespace-nowrap min-w-0 py-1.5 px-1 -my-1.5 -mx-1"></div>
     </div>
 
     <!-- Layered Card-DAG SVG -->
@@ -499,15 +494,16 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
     let activeExtraGroup = null;
 
     function buildBranchFilters() {{
+      document.getElementById('course-title').textContent = DATA.topic;
       const container = document.getElementById('branch-filters');
       container.innerHTML = '';
       if (!DATA.has_branches) {{
-        const title = document.createElement('span');
-        title.className = 'font-semibold text-[var(--foreground)]';
-        title.textContent = DATA.topic;
-        container.appendChild(title);
+        container.classList.add('hidden');
+        container.classList.remove('flex');
         return;
       }}
+      container.classList.remove('hidden');
+      container.classList.add('flex');
 
       const mkBtn = (id, label, colorDot) => {{
         const btn = document.createElement('button');
@@ -808,10 +804,8 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       const branch = BRANCH_MAP[n.branch] || DATA.branches[0];
 
       const titleEl = document.getElementById('insp-title');
-      titleEl.style.setProperty('--insp-accent', DATA.has_branches ? branch.color : 'var(--foreground)');
       titleEl.innerHTML = '';
       const subSpan = document.createElement('span');
-      subSpan.className = 'insp-sub';
       subSpan.textContent = n.name;
       titleEl.appendChild(subSpan);
       if (DATA.has_branches) {{
@@ -820,7 +814,6 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
         sep.textContent = ' · ';
         titleEl.appendChild(sep);
         const brSpan = document.createElement('span');
-        brSpan.className = 'insp-br';
         brSpan.textContent = branch.name;
         titleEl.appendChild(brSpan);
       }}
@@ -899,16 +892,8 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       const scoped = activeBranch === 'all' ? NODES : NODES.filter(n => n.branch === activeBranch);
       const pct = scoped.length ? Math.round(scoped.reduce((s, n) => s + n.level, 0) / (scoped.length * 5) * 100) : 0;
       const scopeLbl = activeBranch === 'all' ? 'Course' : (BRANCH_MAP[activeBranch]?.short.split(' ')[0] || 'Branch');
-      const scopeColor = activeBranch === 'all'
-        ? 'var(--foreground)'
-        : (BRANCH_MAP[activeBranch]?.color || 'var(--foreground)');
-      const readoutEl = document.getElementById('overall-readout');
-      readoutEl.style.setProperty('--scope-accent', DATA.has_branches ? scopeColor : 'var(--muted-foreground)');
-      if (!DATA.has_branches) {{
-        readoutEl.innerHTML = `<span class="text-[var(--muted-foreground)]">${{scopeLbl}}</span> <span class="font-bold text-[var(--foreground)]">${{pct}}%</span>`;
-      }} else {{
-        readoutEl.innerHTML = `<span class="scope-lbl">${{scopeLbl}}</span> <span class="scope-pct">${{pct}}%</span>`;
-      }}
+      document.getElementById('overall-readout').innerHTML =
+        `<span class="text-[var(--muted-foreground)]">${{scopeLbl}}</span> <span class="font-bold text-[var(--foreground)]">${{pct}}%</span>`;
 
       const advInd = document.getElementById('adv-indicator');
       if (advancedMode) advInd.classList.remove('hidden');
