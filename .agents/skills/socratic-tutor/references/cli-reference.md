@@ -7,6 +7,7 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 
 ```bash
 ./tutor list                                          # List existing sessions
+./tutor profile [--json] [--exclude <slug>] [--all]   # Cross-session learner memory digest (3+/5 skills, theses, misconceptions)
 ./tutor init <slug> --topic "Title" --mode exact|open --target 4 \
   [--external-prereq "..."] \
   --subskill "s1:Full Subskill Name|Punchy Name" --subskill "s2:Short Name"

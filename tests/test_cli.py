@@ -524,6 +524,17 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Unlinked", out)
 
+        # Cross-session learner profile digest
+        code, prof_txt, _ = self.run_cli("profile")
+        self.assertEqual(code, 0)
+        self.assertIn("Learner Cross-Session Profile", prof_txt)
+        self.assertIn("autosync-demo", prof_txt)
+        self.assertIn("s1 (2/5)", prof_txt)
+
+        code, prof_json, _ = self.run_cli("profile", "--json", "--exclude", "autosync-demo")
+        self.assertEqual(code, 0)
+        self.assertIn('"course_count": 0', prof_json)
+
 
 if __name__ == "__main__":
     unittest.main()

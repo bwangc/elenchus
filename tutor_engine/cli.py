@@ -29,9 +29,11 @@ from .models import (
     utc_now_iso,
 )
 from .renderer import (
+    build_learner_profile,
     export_save_block,
     parse_save_block,
     render_knowledge_graph,
+    render_learner_profile,
     render_skill_map,
     render_summary,
     render_verbose_status,
@@ -174,6 +176,22 @@ def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
             f"  {s.slug:<28} {s.overall_pct():>3}%  "
             f"[{s.phase:<16}]  mode={s.mode:<5}  target={s.target_level}/5  turns={s.turn:<3}  {s.topic}"
         )
+    return 0
+
+
+def _cmd_profile(args: argparse.Namespace, store: SessionStore) -> int:
+    sessions = store.list_sessions()
+    excluded = set(args.exclude or [])
+    if args.json:
+        print(
+            json.dumps(
+                build_learner_profile(sessions, exclude_slugs=excluded, include_zero=args.all),
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        print(render_learner_profile(sessions, exclude_slugs=excluded, include_zero=args.all))
     return 0
 
 
@@ -728,6 +746,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("list", help="List all tutoring sessions")
     sp.set_defaults(func=_cmd_list)
+
+    sp = sub.add_parser("profile", help="Show cross-session learner memory digest (strong skills, theses, misconceptions)")
+    sp.add_argument("--json", action="store_true", help="Output structured JSON")
+    sp.add_argument("--exclude", action="append", default=[], help="Exclude a session slug (repeatable)")
+    sp.add_argument("--all", action="store_true", help="Also include untouched 0/5 subskills")
+    sp.set_defaults(func=_cmd_profile)
 
     sp = sub.add_parser("map", help="Render the SKILL.md ASCII skill map")
     sp.add_argument("slug")
