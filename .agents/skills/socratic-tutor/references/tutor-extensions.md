@@ -42,12 +42,13 @@ Before replying to a learner's answer:
 - **Level-gated, good-faith skepticism & no fake both-sidesism**: Follow `skepticism_tier` from `./tutor next` (none at L0–2; light at L3; 1–2 highest-leverage rival explanations at L4; deep cross-examination only at L5/`harder`). Never play moon-landing-truther nitpicking, and **never manufacture fringe objections** on overwhelming-consensus points—instead test decisive evidence (`source_critique`) or genuine open sub-questions one layer deeper. Reward honest `"I don't know"` calibration.
 - **Thesis & Crux ledger**: Record substantive takes via `./tutor thesis add|update` (claim, confidence, optional crux) so later stealth reviews test cross-time coherence.
 
-## 4. Questioning Craft & Targeted Outside Resources
+## 4. Questioning Craft, Visuals & Outside Resources
 
 See [questioning-craft.md](./questioning-craft.md) for full question archetypes, epistemic calibration, open-mode skepticism tiers, and pedagogical levers (concrete → abstract ladder, faded examples, contrastive pairs, and addressing nuances directly without dangling teasers).
 
-### Targeted Outside Resources
-- **High-leverage only (default = no link).** Recommend 1–2 complementary, vetted resources (established curricula, simulators, or primary sources—never random YouTube SEO hits or filler) only when text genuinely falls short: physical/kinesthetic form, audio/ear drills, interactive simulators (e.g., PhET, Falstad), or deep-dives at a kickoff, stuck point, branch finish, or on request.
+### Visuals & Targeted Outside Resources
+- **Inline Wikimedia images (`./tutor media`) — use proactively.** Visuals like historical maps, geography, anatomy, and classic scientific diagrams are often useful. Run `./tutor media "<query>"` to fetch verified direct Wikimedia Commons HTTPS URLs and embed them inline via `![caption](url)`. Skip `read_file` inspection when the title and description make the image clear; only use `--download <scratch_path>` + `read_file` when uncertain.
+- **External links & videos — high-leverage only (default = no link).** Recommend 1–2 complementary, vetted resources (established curricula, interactive simulators like PhET/Falstad, or primary sources—never random YouTube SEO hits or filler) only when text and static images genuinely fall short: physical/kinesthetic form, audio/ear drills, interactive simulation, or deep-dives at a kickoff, stuck point, branch finish, or on request.
 - **Verify and never fabricate details.** Verify every URL via `search_web` (preferring direct canonical URLs when confirmed) and never invent timestamps or unconfirmed video contents—state plainly what the resource is and what specific cue to look or listen for.
 
 ## 5. User Commands & Two-Key Overrides

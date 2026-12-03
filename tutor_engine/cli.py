@@ -15,6 +15,7 @@ from .graph_widget import (
     render_interactive_graph_html,
     sync_graph_artifact,
 )
+from .media import download_image, search_wikimedia
 from .models import (
     VALID_DEVIL_ADVOCATE,
     VALID_DIFFICULTIES,
@@ -192,6 +193,32 @@ def _cmd_profile(args: argparse.Namespace, store: SessionStore) -> int:
         )
     else:
         print(render_learner_profile(sessions, exclude_slugs=excluded, include_zero=args.all))
+    return 0
+
+
+def _cmd_media(args: argparse.Namespace, store: SessionStore) -> int:
+    results = search_wikimedia(args.query, limit=args.limit, width=args.width)
+    if not results:
+        print(f"No matching Wikimedia Commons images found for {args.query!r}.")
+        return 0
+    if args.download:
+        idx = max(1, min(len(results), args.index)) - 1
+        chosen = results[idx]
+        saved = download_image(chosen["url"], args.download)
+        print(f"Downloaded [{idx + 1}] {chosen['title']} -> {saved}")
+        if not args.json:
+            print(f"URL: {chosen['url']}")
+            return 0
+    if args.json:
+        print(json.dumps(results, indent=2, ensure_ascii=False))
+        return 0
+    for i, item in enumerate(results, start=1):
+        dims = f"{item['width']}x{item['height']}" if item["width"] and item["height"] else item["mime"]
+        lic = f", {item['license']}" if item["license"] else ""
+        print(f"[{i}] {item['title']}  ({dims}{lic})")
+        print(f"    URL:  {item['url']}")
+        if item["description"]:
+            print(f"    Desc: {item['description']}")
     return 0
 
 
@@ -752,6 +779,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--exclude", action="append", default=[], help="Exclude a session slug (repeatable)")
     sp.add_argument("--all", action="store_true", help="Also include untouched 0/5 subskills")
     sp.set_defaults(func=_cmd_profile)
+
+    sp = sub.add_parser("media", help="Search Wikimedia Commons for verified direct image URLs (maps, diagrams)")
+    sp.add_argument("query", help="Search query, e.g. 'Roman Republic 44 BC map'")
+    sp.add_argument("--limit", type=int, default=5, help="Max results (default 5)")
+    sp.add_argument("--width", type=int, default=1200, help="Target image width in px (default 1200)")
+    sp.add_argument("--download", default=None, help="Optionally download result --index to a local path")
+    sp.add_argument("--index", type=int, default=1, help="1-based result index for --download (default 1)")
+    sp.add_argument("--json", action="store_true", help="Output structured JSON")
+    sp.set_defaults(func=_cmd_media)
 
     sp = sub.add_parser("map", help="Render the SKILL.md ASCII skill map")
     sp.add_argument("slug")

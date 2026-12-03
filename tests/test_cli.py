@@ -535,6 +535,57 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('"course_count": 0', prof_json)
 
+    def test_media_wikimedia_search_formatting(self) -> None:
+        from unittest.mock import patch
+
+        fake_api = {
+            "query": {
+                "pages": {
+                    "1": {
+                        "index": 1,
+                        "title": "File:Roman republic, territory 44 BC.svg",
+                        "imageinfo": [
+                            {
+                                "mime": "image/svg+xml",
+                                "thumburl": "https://thumb.wikimedia.org/test/1280px-Roman.png?utm_source=commons",
+                                "thumbwidth": 1280,
+                                "thumbheight": 960,
+                                "descriptionurl": "https://commons.wikimedia.org/wiki/File:Roman.svg",
+                                "extmetadata": {
+                                    "ImageDescription": {"value": "Territory in <i>44 BC</i>."},
+                                    "LicenseShortName": {"value": "CC BY-SA 3.0"},
+                                },
+                            }
+                        ],
+                    },
+                    "2": {
+                        "index": 2,
+                        "title": "File:Audio.ogg",
+                        "imageinfo": [{"mime": "application/ogg", "url": "https://upload.wikimedia.org/a.ogg"}],
+                    },
+                }
+            }
+        }
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(fake_api).encode("utf-8")
+
+        with patch("tutor_engine.media.urllib.request.urlopen", return_value=_FakeResp()):
+            code, out, _ = self.run_cli("media", "Roman Republic 44 BC")
+            self.assertEqual(code, 0)
+            self.assertIn("Roman republic, territory 44 BC.svg", out)
+            self.assertIn("https://thumb.wikimedia.org/test/1280px-Roman.png", out)
+            self.assertNotIn("utm_source", out)
+            self.assertIn("Territory in 44 BC.", out)
+            self.assertNotIn("Audio.ogg", out)
+
 
 if __name__ == "__main__":
     unittest.main()
