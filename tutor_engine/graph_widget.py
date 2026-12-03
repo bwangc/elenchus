@@ -626,9 +626,8 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
             const bottomY = FULL_SVG_H - 6;
             d = `M ${{x1}} ${{y1 + 14}} C ${{x1 + 110}} ${{bottomY}}, ${{x2 - 140}} ${{bottomY}}, ${{x2}} ${{y2 + 10}}`;
           }} else {{
-            const spanX = Math.max(12, x2 - x1);
-            const arriveY = y2 + (y1 - y2) * 0.42;
-            d = `M ${{x1}} ${{y1}} C ${{x1 + spanX * 0.45}} ${{y1}}, ${{x2 - spanX * 0.38}} ${{arriveY}}, ${{x2}} ${{y2}}`;
+            const dx = (x2 - x1) * 0.5;
+            d = `M ${{x1}} ${{y1}} C ${{x1 + dx}} ${{y1}}, ${{x2 - dx}} ${{y2}}, ${{x2}} ${{y2}}`;
           }}
 
           const explicitW = target.encompasses[pid];
