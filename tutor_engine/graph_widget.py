@@ -368,7 +368,12 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       0%, 100% {{ stroke-opacity: 1; }}
       50% {{ stroke-opacity: 0.35; }}
     }}
+    @keyframes pulseGlow {{
+      0%, 100% {{ stroke-opacity: 0.35; }}
+      50% {{ stroke-opacity: 0.14; }}
+    }}
     .focus-ring {{ animation: pulseBorder 2.2s ease-in-out infinite; }}
+    .focus-glow {{ animation: pulseGlow 2.2s ease-in-out infinite; }}
     @keyframes lvlRipple {{
       0% {{ transform: scale(1); opacity: 0.92; stroke-width: 2.8; }}
       100% {{ transform: scale(1.18, 1.32); opacity: 0; stroke-width: 0.5; }}
@@ -596,6 +601,9 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
       const pillBlur = el('filter', {{ id: 'pill-blur', x: '-45%', y: '-65%', width: '190%', height: '230%' }});
       pillBlur.appendChild(el('feGaussianBlur', {{ stdDeviation: '2' }}));
       defs.appendChild(pillBlur);
+      const focusBlur = el('filter', {{ id: 'focus-blur', x: '-35%', y: '-45%', width: '170%', height: '190%' }});
+      focusBlur.appendChild(el('feGaussianBlur', {{ stdDeviation: '4.5' }}));
+      defs.appendChild(focusBlur);
       const cardClip = el('clipPath', {{ id: 'card-clip' }});
       cardClip.appendChild(el('rect', {{ x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 8 }}));
       defs.appendChild(cardClip);
@@ -740,7 +748,13 @@ def render_interactive_graph_html(session: Session, preview_level_up: str | None
         if (n.focus) {{
           body.appendChild(el('rect', {{
             x: -3, y: -3, width: NODE_W + 6, height: NODE_H + 6, rx: 10,
+            fill: 'none', stroke: bColor, 'stroke-width': '3.5', filter: 'url(#focus-blur)',
+            class: 'focus-glow', 'pointer-events': 'none',
+          }}));
+          body.appendChild(el('rect', {{
+            x: -3, y: -3, width: NODE_W + 6, height: NODE_H + 6, rx: 10,
             fill: 'none', stroke: bColor, 'stroke-width': '1.6', class: 'focus-ring',
+            'pointer-events': 'none',
           }}));
         }}
 
