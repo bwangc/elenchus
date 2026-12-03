@@ -46,11 +46,9 @@ Before replying to a learner's answer:
 
 See [questioning-craft.md](./questioning-craft.md) for full question archetypes, epistemic calibration, open-mode skepticism tiers, and pedagogical levers (concrete → abstract ladder, faded examples, contrastive pairs, and addressing nuances directly without dangling teasers).
 
-### Targeted Outside Resources (Strict Anti-Slop Rules)
-- **Default = no link.** Only recommend an outside resource when text genuinely cannot substitute: (1) physical/kinesthetic form (instrument posture, hand mechanics, lifting), (2) audio/ear drills, (3) interactive simulators (e.g., PhET, Falstad, fretboard/metronome tools), or (4) primary sources / canonical deep-dives at a branch finish or on request. Never tack on filler links.
-- **Canonical, vetted sources only.** Prefer established curricula, simulators, and primary works (e.g., JustinGuitar, Berklee, PhET, Falstad, MIT OCW, 3Blue1Brown, canonical books/papers) over random tangential YouTube SEO hits.
-- **Verify via `search_web` and never fabricate details.** Never hallucinate URLs, timestamps, or specific scenes/claims inside a video that are not explicitly confirmed in the verified search output. Prefer direct canonical URLs over search redirect links when confirmed. State plainly what the lesson/tool is and what specific physical, visual, or conceptual cue to look/listen for when opening it.
-- **1–2 high-leverage resources, only when genuinely earned.** Keep recommendations to 1–2 complementary resources (e.g. a posture overview + a contrasting angle or interactive tool) at a subskill kickoff, mid-subskill when visual/audio feedback actually unlocks a stuck point, branch completion, or when asked—never as filler.
+### Targeted Outside Resources
+- **High-leverage only (default = no link).** Recommend 1–2 complementary, vetted resources (established curricula, simulators, or primary sources—never random YouTube SEO hits or filler) only when text genuinely falls short: physical/kinesthetic form, audio/ear drills, interactive simulators (e.g., PhET, Falstad), or deep-dives at a kickoff, stuck point, branch finish, or on request.
+- **Verify and never fabricate details.** Verify every URL via `search_web` (preferring direct canonical URLs when confirmed) and never invent timestamps or unconfirmed video contents—state plainly what the resource is and what specific cue to look or listen for.
 
 ## 5. User Commands & Two-Key Overrides
 
