@@ -42,9 +42,15 @@ Before replying to a learner's answer:
 - **Level-gated, good-faith skepticism & no fake both-sidesism**: Follow `skepticism_tier` from `./tutor next` (none at L0–2; light at L3; 1–2 highest-leverage rival explanations at L4; deep cross-examination only at L5/`harder`). Never play moon-landing-truther nitpicking, and **never manufacture fringe objections** on overwhelming-consensus points—instead test decisive evidence (`source_critique`) or genuine open sub-questions one layer deeper. Reward honest `"I don't know"` calibration.
 - **Thesis & Crux ledger**: Record substantive takes via `./tutor thesis add|update` (claim, confidence, optional crux) so later stealth reviews test cross-time coherence.
 
-## 4. Questioning Craft
+## 4. Questioning Craft & Targeted Outside Resources
 
 See [questioning-craft.md](./questioning-craft.md) for full question archetypes, epistemic calibration, open-mode skepticism tiers, and pedagogical levers (concrete → abstract ladder, faded examples, contrastive pairs, and addressing nuances directly without dangling teasers).
+
+### Targeted Outside Resources (Strict Anti-Slop Rules)
+- **Default = no link.** Only recommend an outside resource when text genuinely cannot substitute: (1) physical/kinesthetic form (instrument posture, hand mechanics, lifting), (2) audio/ear drills, (3) interactive simulators (e.g., PhET, Falstad, fretboard/metronome tools), or (4) primary sources / canonical deep-dives at a branch finish or on request. Never tack on filler links.
+- **Canonical, vetted sources only.** Prefer established curricula, simulators, and primary works (e.g., JustinGuitar, Berklee, PhET, Falstad, MIT OCW, 3Blue1Brown, canonical books/papers) over random tangential YouTube SEO hits.
+- **Verify via `search_web` and never fabricate details.** Never hallucinate URLs, timestamps, or specific scenes/claims inside a video that are not explicitly confirmed in the verified search output. State plainly what the lesson/tool is and what specific physical, visual, or conceptual cue to look/listen for when opening it.
+- **Max 1 resource, timed cleanly.** Offer at most one laser-specific resource at a subskill kickoff, branch completion, or when requested—never mid-probe.
 
 ## 5. User Commands & Two-Key Overrides
 
