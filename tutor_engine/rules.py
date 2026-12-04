@@ -1436,7 +1436,7 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
                 + (
                     f"Remaining branches: {', '.join(other_branches)}."
                     if other_branches
-                    else "Run 'summary' or 'report' for weakest areas and spaced-review plan."
+                    else "Run 'summary' for weakest areas and spaced-review plan."
                 )
             ),
         }

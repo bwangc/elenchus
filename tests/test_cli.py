@@ -1,4 +1,4 @@
-"""End-to-end CLI, knowledge graph, exercise verifier, and HTML report tests."""
+"""End-to-end CLI, knowledge graph, profile, and media tests."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ class TestTutorCLI(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.state_dir = Path(self.tmp.name) / "state"
-        self.ex_dir = Path(self.tmp.name) / "exercises"
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -26,15 +25,13 @@ class TestTutorCLI(unittest.TestCase):
         argv = [
             "--state-dir",
             str(self.state_dir),
-            "--exercises-dir",
-            str(self.ex_dir),
             *args,
         ]
         with redirect_stdout(out), redirect_stderr(err):
             code = cli_main(argv)
         return code, out.getvalue(), err.getvalue()
 
-    def test_full_cli_lifecycle_including_exercise_and_report(self) -> None:
+    def test_full_cli_lifecycle(self) -> None:
         code, out, _ = self.run_cli(
             "init",
             "ocaml",
@@ -89,31 +86,11 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("████████░░", out)
         self.assertIn("<- current focus", out)
 
-        # Log misconception, exercise, run exercise, check promotion, save/resume, report
+        # Log misconception, check promotion, save/resume
         code, _, _ = self.run_cli(
             "misconception", "add", "ocaml", "value-restriction", "Thought let-bindings always generalize"
         )
         self.assertEqual(code, 0)
-
-        code, out, _ = self.run_cli(
-            "exercise",
-            "create",
-            "ocaml",
-            "value-restriction",
-            "soundness-bug",
-            "--lang",
-            "python",
-            "--prompt",
-            "Demonstrate mutable cell type unsoundness",
-        )
-        self.assertEqual(code, 0)
-
-        # Replace verifier with a real passing test and run it
-        verifier = self.ex_dir / "ocaml" / "soundness-bug" / "verify.py"
-        verifier.write_text("print('verified soundness counterexample')\n", encoding="utf-8")
-        code, out, _ = self.run_cli("exercise", "run", "ocaml", "soundness-bug")
-        self.assertEqual(code, 0)
-        self.assertIn("PASSED", out)
 
         code, _, _ = self.run_cli(
             "check",
@@ -182,15 +159,6 @@ class TestTutorCLI(unittest.TestCase):
         code, out, _ = self.run_cli("resume", "--file", str(save_file), "--slug", "ocaml-restored")
         self.assertEqual(code, 0)
         self.assertIn("Restored session 'ocaml-restored'", out)
-
-        # Generate HTML dashboard
-        code, out, _ = self.run_cli("report", "ocaml")
-        self.assertEqual(code, 0)
-        dash = self.state_dir / "ocaml-dashboard.html"
-        self.assertTrue(dash.exists())
-        html_text = dash.read_text(encoding="utf-8")
-        self.assertIn("OCaml Type System", html_text)
-        self.assertIn("Calibration (Brier)", html_text)
 
         # Switch to second undiagnosed branch -> resets phase to diagnostic cleanly
         code, out, _ = self.run_cli("branch", "ocaml", "modules-and-gadts")
@@ -325,30 +293,6 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("flaw=missed_counterevidence", out)
 
-        code, out, _ = self.run_cli(
-            "exercise",
-            "create",
-            "rome",
-            "gracchi-norms",
-            "steelman-optimate",
-            "--lang",
-            "essay",
-            "--prompt",
-            "Steelman the optimate constitutional objection in 1 paragraph.",
-        )
-        self.assertEqual(code, 0)
-        resp_file = self.ex_dir / "rome" / "steelman-optimate" / "response.md"
-        resp_file.write_text("# Response\nDeposing a tribune broke sacrosanctity.\n", encoding="utf-8")
-        code, out, _ = self.run_cli("exercise", "run", "rome", "steelman-optimate")
-        self.assertEqual(code, 0)
-        self.assertIn("PASSED", out)
-
-        code, _, _ = self.run_cli("report", "rome")
-        self.assertEqual(code, 0)
-        html_text = (self.state_dir / "rome-dashboard.html").read_text(encoding="utf-8")
-        self.assertIn("Thesis &amp; Crux Ledger", html_text)
-        self.assertIn("mode=open", html_text)
-
         # Override refused without --requested-by-user
         code, _, err = self.run_cli("override", "level", "rome", "marius-client-armies", "4", "--reason", "skip")
         self.assertEqual(code, 1)
@@ -387,12 +331,6 @@ class TestTutorCLI(unittest.TestCase):
         code, out, _ = self.run_cli("override", "list", "rome")
         self.assertEqual(code, 0)
         self.assertIn("ovr-001", out)
-
-        code, _, _ = self.run_cli("report", "rome")
-        self.assertEqual(code, 0)
-        html_text = (self.state_dir / "rome-dashboard.html").read_text(encoding="utf-8")
-        self.assertIn("User-Requested Overrides", html_text)
-        self.assertIn("Knowledge Graph &amp; Frontier", html_text)
 
         # CLI graph & prereq add/remove + cycle guard
         code, out, _ = self.run_cli("graph", "rome")

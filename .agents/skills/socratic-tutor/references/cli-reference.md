@@ -52,7 +52,7 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ./tutor difficulty <slug> easier|normal|harder        # Adjust difficulty
 ```
 
-## Misconceptions & Exercises
+## Misconceptions & Theses
 
 ```bash
 ./tutor misconception add <slug> <subskill> "Assumed x86-TSO prevents store-load reordering"
@@ -62,12 +62,9 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ./tutor thesis add <slug> <subskill> "Claim..." [--confidence 0.7] [--crux "Evidence that would shift me"]
 ./tutor thesis update <slug> th-001 [--claim "..."] [--confidence 0.5] [--status active|revised|abandoned] [--note "..."]
 ./tutor thesis list <slug> [--only-active]
-
-./tutor exercise create <slug> <subskill> <name> --lang python|sh|sql|c|ocaml|txt|essay|debrief --prompt "..."
-./tutor exercise run <slug> <name>                    # Executes verify.py / verify.sh and prints real stdout/stderr
 ```
 
-## Maps, Final Assessment, Save/Resume & Dashboard
+## Graphs, Maps, Final Assessment & Save/Resume
 
 ```bash
 ./tutor map <slug> [--all-branches]                   # Exact SKILL.md ASCII map (user-facing)
@@ -81,7 +78,6 @@ saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.json
 ./tutor graph <slug> --json                           # Compact full JSON payload (graph + state)
 ./tutor final-start <slug>                            # Unlock final mixed assessment (requires all active >= target)
 ./tutor summary <slug>                                # Final map + weakest/most-fragile areas + calibration
-./tutor report <slug>                                 # Generate self-contained HTML dashboard in state/
 ./tutor history <slug> [--limit 20]                   # Recent check log
 ./tutor save <slug>                                   # Emit compact pasteable SKILL.md save block
 ./tutor resume [--file path]                          # Restore session from stdin or file save block

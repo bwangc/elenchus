@@ -240,7 +240,6 @@ class Session:
     overrides: list[dict[str, Any]] = field(default_factory=list)
     final_assessment: FinalAssessmentState = field(default_factory=FinalAssessmentState)
     covered_notes: list[str] = field(default_factory=list)
-    exercises: list[dict[str, Any]] = field(default_factory=list)
 
     def get_subskill(self, subskill_id: str) -> Subskill:
         for s in self.subskills:
@@ -287,7 +286,6 @@ class Session:
             "overrides": self.overrides,
             "final_assessment": self.final_assessment.to_dict(),
             "covered_notes": self.covered_notes,
-            "exercises": self.exercises,
         }
 
     @classmethod
@@ -319,5 +317,4 @@ class Session:
             overrides=data.get("overrides", []),
             final_assessment=FinalAssessmentState.from_dict(data.get("final_assessment", {})),
             covered_notes=data.get("covered_notes", []),
-            exercises=data.get("exercises", []),
         )

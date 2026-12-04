@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from .exercises import create_exercise, run_exercise
 from .graph_widget import (
     render_graph_data_json,
     render_graph_state_json,
@@ -39,7 +38,6 @@ from .renderer import (
     render_summary,
     render_verbose_status,
 )
-from .report import generate_html_report
 from .rules import (
     add_facet,
     add_misconception,
@@ -673,47 +671,6 @@ def _cmd_resume(args: argparse.Namespace, store: SessionStore) -> int:
     return 0
 
 
-def _cmd_exercise(args: argparse.Namespace, store: SessionStore) -> int:
-    session = store.load(args.slug)
-    if args.ex_action == "create":
-        rec = create_exercise(
-            session=session,
-            subskill_id=args.subskill,
-            name=args.name,
-            lang=args.lang,
-            prompt=args.prompt or "",
-            exercises_dir=args.exercises_dir,
-        )
-        store.save(session, event={"type": "exercise_create", "name": rec["name"], "subskill_id": args.subskill})
-        print(f"Created exercise '{rec['name']}' in {rec['dir']}")
-        print(f"  Starter : {rec['starter']}")
-        print(f"  Verifier: {rec['verifier']}")
-    elif args.ex_action == "run":
-        res = run_exercise(session, args.name, timeout_seconds=args.timeout, exercises_dir=args.exercises_dir)
-        store.save(
-            session,
-            event={"type": "exercise_run", "name": args.name, "passed": res["passed"], "exit_code": res["exit_code"]},
-        )
-        status = "PASSED" if res["passed"] else f"FAILED (exit {res['exit_code']})"
-        print(f"Exercise '{args.name}': {status}")
-        if res["stdout"]:
-            print("--- stdout ---")
-            print(res["stdout"].rstrip())
-        if res["stderr"]:
-            print("--- stderr ---")
-            print(res["stderr"].rstrip())
-        return 0 if res["passed"] else 2
-    return 0
-
-
-def _cmd_report(args: argparse.Namespace, store: SessionStore) -> int:
-    session = store.load(args.slug)
-    out = Path(args.out) if args.out else (store.state_dir / f"{session.slug}-dashboard.html")
-    path = generate_html_report(session, out)
-    print(f"Generated mastery dashboard -> {path}")
-    return 0
-
-
 def _cmd_history(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     checks = session.checks[-args.limit :]
@@ -738,7 +695,6 @@ def build_parser() -> argparse.ArgumentParser:
         description="Jane Street Socratic Tutor — strict mastery tracker & spaced-review engine.",
     )
     p.add_argument("--state-dir", default=None, help="Override state directory (default: ./state)")
-    p.add_argument("--exercises-dir", default=None, help="Override exercises directory (default: ./exercises)")
 
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -1070,29 +1026,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--slug", default=None, help="Optional override slug")
     sp.add_argument("--mode", choices=list(VALID_MODES), default=None, help="Optional mode override (exact|open)")
     sp.set_defaults(func=_cmd_resume)
-
-    sp = sub.add_parser("exercise", help="Scaffold or verify practical runnable exercises")
-    ex_sub = sp.add_subparsers(dest="ex_action", required=True)
-    ex_c = ex_sub.add_parser("create", help="Create a runnable exercise directory")
-    ex_c.add_argument("slug")
-    ex_c.add_argument("subskill")
-    ex_c.add_argument("name")
-    ex_c.add_argument(
-        "--lang",
-        default="python",
-        choices=["python", "sh", "sql", "c", "ocaml", "txt", "essay", "debrief"],
-    )
-    ex_c.add_argument("--prompt", default="")
-    ex_r = ex_sub.add_parser("run", help="Run the exercise verifier and capture actual output")
-    ex_r.add_argument("slug")
-    ex_r.add_argument("name")
-    ex_r.add_argument("--timeout", type=int, default=15)
-    sp.set_defaults(func=_cmd_exercise)
-
-    sp = sub.add_parser("report", help="Generate self-contained HTML mastery & calibration dashboard")
-    sp.add_argument("slug")
-    sp.add_argument("--out", default=None, help="Output HTML file path")
-    sp.set_defaults(func=_cmd_report)
 
     sp = sub.add_parser("history", help="Show recent check history")
     sp.add_argument("slug")
