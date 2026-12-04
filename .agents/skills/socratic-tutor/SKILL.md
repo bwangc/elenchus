@@ -89,7 +89,7 @@ back to the loop.
 
 ## Commands the user can use anytime
 
-- "show progress" — render the skill map
+- "show progress" — render the skill graph
 - "harder" / "easier" — adjust difficulty
 - "just tell me" — override Socratic mode for the current question only
 - "save state" — emit a compact block (topic, skill map with levels, notes on
