@@ -1362,11 +1362,10 @@ def discipline_pulse(session: Session) -> Optional[list[str]]:
     if len(session.checks) == 0 or (session.turn > 0 and session.turn % 3 == 0):
         return [
             "SOCRATIC METHOD: teach primarily by asking questions that force the user to reason, predict, and explain — not by lecturing.",
-            "ONE QUESTION: Ask one question at a time (don't bundle two with 'and'); end immediately after '?'.",
-            "ON A MISS: Do not give the answer—ask a narrower question exposing the contradiction; only explain briefly after 2-3 failed attempts (or for underivable new material), then re-test from a fresh angle.",
-            "STRICT GRADING: Vague or partially-correct = 'partial', NEVER 'pass'; probe until you know they understand and never attribute unexpressed insight.",
-            "EARN LEVELS: Judge overall demonstrated competence (never rush to advance); do not flatter. 'Not quite — why would X happen if Y were true?' beats 'Great try!'.",
-            "PRESSURE-TEST & VERIFY: Occasionally play devil's advocate on right answers.",
+            "ONE QUESTION: Ask one question at a time; end immediately after '?'.",
+            "ON A MISS: Narrow with a sharper question instead of giving the answer; explain briefly only after 2-3 misses or for underivable material, then re-test fresh.",
+            "STRICT GRADING: Vague or partial = 'partial', never 'pass'; never credit unexpressed insight.",
+            "EARN LEVELS: Judge holistic competence, don't flatter, and occasionally play devil's advocate on right answers.",
         ]
     return None
 
@@ -1514,11 +1513,10 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
             ),
         }
 
-    # Otherwise teach current focus
-    if not session.current_focus or session.get_subskill(session.current_focus).level >= session.target_level:
-        session.current_focus = select_default_focus(session)
-
+    # Otherwise teach current focus (pure read — never mutate session state here)
     focus_id = session.current_focus
+    if not focus_id or session.get_subskill(focus_id).level >= session.target_level:
+        focus_id = select_default_focus(session)
     assert focus_id is not None
     sub = session.get_subskill(focus_id)
     missing = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
@@ -1582,45 +1580,30 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
     else:
         if sub.level <= 1 and session.difficulty != "harder":
             style_hint = (
-                "FOUNDATIONAL BUILD (L0-L1): Build ONE atomic idea at a time from an anchor the learner already trusts "
-                "using small, answerable Socratic stepping-stone questions (log discovery steps with --recall scaffold "
-                "so they don't inflate the 2+ mastery floor). Let them reason out the mechanism before naming jargon, "
-                "then test cold once the mental model clicks."
+                "FOUNDATIONAL BUILD (L0-L1): Build one atomic idea via small stepping stones "
+                "(--recall scaffold), then test cold."
             )
         elif session.mode == "open":
             style_hint = {
                 "easier": "Ask a concrete chronological, actor-incentive, or cause-and-effect question.",
-                "normal": (
-                    "Ask about causal mechanisms, competing explanations, or concrete historical/real-world cases. "
-                    "Do NOT penalize heterodox takes — audit factual floor, mechanism, and calibration."
-                ),
-                "harder": "Probe the strongest rival school, boundary conditions, primary-source limits, or falsifying crux.",
+                "normal": "Probe causal mechanisms, competing explanations, or concrete cases (audit facts/mechanism/calibration, not orthodoxy).",
+                "harder": "Probe rival schools, boundary conditions, source limits, or falsifying cruxes.",
             }[session.difficulty]
         else:
             style_hint = {
                 "easier": "Use a concrete, small-scale example or prediction question.",
-                "normal": "Prefer predict-outcome, explain-why, flaw-finding, or practical exercise.",
-                "harder": "Use an edge-case, adversarial, multi-step transfer, or runnable code/math exercise.",
+                "normal": "Prefer predict-outcome, explain-why, flaw-finding, or a runnable exercise.",
+                "harder": "Use an edge-case, adversarial, transfer, or runnable code/math exercise.",
             }[session.difficulty]
-        missing_txt = (
-            f"Missing for level {min(5, sub.level + 1)}: {'; '.join(missing)}."
+        floor_txt = (
+            ""
             if missing
             else (
-                f"Minimum floor met for level {min(5, sub.level + 1)} ({LEVEL_LABELS[min(5, sub.level + 1)]}); "
-                "either keep probing untested parts of this subskill or run 'promote' if genuinely earned."
+                f" Floor met for level {min(5, sub.level + 1)} ({LEVEL_LABELS[min(5, sub.level + 1)]}) — "
+                "probe untested facets or run 'promote' if earned."
             )
         )
-        facet_hint = ""
-        if uncovered_facets:
-            first_unc = uncovered_facets[0]
-            facet_hint = (
-                f" Uncovered facets ({len(uncovered_facets)}/{len(sub.facets)}): "
-                f"{', '.join(uncovered_facets)} — consider probing '{first_unc}' ({sub.facets[first_unc]})."
-            )
-        move = (
-            f"Focus on '{sub.id}' ({sub.name}, {sub.level}/{session.target_level}). "
-            f"{missing_txt} {style_hint}{facet_hint}"
-        )
+        move = f"Focus on '{sub.id}' ({sub.name}, {sub.level}/{session.target_level}).{floor_txt} {style_hint}"
 
     if weak_prereqs:
         wp_str = ", ".join(f"{p.id} ({p.level}/5)" for p in weak_prereqs)
