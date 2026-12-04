@@ -26,10 +26,10 @@ Before replying to a learner's answer:
    - `TEACH_FOCUS`: ask ONE targeted question addressing missing evidence or an open misconception.
    - `START_FINAL_ASSESSMENT`: run `./tutor final-start <slug>` and cover every active subskill plus 1 `--kind integrative` problem.
 3. **Interactive skill graph**: Render after diagnostic placement, every level change, completion, or `"show progress"`/`"show graph"`.
-   - First render: generate via `./tutor graph <slug> --html <scratch>/<slug>-graph.html`, save via `write_file` to `<artifact-dir>/<slug>-graph.html` (`UserFacing: true, RequestFeedback: false`), link once via `./tutor graph <slug> --link <artifact-dir>/<slug>-graph.html`, and embed via `<agent-embed>`.
-   - Subsequent updates: `./tutor` auto-syncs the linked HTML file on every save—just re-embed `<agent-embed>`. Fall back to `./tutor map <slug>` in text-only environments.
+   - First render: create a 1-line placeholder artifact via `write_file` (`<!-- graph placeholder -->`, `UserFacing: true, RequestFeedback: false`) at `<artifact-dir>/<slug>-graph.html`, link it once via `./tutor graph <slug> --link <artifact-dir>/<slug>-graph.html` (which writes the full HTML directly on disk without loading it into context), and embed via `<agent-embed>`.
+   - Subsequent updates: `./tutor` auto-syncs the linked HTML file on every save—just re-embed `<agent-embed>`. On `"show progress"` / `"show graph"`, run `./tutor graph <slug> --sync` first so any expired level-up pulse clears cleanly. Fall back to `./tutor map <slug>` in text-only environments.
 4. **Practical coding/math verification**: When coding, SQL, or simulation fits, write small starter + test files directly in `exercises/<slug>/<name>/` and grade against real execution output via `run_command` (log with `--kind exercise`).
-5. **Per-course notepad (`state/<slug>-notes.md`)**: Keep a simple plain Markdown bullet list in `state/<slug>-notes.md` for high-signal cues and Q&A takeaways without affecting promotion rules. Do nothing extra automatically—only review it when asked.
+5. **Per-course notepad (`personal/<slug>-notes.md`)**: Keep a simple plain Markdown bullet list in `personal/<slug>-notes.md` (gitignored) for high-signal cues and Q&A takeaways without affecting promotion rules. Do nothing extra automatically—only review it when asked.
 
 ## 3. Open-Ended Domains (`mode=open`)
 
@@ -46,7 +46,7 @@ Before replying to a learner's answer:
 
 ## 5. User Commands & Two-Key Overrides
 
-- `"show progress"` / `"show graph"` → embed auto-synced skill graph (`./tutor map <slug>` in text-only environments)
+- `"show progress"` / `"show graph"` → `./tutor graph <slug> --sync`, then embed `<agent-embed>` (`./tutor map <slug>` in text-only environments)
 - `"harder"` / `"easier"` → `./tutor difficulty <slug> harder|easier`
 - `"just tell me"` → `./tutor explain <slug> <subskill> --reason user_override`, explain concisely, then re-test from a fresh angle
 - `"save state"` / `"resume from:"` → `./tutor save <slug>` / pipe into `./tutor resume`

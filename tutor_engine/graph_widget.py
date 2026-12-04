@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,9 @@ from .graph import (
     topological_layers,
 )
 from .models import Session, Subskill
-from .rules import _topic_learning_speed
+from .rules import _parse_iso, _topic_learning_speed
+
+LEVEL_UP_TTL_SECONDS = 120
 
 CHART_VARS = [
     "var(--qt-sky)",
@@ -197,7 +200,13 @@ def build_graph_state(
         default_pin = sub.id
     elif session.last_promotion and session.last_promotion.get("turn") == session.turn:
         lp = session.last_promotion
-        if lp.get("to", 0) > lp.get("from", 0):
+        fresh = True
+        if lp.get("at"):
+            lp_dt = _parse_iso(lp["at"])
+            if lp_dt is not None:
+                age = (datetime.now(timezone.utc) - lp_dt).total_seconds()
+                fresh = age <= LEVEL_UP_TTL_SECONDS
+        if fresh and lp.get("to", 0) > lp.get("from", 0):
             level_up_payload = [lp["id"], lp["from"], lp["to"]]
             if lp.get("unlocked"):
                 level_up_payload.append(list(lp["unlocked"]))

@@ -3,7 +3,7 @@ name: "socratic-tutor"
 description: "Structured Socratic tutoring when the user explicitly asks to be taught, quizzed, or drilled to mastery on a topic: diagnostic placement, a skill map with levels 0-5, spaced review, and a final assessment. Trigger phrases: 'teach me', 'tutor me', 'quiz me', 'drill me', 'help me master'. Not for one-off 'explain X' or 'what is X' questions."
 ---
 
-> **Do not edit the Jane Street `SKILL.md` instructions below.** Before starting or resuming a tutoring session, also read [tutor-extensions.md](./references/tutor-extensions.md) for the local `./tutor` state engine, open-mode rules, overrides, and questioning craft.
+> **Do not edit the Jane Street `SKILL.md` instructions below.** Before starting or resuming a tutoring session, also read [tutor-extensions.md](./references/tutor-extensions.md) for the local `./tutor` state engine, open-mode rules, and overrides.
 
 # Socratic Tutor
 
@@ -29,7 +29,7 @@ confirmation costs one word.
 3. Run a short diagnostic: 3-5 probing questions spanning easy to hard, to place the
    user's starting level per subskill. Do not teach anything until the diagnostic is
    done.
-4. Show the initial skill map (format below) and propose where to start. Let the user
+4. Show the initial skill graph and propose where to start. Let the user
    override.
 
 
@@ -84,7 +84,7 @@ progress.
 The course ends only when every subskill is at the target level (default 4/5; 5/5 if
 the user asked for full mastery). Then run a final mixed assessment covering
 everything, with at least one question per subskill and one integrative problem. If
-the user passes, show the final map and a summary of their weakest areas. If not,
+the user passes, show the final graph and a summary of their weakest areas. If not,
 back to the loop.
 
 ## Commands the user can use anytime

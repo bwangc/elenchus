@@ -1,6 +1,10 @@
 __pycache__/
 *.py[cod]
 .DS_Store
-state/*.html
+personal/
+state/*
+!state/.gitkeep
+exercises/*
+!exercises/.gitkeep
 *.docx
 *.pdf

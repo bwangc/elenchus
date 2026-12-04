@@ -452,6 +452,15 @@ class TestTutorCLI(unittest.TestCase):
         html_after_add = artifact.read_text(encoding="utf-8")
         self.assertIn('"id":"s3"', html_after_add)
 
+        # Expired level-up pulse (>120s old) is stripped on subsequent sync so it does not replay
+        state_file = self.state_dir / "autosync-demo.json"
+        raw_state = json.loads(state_file.read_text(encoding="utf-8"))
+        raw_state["last_promotion"]["at"] = "2020-01-01T00:00:00Z"
+        state_file.write_text(json.dumps(raw_state), encoding="utf-8")
+        code, _, _ = self.run_cli("graph", "autosync-demo", "--sync")
+        self.assertEqual(code, 0)
+        self.assertNotIn('"u":', artifact.read_text(encoding="utf-8"))
+
         # Preview sync & unlink
         code, out, _ = self.run_cli("graph", "autosync-demo", "--sync", "--preview-level-up", "s2")
         self.assertEqual(code, 0)
