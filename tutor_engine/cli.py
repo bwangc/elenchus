@@ -147,10 +147,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         subskills=subskills,
     )
 
-    path = store.save(
-        session,
-        event={"type": "init", "topic": session.topic, "mode": session.mode, "target_level": session.target_level},
-    )
+    path = store.save(session)
     print(f"Initialized session '{session.slug}' ({session.topic}) -> {path}")
     print(
         f"Phase: diagnostic | Mode: {session.mode} | "
@@ -234,13 +231,13 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
     preview = getattr(args, "preview_level_up", None)
     if args.unlink:
         session.graph_artifact = None
-        store.save(session, event={"type": "graph_unlink"})
+        store.save(session)
         print(f"Unlinked interactive knowledge graph artifact for '{session.slug}'.")
         return 0
     if args.link:
         target = Path(args.link).expanduser().resolve()
         session.graph_artifact = str(target)
-        store.save(session, event={"type": "graph_link", "path": session.graph_artifact})
+        store.save(session)
         if target.exists():
             print(f"Linked and synced interactive knowledge graph -> {target}")
         else:
@@ -331,7 +328,7 @@ def _cmd_diagnostic_q(args: argparse.Namespace, store: SessionStore) -> int:
         summary=args.summary,
         difficulty_band=args.band,
     )
-    store.save(session, event={"type": "diagnostic_q", **entry})
+    store.save(session)
     print(
         f"Logged diagnostic Q#{len(session.diagnostic_log)} on '{args.subskill}': "
         f"outcome={args.outcome} ({args.band})"
@@ -349,7 +346,7 @@ def _cmd_place(args: argparse.Namespace, store: SessionStore) -> int:
         placements[sid] = int(lvl_str)
 
     notes = apply_diagnostic_placement(session, placements=placements, focus_id=args.focus)
-    store.save(session, event={"type": "place", "placements": placements, "focus": session.current_focus})
+    store.save(session)
     for n in notes:
         print(n)
     print(render_skill_map(session))
@@ -372,7 +369,7 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
         facet=args.facet,
         note=args.note or "",
     )
-    store.save(session, event={"type": "check", **res.check.to_dict()})
+    store.save(session)
 
     flaw_str = f" flaw={res.check.flaw}" if res.check.flaw else ""
     facet_str = f" facet={res.check.facet}" if res.check.facet else ""
@@ -394,7 +391,7 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
 def _cmd_promote(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     info = promote_subskill(session, subskill_id=args.subskill, reason=args.reason)
-    store.save(session, event={"type": "promote", **info})
+    store.save(session)
     for g in info["guidance"]:
         print(f"  * {g}")
     print("")
@@ -405,7 +402,7 @@ def _cmd_promote(args: argparse.Namespace, store: SessionStore) -> int:
 def _cmd_explain(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     info = record_explanation(session, subskill_id=args.subskill, note=args.note or "", reason=args.reason)
-    store.save(session, event={"type": "explain", **info})
+    store.save(session)
     print(f"Logged explanation on '{args.subskill}' (turn {info['turn']}, reason={args.reason}).")
     print(f"GUIDANCE: {info['guidance']}")
     return 0
@@ -416,7 +413,7 @@ def _cmd_focus(args: argparse.Namespace, store: SessionStore) -> int:
     session.get_subskill(args.subskill)
     session.current_focus = args.subskill
     session.last_promotion = None
-    store.save(session, event={"type": "focus", "subskill_id": args.subskill})
+    store.save(session)
     print(render_skill_map(session))
     return 0
 
@@ -438,7 +435,7 @@ def _cmd_branch(args: argparse.Namespace, store: SessionStore) -> int:
     else:
         session.phase = "diagnostic"
         session.current_focus = None
-    store.save(session, event={"type": "branch", "active_branch": args.branch, "phase": session.phase})
+    store.save(session)
     print(f"Switched active branch to '{args.branch}' ({session.branches[args.branch]}), phase={session.phase}.")
     print(render_skill_map(session))
     return 0
@@ -460,12 +457,12 @@ def _cmd_subskill(args: argparse.Namespace, store: SessionStore) -> int:
             prereqs=list(args.prereq or []),
             position=args.position,
         )
-        store.save(session, event={"type": "subskill_add", "subskill_id": sub.id, "name": sub.name, "level": sub.level})
+        store.save(session)
         print(f"Added subskill '{sub.id}' ({sub.name}) at level {sub.level}/5.")
         print(render_skill_map(session))
     elif args.sub_action == "remove":
         removed = remove_subskill(session, args.id)
-        store.save(session, event={"type": "subskill_remove", "subskill_id": removed.id})
+        store.save(session)
         print(f"Removed subskill '{removed.id}' ({removed.name}).")
         print(render_skill_map(session))
     return 0
@@ -476,7 +473,7 @@ def _cmd_facet(args: argparse.Namespace, store: SessionStore) -> int:
     if args.facet_action == "add":
         fid = sanitize_slug(args.id)
         fid, desc = add_facet(session, args.subskill, fid, args.description)
-        store.save(session, event={"type": "facet_add", "subskill_id": args.subskill, "facet_id": fid, "description": desc})
+        store.save(session)
         print(f"Added facet '{fid}' to '{args.subskill}': {desc}")
     elif args.facet_action == "list":
         sub = session.get_subskill(args.subskill)
@@ -494,11 +491,11 @@ def _cmd_prereq(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     if args.prereq_action == "add":
         sid, pid = add_prereq(session, args.subskill, args.prereq)
-        store.save(session, event={"type": "prereq_add", "subskill_id": sid, "prereq_id": pid})
+        store.save(session)
         print(f"Wired prerequisite '{pid}' -> '{sid}'.")
     elif args.prereq_action == "remove":
         sid, pid = remove_prereq(session, args.subskill, args.prereq)
-        store.save(session, event={"type": "prereq_remove", "subskill_id": sid, "prereq_id": pid})
+        store.save(session)
         print(f"Removed prerequisite '{pid}' from '{sid}'.")
     return 0
 
@@ -507,11 +504,11 @@ def _cmd_encompass(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     if args.enc_action == "set":
         sid, tid, w = set_encompass(session, args.subskill, args.target, args.weight)
-        store.save(session, event={"type": "encompass_set", "subskill_id": sid, "target_id": tid, "weight": w})
+        store.save(session)
         print(f"Set FIRe encompassing weight '{sid}' -> '{tid}' = {w:.2f}.")
     elif args.enc_action == "remove":
         sid, tid = remove_encompass(session, args.subskill, args.target)
-        store.save(session, event={"type": "encompass_remove", "subskill_id": sid, "target_id": tid})
+        store.save(session)
         print(f"Removed explicit encompassing weight '{sid}' -> '{tid}'.")
     return 0
 
@@ -521,7 +518,7 @@ def _cmd_difficulty(args: argparse.Namespace, store: SessionStore) -> int:
     if args.level not in VALID_DIFFICULTIES:
         raise ValueError(f"Difficulty must be one of {VALID_DIFFICULTIES}.")
     session.difficulty = args.level
-    store.save(session, event={"type": "difficulty", "difficulty": args.level})
+    store.save(session)
     print(f"Difficulty set to '{args.level}' for '{session.slug}'.")
     return 0
 
@@ -531,7 +528,7 @@ def _cmd_mode(args: argparse.Namespace, store: SessionStore) -> int:
     if args.mode not in VALID_MODES:
         raise ValueError(f"Mode must be one of {VALID_MODES}.")
     session.mode = args.mode
-    store.save(session, event={"type": "mode", "mode": args.mode})
+    store.save(session)
     print(f"Mode set to '{args.mode}' for '{session.slug}'.")
     return 0
 
@@ -546,7 +543,7 @@ def _cmd_thesis(args: argparse.Namespace, store: SessionStore) -> int:
             confidence=args.confidence,
             crux=args.crux or "",
         )
-        store.save(session, event={"type": "thesis_add", **th.to_dict()})
+        store.save(session)
         conf = f" ({int(th.confidence * 100)}%)" if th.confidence is not None else ""
         print(f"Logged thesis {th.id} on '{th.subskill_id}'{conf}: {th.claim}")
     elif args.th_action == "update":
@@ -559,7 +556,7 @@ def _cmd_thesis(args: argparse.Namespace, store: SessionStore) -> int:
             status=args.status,
             note=args.note or "",
         )
-        store.save(session, event={"type": "thesis_update", **th.to_dict()})
+        store.save(session)
         print(f"Updated thesis {th.id} ({th.status}): {th.claim}")
     elif args.th_action == "list":
         items = session.theses
@@ -606,7 +603,7 @@ def _cmd_override(args: argparse.Namespace, store: SessionStore) -> int:
         new_level=getattr(args, "level", None),
         initiated_by="tutor_proposed" if args.proposed_by_tutor else "user",
     )
-    store.save(session, event={"type": "override", **entry})
+    store.save(session)
     origin = "tutor-proposed, user-approved" if entry["initiated_by"] == "tutor_proposed" else "requested by user"
     print(f"Override {entry['id']} applied ({entry['action']}, {origin}): {entry['reason']}")
     if entry["action"] in ("level", "pass_final"):
@@ -619,11 +616,11 @@ def _cmd_misconception(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     if args.mc_action == "add":
         mc = add_misconception(session, args.subskill, args.description)
-        store.save(session, event={"type": "misconception_add", **mc.to_dict()})
+        store.save(session)
         print(f"Logged misconception {mc.id} on '{mc.subskill_id}': {mc.description}")
     elif args.mc_action == "resolve":
         mc = resolve_misconception(session, args.id, note=args.note or "")
-        store.save(session, event={"type": "misconception_resolve", **mc.to_dict()})
+        store.save(session)
         print(f"Resolved misconception {mc.id} on '{mc.subskill_id}'.")
     elif args.mc_action == "list":
         items = session.misconceptions
@@ -640,7 +637,7 @@ def _cmd_misconception(args: argparse.Namespace, store: SessionStore) -> int:
 def _cmd_final_start(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     fa = start_final_assessment(session, force=args.force)
-    store.save(session, event={"type": "final_start", "attempt": fa.attempt_number})
+    store.save(session)
     print(f"Started final mixed assessment (attempt #{fa.attempt_number}).")
     print(render_skill_map(session))
     plan = next_action(session)
@@ -668,7 +665,7 @@ def _cmd_resume(args: argparse.Namespace, store: SessionStore) -> int:
     session = parse_save_block(text, mode_override=args.mode)
     if args.slug:
         session.slug = sanitize_slug(args.slug)
-    path = store.save(session, event={"type": "resume"})
+    path = store.save(session)
     print(f"Restored session '{session.slug}' ({session.topic}) -> {path}")
     print(render_skill_map(session))
     plan = next_action(session)

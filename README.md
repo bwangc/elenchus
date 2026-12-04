@@ -10,8 +10,8 @@ A rigorous, state-backed implementation of Jane Street's [`SKILL.md`](./.agents/
 | [`.agents/skills/socratic-tutor/references/`](./.agents/skills/socratic-tutor/references/) | Local tutor extensions (`tutor-extensions.md`) and CLI reference (`cli-reference.md`) |
 | [`AGENTS.md`](./AGENTS.md) | Cross-agent workspace rules (Antigravity, Claude Code, Codex, etc.) |
 | [`tutor`](./tutor) + [`tutor_engine/`](./tutor_engine/) | Pure Python 3 CLI, rule engine, prerequisite DAG (FIRe/compression), interactive SVG/HTML skill graph widget, cross-session profile, and Wikimedia media lookup |
-| `state/` | Local per-topic JSON state and JSONL audit logs (gitignored) |
-| `personal/` | Local personal notes, roadmaps, and per-course notepads `personal/<slug>-notes.md` (gitignored) |
+| `state/` | Local per-topic JSON state and `state/<slug>-notes.md` notepads (gitignored) |
+| `personal/` | Standalone personal docs and notes outside specific courses (gitignored) |
 | [`tests/`](./tests/) | Automated unit test suite verifying every rule and CLI flow |
 
 ## Quickstart

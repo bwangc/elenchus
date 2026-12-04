@@ -29,7 +29,7 @@ Before replying to a learner's answer:
    - First render: create a 1-line placeholder artifact via `write_file` (`<!-- graph placeholder -->`, `UserFacing: true, RequestFeedback: false`) at `<artifact-dir>/<slug>-graph.html`, link it once via `./tutor graph <slug> --link <artifact-dir>/<slug>-graph.html` (which writes the full HTML directly on disk without loading it into context), and embed via `<agent-embed>`.
    - Subsequent updates: `./tutor` auto-syncs the linked HTML file on every save—just re-embed `<agent-embed>`. On `"show progress"` / `"show graph"`, run `./tutor graph <slug> --sync` first so any prior level-up pulse clears cleanly. Fall back to `./tutor map <slug>` in text-only environments.
 4. **Practical coding/math verification**: When coding, SQL, or simulation fits, write small starter + test files directly in `exercises/<slug>/<name>/` and grade against real execution output via `run_command` (log with `--kind exercise`).
-5. **Per-course notepad (`personal/<slug>-notes.md`)**: Keep a simple plain Markdown bullet list in `personal/<slug>-notes.md` (gitignored) for high-signal cues and Q&A takeaways without affecting promotion rules. Do nothing extra automatically—only review it when asked.
+5. **Per-course notepad (`state/<slug>-notes.md`)**: Keep a simple plain Markdown bullet list in `state/<slug>-notes.md` (gitignored) for high-signal cues and Q&A takeaways without affecting promotion rules. Do nothing extra automatically—only review it when asked.
 
 ## 3. Open-Ended Domains (`mode=open`)
 

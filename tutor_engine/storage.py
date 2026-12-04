@@ -1,4 +1,4 @@
-"""Atomic JSON state persistence and append-only JSONL event log."""
+"""Atomic JSON state persistence."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Any
 
 from .models import Session, utc_now_iso
 
@@ -29,9 +28,6 @@ class SessionStore:
     def session_path(self, slug: str) -> Path:
         return self.state_dir / f"{sanitize_slug(slug)}.json"
 
-    def log_path(self, slug: str) -> Path:
-        return self.state_dir / f"{sanitize_slug(slug)}.jsonl"
-
     def exists(self, slug: str) -> bool:
         return self.session_path(slug).exists()
 
@@ -45,7 +41,7 @@ class SessionStore:
         with path.open("r", encoding="utf-8") as fh:
             return Session.from_dict(json.load(fh))
 
-    def save(self, session: Session, event: dict[str, Any] | None = None) -> Path:
+    def save(self, session: Session) -> Path:
         session.updated_at = utc_now_iso()
         path = self.session_path(session.slug)
         payload = json.dumps(session.to_dict(), indent=2, ensure_ascii=False) + "\n"
@@ -59,11 +55,6 @@ class SessionStore:
             if os.path.exists(tmp_name):
                 os.unlink(tmp_name)
             raise
-
-        if event is not None:
-            record = {"timestamp": session.updated_at, "turn": session.turn, **event}
-            with self.log_path(session.slug).open("a", encoding="utf-8") as log_fh:
-                log_fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
         if session.graph_artifact:
             try:

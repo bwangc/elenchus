@@ -1,7 +1,7 @@
 # `./tutor` CLI Reference
 
 All commands run from the workspace root (`./tutor <command> ...`). State is atomically
-saved to `state/<slug>.json` with an append-only audit log in `state/<slug>.jsonl`.
+saved to `state/<slug>.json`.
 
 ## Discovery & Setup
 
