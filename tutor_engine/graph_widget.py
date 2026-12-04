@@ -268,10 +268,7 @@ def build_graph_structure(session: Session) -> dict[str, Any]:
     }
 
 
-def build_graph_state(
-    session: Session,
-    preview_level_up: str | None = None,
-) -> dict[str, Any]:
+def build_graph_state(session: Session) -> dict[str, Any]:
     """Compute ultra-compact dynamic progress payload (only what changes on level/focus/facet/FIRe updates)."""
     statuses = frontier_classification(session, scope="all")
     branch_ids = list(session.branches.keys()) if session.branches else []
@@ -284,13 +281,7 @@ def build_graph_state(
     focus_id = session.current_focus if (session.current_focus and session.phase == "teaching") else ""
 
     level_up_payload: list[Any] | None = None
-    if preview_level_up:
-        sub = session.get_subskill(preview_level_up)
-        to_lvl = max(1, sub.level)
-        from_lvl = max(0, to_lvl - 1)
-        level_up_payload = [sub.id, from_lvl, to_lvl]
-        default_pin = sub.id
-    elif session.last_promotion and session.last_promotion.get("turn") == session.turn:
+    if session.last_promotion and session.last_promotion.get("turn") == session.turn:
         lp = session.last_promotion
         if lp.get("to", 0) > lp.get("from", 0):
             level_up_payload = [lp["id"], lp["from"], lp["to"]]
@@ -302,8 +293,6 @@ def build_graph_state(
     for sub in session.subskills:
         st = statuses.get(sub.id, "locked")
         lvl = sub.level
-        if preview_level_up and sub.id == preview_level_up and lvl == 0:
-            lvl = 1
         credit = round(sub.implicit_review_credit, 2)
         penalty = round(sub.upward_penalty, 2)
         speed = _topic_learning_speed(sub)
@@ -332,14 +321,6 @@ def build_graph_state(
     return out
 
 
-def build_graph_payload(session: Session, preview_level_up: str | None = None) -> dict[str, Any]:
-    """Return combined static structure + dynamic progress payload."""
-    return {
-        "graph": build_graph_structure(session),
-        "state": build_graph_state(session, preview_level_up=preview_level_up),
-    }
-
-
 def render_graph_structure_json(session: Session) -> str:
     """Render compact static GRAPH JSON."""
     return json.dumps(
@@ -349,10 +330,10 @@ def render_graph_structure_json(session: Session) -> str:
     )
 
 
-def render_graph_state_json(session: Session, preview_level_up: str | None = None) -> str:
-    """Render ultra-compact STATE JSON (~80-150 tokens) for 1-line `edit_file` artifact updates."""
+def render_graph_state_json(session: Session) -> str:
+    """Render compact dynamic STATE JSON."""
     return json.dumps(
-        build_graph_state(session, preview_level_up=preview_level_up),
+        build_graph_state(session),
         ensure_ascii=False,
         separators=(",", ":"),
     )
@@ -361,7 +342,6 @@ def render_graph_state_json(session: Session, preview_level_up: str | None = Non
 def sync_graph_artifact(
     session: Session,
     path: str | Path | None = None,
-    preview_level_up: str | None = None,
     create_if_missing: bool = False,
 ) -> Path | None:
     """Update a linked interactive HTML artifact on disk with live STATE (or full HTML if topology changed)."""
@@ -374,14 +354,14 @@ def sync_graph_artifact(
             return None
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(
-            render_interactive_graph_html(session, preview_level_up=preview_level_up),
+            render_interactive_graph_html(session),
             encoding="utf-8",
         )
         return target
 
     existing = target.read_text(encoding="utf-8")
     graph_json = render_graph_structure_json(session)
-    state_json = render_graph_state_json(session, preview_level_up=preview_level_up)
+    state_json = render_graph_state_json(session)
     graph_re = re.compile(r"^(\s*const GRAPH = )(.+?)(;\s*)$", re.M)
     state_re = re.compile(r"^(\s*const STATE = )(.+?)(;\s*)$", re.M)
     gm = graph_re.search(existing)
@@ -389,20 +369,11 @@ def sync_graph_artifact(
     if gm and sm and gm.group(2) == graph_json:
         updated = state_re.sub(lambda m: f"{m.group(1)}{state_json}{m.group(3)}", existing, count=1)
     else:
-        updated = render_interactive_graph_html(session, preview_level_up=preview_level_up)
+        updated = render_interactive_graph_html(session)
 
     if updated != existing:
         target.write_text(updated, encoding="utf-8")
     return target
-
-
-def render_graph_data_json(session: Session, preview_level_up: str | None = None) -> str:
-    """Render compact full JSON payload (graph structure + live state)."""
-    return json.dumps(
-        build_graph_payload(session, preview_level_up=preview_level_up),
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
 
 
 def _compact_html(doc: str) -> str:
@@ -424,10 +395,10 @@ def _compact_html(doc: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def render_interactive_graph_html(session: Session, preview_level_up: str | None = None) -> str:
+def render_interactive_graph_html(session: Session) -> str:
     """Render a compact, self-contained, theme-adaptive interactive HTML knowledge graph for any Session."""
-    graph_json = json.dumps(build_graph_structure(session), ensure_ascii=False, separators=(",", ":"))
-    state_json = render_graph_state_json(session, preview_level_up=preview_level_up)
+    graph_json = render_graph_structure_json(session)
+    state_json = render_graph_state_json(session)
 
     template = (Path(__file__).resolve().parent / "graph_template.html").read_text(encoding="utf-8")
     raw_html = (

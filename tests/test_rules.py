@@ -16,7 +16,7 @@ from tutor_engine.graph import (
     validate_dag,
 )
 from tutor_engine.models import Session, Subskill, utc_now_iso
-from tutor_engine.renderer import export_save_block, parse_save_block, render_knowledge_graph, render_skill_map
+from tutor_engine.renderer import render_skill_map
 from tutor_engine.rules import (
     add_facet,
     add_misconception,
@@ -281,7 +281,7 @@ class TestSocraticRules(unittest.TestCase):
         self.assertTrue(r_int.phase_changed)
         self.assertEqual(s.phase, "completed")
 
-    def test_calibration_and_misconceptions_and_save_resume_roundtrip(self) -> None:
+    def test_calibration_and_misconceptions_and_skill_map(self) -> None:
         s = make_session()
         apply_diagnostic_placement(s, {"s1": 4, "s2": 3, "s3": 1}, focus_id="s2")
         mc = add_misconception(s, "s2", "Confused variance with covariance")
@@ -298,14 +298,6 @@ class TestSocraticRules(unittest.TestCase):
         self.assertIn("████████░░", rendered)
         self.assertIn("<- current focus", rendered)
         self.assertIn("* independent", rendered)
-
-        block = export_save_block(s)
-        restored = parse_save_block(block)
-        self.assertEqual(restored.slug, s.slug)
-        self.assertEqual(restored.turn, s.turn)
-        self.assertEqual(restored.get_subskill("s2").level, 3)
-        self.assertEqual(len(restored.misconceptions), 1)
-        self.assertEqual(restored.misconceptions[0].status, "resolved")
 
     def test_open_mode_level_gated_skepticism_and_anti_orthodoxy(self) -> None:
         s = make_session(target_level=5)
@@ -334,7 +326,7 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(skepticism_tier(5, "open", "normal")[0], "deep")
         self.assertEqual(skepticism_tier(2, "open", "harder")[0], "deep")
 
-    def test_open_mode_level5_and_thesis_stealth_review_and_roundtrip(self) -> None:
+    def test_open_mode_level5_and_thesis_stealth_review(self) -> None:
         s = make_session(target_level=5)
         s.mode = "open"
         apply_diagnostic_placement(s, {"s1": 4, "s2": 2, "s3": 1}, focus_id="s1")
@@ -365,12 +357,6 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(plan["action"], "STEALTH_REVIEW")
         self.assertEqual(plan["subskill_id"], "s1")
         self.assertIn("Client armies mattered", plan["recommendation"])
-
-        # Save/resume preserves mode and theses
-        restored = parse_save_block(export_save_block(s))
-        self.assertEqual(restored.mode, "open")
-        self.assertEqual(len(restored.theses), 1)
-        self.assertEqual(restored.theses[0].id, th.id)
 
     def test_consensus_topic_level5_via_source_critique_and_teach_back(self) -> None:
         s = make_session(target_level=5)
@@ -408,30 +394,6 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(s.get_subskill("s1").level, 4)
         self.assertEqual(s.current_focus, "s2")
         self.assertEqual(len(s.overrides), 1)
-
-    def test_plain_text_save_block_resume_fallback(self) -> None:
-        plain_block = """
-Topic: Raft Consensus                          overall: ██████░░░░ 58%
------------------------------------------------------------------
-Leader election       [████████░░]  4/5  * independent
-Log replication       [██████░░░░]  3/5  <- current focus
-Safety & commitment   [██░░░░░░░░]  1/5
------------------------------------------------------------------
-Misconceptions:
-- Thought leaders can commit entries from previous terms directly
-Covered:
-- Split vote timeouts and randomized election timers
-"""
-        restored = parse_save_block(plain_block)
-        self.assertEqual(restored.topic, "Raft Consensus")
-        self.assertEqual(restored.mode, "exact")
-        self.assertEqual(restored.phase, "teaching")
-        self.assertEqual(len(restored.subskills), 3)
-        self.assertEqual(restored.get_subskill("leader-election").level, 4)
-        self.assertEqual(restored.get_subskill("log-replication").level, 3)
-        self.assertEqual(restored.current_focus, "log-replication")
-        self.assertEqual(len(restored.misconceptions), 1)
-        self.assertEqual(len(restored.covered_notes), 1)
 
     def test_prereq_dag_frontier_focus_and_unmet_warning(self) -> None:
         s = make_session(target_level=4)
@@ -545,10 +507,6 @@ Covered:
             frontier_classification(s),
             {"s1": "mastered", "s2": "frontier", "s3": "locked"},
         )
-        graph_txt = render_knowledge_graph(s)
-        self.assertIn("[MASTERED] s1", graph_txt)
-        self.assertIn("[FRONTIER] s2", graph_txt)
-        self.assertIn("[LOCKED  ] s3", graph_txt)
 
         # Removing prereq & removing subskill cleans up dangling edges
         remove_prereq(s, "s3", "s2")

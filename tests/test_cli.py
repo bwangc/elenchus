@@ -86,7 +86,7 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("████████░░", out)
         self.assertIn("<- current focus", out)
 
-        # Log misconception, check promotion, save/resume
+        # Log misconception and check promotion
         code, _, _ = self.run_cli(
             "misconception", "add", "ocaml", "value-restriction", "Thought let-bindings always generalize"
         )
@@ -150,15 +150,6 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         plan = json.loads(out)
         self.assertIn("action", plan)
-
-        # Export save block & resume into a new slug
-        code, save_block, _ = self.run_cli("save", "ocaml")
-        self.assertEqual(code, 0)
-        save_file = Path(self.tmp.name) / "saved.txt"
-        save_file.write_text(save_block, encoding="utf-8")
-        code, out, _ = self.run_cli("resume", "--file", str(save_file), "--slug", "ocaml-restored")
-        self.assertEqual(code, 0)
-        self.assertIn("Restored session 'ocaml-restored'", out)
 
         # Switch to second undiagnosed branch -> resets phase to diagnostic cleanly
         code, out, _ = self.run_cli("branch", "ocaml", "modules-and-gadts")
@@ -332,12 +323,6 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("ovr-001", out)
 
-        # CLI graph & prereq add/remove + cycle guard
-        code, out, _ = self.run_cli("graph", "rome")
-        self.assertEqual(code, 0)
-        self.assertIn("Layer 0 (foundations):", out)
-        self.assertIn("Summary:", out)
-
         # Interactive HTML knowledge graph widget export
         graph_html_path = self.state_dir / "rome-graph.html"
         code, out, _ = self.run_cli("graph", "rome", "--html", str(graph_html_path))
@@ -348,22 +333,8 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("contextmenu", graph_html)
         self.assertIn("Republican Constitution & Checks", graph_html)
         self.assertIn('"lines":["Constitution"]', graph_html)
-
-        # Ultra-compact STATE JSON for low-context 1-line artifact updates
-        code, state_out, _ = self.run_cli("graph", "rome", "--state")
-        self.assertEqual(code, 0)
-        self.assertIn(f"const STATE = {state_out.strip()};", graph_html)
-        self.assertNotIn('"u":', state_out)  # no level-up animation on non-promotion turn
-
-        # Preview level-up emits 'u' payload cleanly without mutating state
-        code, up_state, _ = self.run_cli("graph", "rome", "--state", "--preview-level-up", "gracchi-norms")
-        self.assertEqual(code, 0)
-        self.assertIn('"u":["gracchi-norms",', up_state)
-
-        # Full compact JSON payload (graph + state)
-        code, json_out, _ = self.run_cli("graph", "rome", "--json")
-        self.assertEqual(code, 0)
-        self.assertIn('"lines":["Constitution"]', json_out)
+        self.assertIn("const STATE =", graph_html)
+        self.assertNotIn('"u":', graph_html)  # no level-up animation on non-promotion turn
 
         # Attempting to add a cycle on existing DAG fails cleanly
         code, _, err = self.run_cli("prereq", "add", "rome", "republican-constitution", "gracchi-norms")
@@ -441,9 +412,11 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(self.run_cli("prereq", "add", "compact-dag", "c2", "root")[0], 0)
         self.assertEqual(self.run_cli("prereq", "add", "compact-dag", "leaf", "c1")[0], 0)
         self.assertEqual(self.run_cli("prereq", "add", "compact-dag", "leaf", "c2")[0], 0)
-        code, cjson, _ = self.run_cli("graph", "compact-dag", "--json")
+        code, chtml, _ = self.run_cli("graph", "compact-dag", "--html", "-")
         self.assertEqual(code, 0)
-        nodes_by_id = {n["id"]: n for n in json.loads(cjson)["graph"]["nodes"]}
+        graph_line = next(line for line in chtml.splitlines() if line.startswith("const GRAPH = "))
+        graph_obj = json.loads(graph_line.removeprefix("const GRAPH = ").rstrip(";"))
+        nodes_by_id = {n["id"]: n for n in graph_obj["nodes"]}
         self.assertEqual(nodes_by_id["root"]["row"], 0.5)
         self.assertEqual(nodes_by_id["c1"]["row"], 0.0)
         self.assertEqual(nodes_by_id["c2"]["row"], 1.0)
@@ -511,12 +484,6 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn('"u":["s1",2,3,["s2"]]', artifact.read_text(encoding="utf-8"))
         self.assertEqual(self.run_cli("focus", "autosync-demo", "s2")[0], 0)
         self.assertNotIn('"u":', artifact.read_text(encoding="utf-8"))
-
-        # Preview sync & unlink
-        code, out, _ = self.run_cli("graph", "autosync-demo", "--sync", "--preview-level-up", "s2")
-        self.assertEqual(code, 0)
-        self.assertIn("Synced interactive knowledge graph", out)
-        self.assertIn('"u":["s2",', artifact.read_text(encoding="utf-8"))
 
         code, out, _ = self.run_cli("graph", "autosync-demo", "--unlink")
         self.assertEqual(code, 0)

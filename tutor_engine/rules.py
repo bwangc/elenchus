@@ -539,7 +539,6 @@ def record_explanation(
     sub.consecutive_failures = 0
     if note:
         sub.notes.append(f"[turn {session.turn} explained ({reason})]: {note}")
-        session.covered_notes.append(f"{subskill_id}: {note}")
     return {
         "turn": session.turn,
         "subskill_id": subskill_id,

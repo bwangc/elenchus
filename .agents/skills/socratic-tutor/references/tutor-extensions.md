@@ -49,5 +49,4 @@ Before replying to a learner's answer:
 - `"show progress"` / `"show graph"` → `./tutor graph <slug> --sync`, then embed `<agent-embed>` (`./tutor map <slug>` in text-only environments)
 - `"harder"` / `"easier"` → `./tutor difficulty <slug> harder|easier`
 - `"just tell me"` → `./tutor explain <slug> <subskill> --reason user_override`, explain concisely, then re-test from a fresh angle
-- `"save state"` / `"resume from:"` → `./tutor save <slug>` / pipe into `./tutor resume`
 - **Overrides (never unilateral)**: Run `./tutor override level|skip-review|pass-final|rule <slug> ... --approved-by-user [--proposed-by-tutor] --reason "..."` only on explicit user request or after proposing and receiving user approval.

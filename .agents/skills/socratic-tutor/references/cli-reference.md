@@ -64,23 +64,18 @@ saved to `state/<slug>.json`.
 ./tutor thesis list <slug> [--only-active]
 ```
 
-## Graphs, Maps, Final Assessment & Save/Resume
+## Graphs, Maps, Final Assessment & History
 
 ```bash
 ./tutor map <slug> [--all-branches]                   # Exact SKILL.md ASCII map (user-facing)
 ./tutor map <slug> --verbose                          # Internal mentor view (evidence, due reviews, calibration)
-./tutor graph <slug> [--all-branches]                 # Mentor knowledge graph (layers, prereqs, frontier status)
 ./tutor graph <slug> --html <path|->                  # Generate compact interactive HTML card-DAG widget (first render)
 ./tutor graph <slug> --link <artifact_path>           # Link created HTML artifact so every session save auto-syncs STATE/GRAPH
-./tutor graph <slug> --sync [path] [--preview-level-up <id>] # Sync live STATE (or preview pulse) into existing artifact
+./tutor graph <slug> --sync [path]                    # Sync live STATE into existing artifact (and clear prior level-up pulse)
 ./tutor graph <slug> --unlink                         # Detach linked HTML artifact path
-./tutor graph <slug> --state                          # Ultra-compact STATE JSON (~100 tokens)
-./tutor graph <slug> --json                           # Compact full JSON payload (graph + state)
 ./tutor final-start <slug>                            # Unlock final mixed assessment (requires all active >= target)
 ./tutor summary <slug>                                # Final map + weakest/most-fragile areas + calibration
 ./tutor history <slug> [--limit 20]                   # Recent check log
-./tutor save <slug>                                   # Emit compact pasteable SKILL.md save block
-./tutor resume [--file path]                          # Restore session from stdin or file save block
 ```
 
 ## Judgment-Call Overrides (Requires explicit user request OR tutor proposal + user approval)

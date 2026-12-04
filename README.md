@@ -27,7 +27,6 @@ Commands during a session:
 - `"show progress"` / `"show graph"` — render the auto-synced interactive skill graph
 - `"harder"` / `"easier"` — adjust difficulty
 - `"just tell me"` — explain the current question directly, then re-test from a fresh angle
-- `"save state"` / `"resume from: ..."` — portable cross-session snapshot
 
 ### 2. Inspect from the Terminal
 
@@ -35,7 +34,6 @@ Commands during a session:
 ./tutor list                              # Active & completed sessions
 ./tutor profile                           # Cross-session learner memory digest
 ./tutor map <slug>                        # ASCII skill map
-./tutor graph <slug>                      # Mentor knowledge graph & frontier
 ./tutor summary <slug>                    # Weakest areas, misconceptions & calibration
 ./tutor history <slug>                    # Audit log of checks & level changes
 ./tutor media "<query>"                   # Verified Wikimedia Commons image URLs

@@ -9,8 +9,6 @@ from pathlib import Path
 from typing import Optional
 
 from .graph_widget import (
-    render_graph_data_json,
-    render_graph_state_json,
     render_interactive_graph_html,
     sync_graph_artifact,
 )
@@ -30,9 +28,6 @@ from .models import (
 )
 from .renderer import (
     build_learner_profile,
-    export_save_block,
-    parse_save_block,
-    render_knowledge_graph,
     render_learner_profile,
     render_skill_map,
     render_summary,
@@ -228,7 +223,6 @@ def _cmd_map(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
-    preview = getattr(args, "preview_level_up", None)
     if args.unlink:
         session.graph_artifact = None
         store.save(session)
@@ -252,27 +246,20 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
             raise ValueError(
                 "No graph artifact linked yet. Pass '--sync <path>' or link one first via '--link <path>'."
             )
-        if not preview and session.last_promotion is not None:
+        if session.last_promotion is not None:
             session.last_promotion = None
             store.save(session)
         target = sync_graph_artifact(
             session,
             path=raw_path,
-            preview_level_up=preview,
             create_if_missing=False,
         )
         if target is None:
             raise FileNotFoundError(f"Graph artifact not found at '{raw_path}'. Create it first via write_file.")
         print(f"Synced interactive knowledge graph -> {target}")
         return 0
-    if args.state:
-        print(render_graph_state_json(session, preview_level_up=preview))
-        return 0
-    if args.json:
-        print(render_graph_data_json(session, preview_level_up=preview))
-        return 0
     if args.html:
-        html_doc = render_interactive_graph_html(session, preview_level_up=preview)
+        html_doc = render_interactive_graph_html(session)
         if args.html == "-":
             print(html_doc)
         else:
@@ -281,8 +268,7 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
             out.write_text(html_doc, encoding="utf-8")
             print(f"Generated interactive knowledge graph -> {out}")
         return 0
-    print(render_knowledge_graph(session, all_branches=args.all_branches))
-    return 0
+    raise ValueError("Specify a graph action: --link <path>, --sync [path], --html <path|->, or --unlink.")
 
 
 def _cmd_next(args: argparse.Namespace, store: SessionStore) -> int:
@@ -651,28 +637,6 @@ def _cmd_summary(args: argparse.Namespace, store: SessionStore) -> int:
     return 0
 
 
-def _cmd_save(args: argparse.Namespace, store: SessionStore) -> int:
-    session = store.load(args.slug)
-    print(export_save_block(session))
-    return 0
-
-
-def _cmd_resume(args: argparse.Namespace, store: SessionStore) -> int:
-    if args.file:
-        text = Path(args.file).read_text(encoding="utf-8")
-    else:
-        text = sys.stdin.read()
-    session = parse_save_block(text, mode_override=args.mode)
-    if args.slug:
-        session.slug = sanitize_slug(args.slug)
-    path = store.save(session)
-    print(f"Restored session '{session.slug}' ({session.topic}) -> {path}")
-    print(render_skill_map(session))
-    plan = next_action(session)
-    print(f"NEXT: {plan['recommendation']}")
-    return 0
-
-
 def _cmd_history(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     checks = session.checks[-args.limit :]
@@ -753,19 +717,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--verbose", action="store_true", help="Show mentor-side evidence, misconceptions & due reviews")
     sp.set_defaults(func=_cmd_map)
 
-    sp = sub.add_parser("graph", help="Render knowledge graph (ASCII, compact JSON, or interactive HTML)")
+    sp = sub.add_parser("graph", help="Generate, link, or sync interactive HTML knowledge graph")
     sp.add_argument("slug")
-    sp.add_argument("--all-branches", action="store_true", help="Show all branches in ASCII DAG")
-    sp.add_argument(
-        "--state",
-        action="store_true",
-        help="Print ultra-compact STATE JSON for 1-line artifact updates on level/focus changes",
-    )
-    sp.add_argument(
-        "--json",
-        action="store_true",
-        help="Print compact full JSON payload (graph + state)",
-    )
     sp.add_argument(
         "--html",
         default=None,
@@ -787,11 +740,6 @@ def build_parser() -> argparse.ArgumentParser:
         const="",
         default=None,
         help="Sync live STATE (or full HTML if topology changed) into an existing artifact path",
-    )
-    sp.add_argument(
-        "--preview-level-up",
-        default=None,
-        help="Preview level-up animation on a subskill id without mutating state",
     )
     sp.set_defaults(func=_cmd_graph)
 
@@ -1018,16 +966,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("summary", help="Show weakest areas, misconceptions, and calibration summary")
     sp.add_argument("slug")
     sp.set_defaults(func=_cmd_summary)
-
-    sp = sub.add_parser("save", help="Emit compact SKILL.md 'save state' block")
-    sp.add_argument("slug")
-    sp.set_defaults(func=_cmd_save)
-
-    sp = sub.add_parser("resume", help="Restore a session from a pasted 'save state' block")
-    sp.add_argument("--file", default=None, help="Read save block from file instead of stdin")
-    sp.add_argument("--slug", default=None, help="Optional override slug")
-    sp.add_argument("--mode", choices=list(VALID_MODES), default=None, help="Optional mode override (exact|open)")
-    sp.set_defaults(func=_cmd_resume)
 
     sp = sub.add_parser("history", help="Show recent check history")
     sp.add_argument("slug")

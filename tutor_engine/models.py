@@ -239,7 +239,6 @@ class Session:
     theses: list[Thesis] = field(default_factory=list)
     overrides: list[dict[str, Any]] = field(default_factory=list)
     final_assessment: FinalAssessmentState = field(default_factory=FinalAssessmentState)
-    covered_notes: list[str] = field(default_factory=list)
 
     def get_subskill(self, subskill_id: str) -> Subskill:
         for s in self.subskills:
@@ -285,7 +284,6 @@ class Session:
             "theses": [t.to_dict() for t in self.theses],
             "overrides": self.overrides,
             "final_assessment": self.final_assessment.to_dict(),
-            "covered_notes": self.covered_notes,
         }
 
     @classmethod
@@ -316,5 +314,4 @@ class Session:
             theses=[Thesis.from_dict(t) for t in data.get("theses", [])],
             overrides=data.get("overrides", []),
             final_assessment=FinalAssessmentState.from_dict(data.get("final_assessment", {})),
-            covered_notes=data.get("covered_notes", []),
         )
