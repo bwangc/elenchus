@@ -7,19 +7,19 @@
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     :where(html:not(.dark):not(.light)) {
-      --page-bg: #0f1117;
+      --background: #0f1117;
       --foreground: #f1f5f9;
       --muted-foreground: #94a3b8;
       --card: #161b26;
       --card-border: #263042;
       --border: #2e3a50;
       --secondary: #1e2636;
-      background: var(--page-bg);
-      padding: 16px;
+      background: var(--background);
+      padding: 0 16px;
     }
     @media (prefers-color-scheme: light) {
       :where(html:not(.dark):not(.light)) {
-        --page-bg: #f8fafc;
+        --background: #f8fafc;
         --foreground: #0f172a;
         --muted-foreground: #64748b;
         --card: #ffffff;
@@ -94,6 +94,40 @@
     .lvl-pip { transform-box: fill-box; transform-origin: center; animation: lvlPipIgnite 560ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both; }
     .lvl-glow { animation: lvlGlowSurge 1300ms ease-out forwards; }
     .lvl-badge { transform-box: fill-box; transform-origin: center; animation: lvlBadgeFloat 2400ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    #dag-wrap {
+      max-height: 330px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border) transparent;
+    }
+    @media (min-width: 500px) {
+      #dag-wrap { max-height: 640px; }
+    }
+    :where(html:not(.dark):not(.light)) #dag-wrap {
+      max-height: calc(100vh - 140px);
+    }
+    #top-bar, #inspector {
+      transition: box-shadow 140ms ease;
+    }
+    #top-bar[data-scrolled="true"] {
+      box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.34);
+    }
+    #inspector[data-scrolled="true"] {
+      box-shadow: 0 -6px 14px -6px rgba(0, 0, 0, 0.34);
+    }
+    html.light #top-bar[data-scrolled="true"] {
+      box-shadow: 0 6px 14px -6px rgba(15, 23, 42, 0.12);
+    }
+    html.light #inspector[data-scrolled="true"] {
+      box-shadow: 0 -6px 14px -6px rgba(15, 23, 42, 0.12);
+    }
+    @media (prefers-color-scheme: light) {
+      :where(html:not(.dark)) #top-bar[data-scrolled="true"] {
+        box-shadow: 0 6px 14px -6px rgba(15, 23, 42, 0.12);
+      }
+      :where(html:not(.dark)) #inspector[data-scrolled="true"] {
+        box-shadow: 0 -6px 14px -6px rgba(15, 23, 42, 0.12);
+      }
+    }
     #ctx-menu {
       position: fixed;
       z-index: 50;
@@ -103,10 +137,10 @@
   </style>
 </head>
 <body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
-  <div id="graph-shell" class="py-1.5 space-y-2 min-w-0">
+  <div id="graph-shell" class="min-w-0">
 
     <!-- Top Bar: Course Title + Progress Readout, and Branch Filter Pills (Right-click anywhere for Advanced Display) -->
-    <div class="pb-2 border-b border-[var(--card-border)] space-y-2 text-xs">
+    <div id="top-bar" class="relative z-10 pt-1.5 pb-2 border-b border-[var(--card-border)] space-y-2 text-xs">
       <div class="flex items-center justify-between gap-2 min-w-0">
         <span id="course-title" class="text-[13px] font-semibold text-[var(--foreground)] truncate"></span>
         <div class="flex items-center gap-2.5 shrink-0 font-medium tabular-nums text-[var(--muted-foreground)]">
@@ -117,13 +151,13 @@
       <div id="branch-filters" class="hidden items-center gap-1.5 overflow-x-auto whitespace-nowrap min-w-0 py-1.5 px-1 -my-1.5 -mx-1"></div>
     </div>
 
-    <!-- Layered Card-DAG SVG -->
-    <div class="w-full overflow-x-auto">
+    <!-- Layered Card-DAG SVG (internally scrollable when tall so top bar and inspector stay pinned) -->
+    <div id="dag-wrap" class="w-full overflow-auto py-2">
       <svg id="dag" class="w-full h-auto block select-none" role="img" aria-label="Knowledge Graph"></svg>
     </div>
 
     <!-- Interactive Inspector Bar -->
-    <div id="inspector" class="pt-2 border-t border-[var(--card-border)] space-y-1.5 text-xs">
+    <div id="inspector" class="relative z-10 pt-2 pb-1.5 border-t border-[var(--card-border)] space-y-1.5 text-xs">
       <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <div class="flex items-center gap-2 min-w-0">
           <span id="insp-title" class="font-semibold text-[var(--foreground)]"></span>
@@ -268,6 +302,7 @@
             b.dataset.active = String(b.dataset.branch === activeBranch);
           });
           renderVisualState();
+          scrollBranchIntoView(id);
         });
         return btn;
       };
@@ -806,9 +841,45 @@
       if (LEVEL_UP) { buildGraph(); renderVisualState(); }
     });
 
+    const topBarEl = document.getElementById('top-bar');
+    const dagWrapEl = document.getElementById('dag-wrap');
+    const inspectorEl = document.getElementById('inspector');
+
+    function updateScrollChrome() {
+      const maxScroll = Math.max(0, dagWrapEl.scrollHeight - dagWrapEl.clientHeight);
+      topBarEl.dataset.scrolled = String(dagWrapEl.scrollTop > 2);
+      inspectorEl.dataset.scrolled = String(maxScroll > 2 && dagWrapEl.scrollTop < maxScroll - 2);
+    }
+
+    function scrollBranchIntoView(branchId) {
+      if (branchId === 'all') return;
+      const maxScroll = Math.max(0, dagWrapEl.scrollHeight - dagWrapEl.clientHeight);
+      if (maxScroll <= 2) return;
+      const inBranch = NODES.filter(n => n.branch === branchId);
+      if (!inBranch.length) return;
+      const minY = Math.min(...inBranch.map(n => ROW_Y(n.row)));
+      const maxY = Math.max(...inBranch.map(n => ROW_Y(n.row) + NODE_H));
+      const svgH = svg.getBoundingClientRect().height || FULL_SVG_H;
+      const scale = svgH / FULL_SVG_H;
+      const padTop = parseFloat(getComputedStyle(dagWrapEl).paddingTop) || 0;
+      const centerPx = padTop + ((minY + maxY) / 2) * scale;
+      const target = Math.max(0, Math.min(maxScroll, centerPx - dagWrapEl.clientHeight / 2));
+      dagWrapEl.scrollTo({ top: target, behavior: 'smooth' });
+    }
+
+    dagWrapEl.addEventListener('scroll', updateScrollChrome, { passive: true });
+    window.addEventListener('resize', updateScrollChrome, { passive: true });
+    window.addEventListener('load', updateScrollChrome);
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateScrollChrome);
+      ro.observe(dagWrapEl);
+      ro.observe(svg);
+    }
+
     buildBranchFilters();
     buildGraph();
     renderVisualState();
+    requestAnimationFrame(updateScrollChrome);
   </script>
 </body>
 </html>

@@ -73,6 +73,42 @@ def _short_branch_label(index: int, branch_name: str) -> str:
     return f"B{index + 1} {compact}"
 
 
+def _pav_place_rows(desired: list[float], max_row: float) -> list[float]:
+    """Place rows as close to desired parent barycenters as possible with >= 1.0 spacing in [0, max_row]."""
+    n = len(desired)
+    if n == 0:
+        return []
+    # Pool Adjacent Violators on z[i] = desired[i] - i so monotonicity equals y[i] - y[i-1] >= 1.0
+    blocks: list[list[float]] = []  # [start, end, sum_z, count]
+    for i, d in enumerate(desired):
+        z = d - i
+        blocks.append([float(i), float(i), z, 1.0])
+        while len(blocks) >= 2 and (blocks[-2][2] / blocks[-2][3]) > (blocks[-1][2] / blocks[-1][3]):
+            b2 = blocks.pop()
+            b1 = blocks[-1]
+            b1[1] = b2[1]
+            b1[2] += b2[2]
+            b1[3] += b2[3]
+
+    y = [0.0] * n
+    for start, end, sum_z, count in blocks:
+        mean_z = sum_z / count
+        for i in range(int(start), int(end) + 1):
+            y[i] = mean_z + i
+
+    if y[0] < 0.0:
+        for i in range(n):
+            low = 0.0 if i == 0 else y[i - 1] + 1.0
+            if y[i] < low:
+                y[i] = low
+    if y[-1] > max_row:
+        for i in range(n - 1, -1, -1):
+            high = max_row if i == n - 1 else y[i + 1] - 1.0
+            if y[i] > high:
+                y[i] = high
+    return [round(v, 2) for v in y]
+
+
 def build_graph_structure(session: Session) -> dict[str, Any]:
     """Compute static DAG topology & layout (changes only when subskills/prereqs/encompasses change)."""
     layers = topological_layers(session, scope="all")
@@ -108,40 +144,99 @@ def build_graph_structure(session: Session) -> dict[str, Any]:
             }
         )
 
-    # Auto-layout rows across topological layers using barycenter ordering to reduce crossings
-    max_layer_size = max((len(layer) for layer in layers), default=1)
+    # Partition into weakly connected components (preserving original subskill order) so each
+    # component lays out cleanly in its own vertical band without unrelated branches stretching it.
+    global_col_of: dict[str, int] = {}
+    for col_idx, layer in enumerate(layers):
+        for sub in layer:
+            global_col_of[sub.id] = col_idx
+
+    adj: dict[str, list[str]] = {s.id: [] for s in session.subskills}
+    for sub in session.subskills:
+        for p in sub.prereqs:
+            if p in by_id:
+                adj[sub.id].append(p)
+                adj[p].append(sub.id)
+
+    order_index = {s.id: i for i, s in enumerate(session.subskills)}
+    visited: set[str] = set()
+    components: list[list[Subskill]] = []
+    for sub in session.subskills:
+        if sub.id in visited:
+            continue
+        comp_ids: list[str] = []
+        queue = [sub.id]
+        visited.add(sub.id)
+        while queue:
+            cur = queue.pop(0)
+            comp_ids.append(cur)
+            for nxt in adj[cur]:
+                if nxt not in visited:
+                    visited.add(nxt)
+                    queue.append(nxt)
+        comp_ids.sort(key=lambda sid: order_index[sid])
+        components.append([by_id[sid] for sid in comp_ids])
+
     row_of: dict[str, float] = {}
     col_of: dict[str, int] = {}
+    row_offset = 0.0
 
-    for col_idx, layer in enumerate(layers):
-        if col_idx == 0:
-            ordered = list(layer)
-        else:
-            def _bary(sub: Subskill) -> tuple[float, int]:
-                parent_rows = [row_of[p] for p in sub.prereqs if p in row_of]
-                avg = sum(parent_rows) / len(parent_rows) if parent_rows else (max_layer_size - 1) / 2.0
-                return (avg, layer.index(sub))
+    for comp in components:
+        comp_layers: dict[int, list[Subskill]] = {}
+        for sub in comp:
+            c = global_col_of.get(sub.id, 0)
+            comp_layers.setdefault(c, []).append(sub)
 
-            ordered = sorted(layer, key=_bary)
+        comp_max_layer = max((len(nodes) for nodes in comp_layers.values()), default=1)
+        comp_max_row = float(max(0, comp_max_layer - 1))
+        local_row: dict[str, float] = {}
 
-        n = len(ordered)
-        if n == 1:
-            only = ordered[0]
-            parent_rows = [row_of[p] for p in only.prereqs if p in row_of]
-            row_of[only.id] = (
-                sum(parent_rows) / len(parent_rows)
-                if parent_rows
-                else (max_layer_size - 1) / 2.0
-            )
-            col_of[only.id] = col_idx
-        else:
-            span = max(max_layer_size - 1, n - 1)
-            for i, sub in enumerate(ordered):
-                if n == max_layer_size:
-                    row_of[sub.id] = float(i)
-                else:
-                    row_of[sub.id] = round((i + 0.5) * (span + 1) / n - 0.5, 2)
+        for col_idx in sorted(comp_layers.keys()):
+            layer = comp_layers[col_idx]
+            has_parents = any(any(p in local_row for p in sub.prereqs) for sub in layer)
+            if not has_parents:
+                ordered = list(layer)
+            else:
+                def _bary(sub: Subskill) -> tuple[float, int]:
+                    parent_rows = [local_row[p] for p in sub.prereqs if p in local_row]
+                    avg = sum(parent_rows) / len(parent_rows) if parent_rows else comp_max_row / 2.0
+                    return (avg, layer.index(sub))
+
+                ordered = sorted(layer, key=_bary)
+
+            n = len(ordered)
+            if n == 1:
+                only = ordered[0]
+                parent_rows = [local_row[p] for p in only.prereqs if p in local_row]
+                rows = [
+                    round(sum(parent_rows) / len(parent_rows), 2)
+                    if parent_rows
+                    else round(comp_max_row / 2.0, 2)
+                ]
+            elif n == comp_max_layer:
+                rows = [float(i) for i in range(n)]
+            elif comp_max_layer / n <= 2.0:
+                # Airy, balanced constellation spread across this component's height
+                rows = [round((i + 0.5) * comp_max_layer / n - 0.5, 2) for i in range(n)]
+            else:
+                # Cap sibling spread in unusually tall single components via PAV near parent barycenters
+                desired = [
+                    (
+                        sum(local_row[p] for p in sub.prereqs if p in local_row)
+                        / sum(1 for p in sub.prereqs if p in local_row)
+                        if any(p in local_row for p in sub.prereqs)
+                        else round((i + 0.5) * comp_max_layer / n - 0.5, 2)
+                    )
+                    for i, sub in enumerate(ordered)
+                ]
+                rows = _pav_place_rows(desired, comp_max_row)
+
+            for sub, r in zip(ordered, rows):
+                local_row[sub.id] = r
+                row_of[sub.id] = round(row_offset + r, 2)
                 col_of[sub.id] = col_idx
+
+        row_offset += float(comp_max_layer)
 
     nodes_out: list[dict[str, Any]] = []
     for sub in session.subskills:

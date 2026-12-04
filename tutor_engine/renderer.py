@@ -7,6 +7,7 @@ import json
 import re
 import zlib
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional
 
 from .graph import frontier_classification, topological_layers
@@ -72,6 +73,10 @@ def render_skill_map(session: Session, all_branches: bool = False) -> str:
         lines.append(f"{sub.name:<{name_width}}  [{bar}]  {sub.level}/5{suffix}")
 
     lines.append("-" * max(width, name_width + 38))
+    if session.graph_artifact:
+        gpath = Path(session.graph_artifact).expanduser().resolve()
+        if gpath.exists():
+            lines.append(f"View graph: {gpath.as_uri()}")
     return "\n".join(lines)
 
 

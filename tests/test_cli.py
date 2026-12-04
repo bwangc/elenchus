@@ -403,6 +403,53 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("B2 Magnetism & AC", bhtml)
         self.assertIn("B1 · Current, Resistance & DC Circuits", bhtml)
 
+        # Tall col-0 with small connected subgraph keeps children tight near their parent (no sagging spread)
+        code, _, _ = self.run_cli(
+            "init",
+            "compact-dag",
+            "--topic",
+            "Compact DAG",
+            "--mode",
+            "open",
+            "--branch",
+            "b1:Branch One|B1",
+            "--branch",
+            "b2:Branch Two|B2",
+            "--subskill",
+            "b1/root:Root",
+            "--subskill",
+            "b1/c1:Child One",
+            "--subskill",
+            "b1/c2:Child Two",
+            "--subskill",
+            "b1/leaf:Leaf",
+            "--subskill",
+            "b2/u1:Unwired 1",
+            "--subskill",
+            "b2/u2:Unwired 2",
+            "--subskill",
+            "b2/u3:Unwired 3",
+            "--subskill",
+            "b2/u4:Unwired 4",
+            "--subskill",
+            "b2/u5:Unwired 5",
+            "--subskill",
+            "b2/u6:Unwired 6",
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(self.run_cli("prereq", "add", "compact-dag", "c1", "root")[0], 0)
+        self.assertEqual(self.run_cli("prereq", "add", "compact-dag", "c2", "root")[0], 0)
+        self.assertEqual(self.run_cli("prereq", "add", "compact-dag", "leaf", "c1")[0], 0)
+        self.assertEqual(self.run_cli("prereq", "add", "compact-dag", "leaf", "c2")[0], 0)
+        code, cjson, _ = self.run_cli("graph", "compact-dag", "--json")
+        self.assertEqual(code, 0)
+        nodes_by_id = {n["id"]: n for n in json.loads(cjson)["graph"]["nodes"]}
+        self.assertEqual(nodes_by_id["root"]["row"], 0.5)
+        self.assertEqual(nodes_by_id["c1"]["row"], 0.0)
+        self.assertEqual(nodes_by_id["c2"]["row"], 1.0)
+        self.assertEqual(nodes_by_id["leaf"]["row"], 0.5)
+        self.assertEqual(nodes_by_id["u1"]["row"], 2.0)
+
     def test_graph_artifact_link_and_auto_sync(self) -> None:
         code, _, _ = self.run_cli(
             "init",
@@ -471,9 +518,17 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("Synced interactive knowledge graph", out)
         self.assertIn('"u":["s2",', artifact.read_text(encoding="utf-8"))
 
+        # ASCII map shows clickable 'View graph: file://...' footer when linked
+        code, map_out, _ = self.run_cli("map", "autosync-demo")
+        self.assertEqual(code, 0)
+        self.assertIn("View graph: file://", map_out)
+
         code, out, _ = self.run_cli("graph", "autosync-demo", "--unlink")
         self.assertEqual(code, 0)
         self.assertIn("Unlinked", out)
+        code, map_unlinked, _ = self.run_cli("map", "autosync-demo")
+        self.assertEqual(code, 0)
+        self.assertNotIn("View graph:", map_unlinked)
 
         # Cross-session learner profile digest
         code, prof_txt, _ = self.run_cli("profile")
