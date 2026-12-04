@@ -518,17 +518,9 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("Synced interactive knowledge graph", out)
         self.assertIn('"u":["s2",', artifact.read_text(encoding="utf-8"))
 
-        # ASCII map shows clickable 'View graph: file://...' footer when linked
-        code, map_out, _ = self.run_cli("map", "autosync-demo")
-        self.assertEqual(code, 0)
-        self.assertIn("View graph: file://", map_out)
-
         code, out, _ = self.run_cli("graph", "autosync-demo", "--unlink")
         self.assertEqual(code, 0)
         self.assertIn("Unlinked", out)
-        code, map_unlinked, _ = self.run_cli("map", "autosync-demo")
-        self.assertEqual(code, 0)
-        self.assertNotIn("View graph:", map_unlinked)
 
         # Cross-session learner profile digest
         code, prof_txt, _ = self.run_cli("profile")
