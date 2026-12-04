@@ -6,6 +6,28 @@
   <title>Knowledge Graph — __TOPIC__</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
+    :where(html:not(.dark):not(.light)) {
+      --page-bg: #0f1117;
+      --foreground: #f1f5f9;
+      --muted-foreground: #94a3b8;
+      --card: #161b26;
+      --card-border: #263042;
+      --border: #2e3a50;
+      --secondary: #1e2636;
+      background: var(--page-bg);
+      padding: 16px;
+    }
+    @media (prefers-color-scheme: light) {
+      :where(html:not(.dark):not(.light)) {
+        --page-bg: #f8fafc;
+        --foreground: #0f172a;
+        --muted-foreground: #64748b;
+        --card: #ffffff;
+        --card-border: #e2e8f0;
+        --border: #cbd5e1;
+        --secondary: #f1f5f9;
+      }
+    }
     body {
       --qt-sky: #0EA5E9;
       --qt-violet: #8B5CF6;

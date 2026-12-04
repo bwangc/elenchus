@@ -46,7 +46,7 @@ Commands during a session:
 1. **Strict anti-inflation floor + deliberate promotion**: Leveling up requires `>= 2` independent passing checks since the last level change (`>= 1` unprompted for L1–L3; `>= 2` unprompted first-try for L4–L5), no caving under devil's advocate, and a separate `./tutor promote --reason "..."` call guided by internal `facets`.
 2. **Anti-parroting & scaffolding guards**: Immediate checks after `./tutor explain` auto-downgrade to `post_explanation`; retries after nudges auto-downgrade to `prompted`; L0–L1 discovery steps (`--recall scaffold`) never inflate the mastery floor.
 3. **Prerequisite DAG, FIRe & Knockout Reviews**: Cycle-checked prerequisite DAG with FIRe implicit review credit, upward failure penalties, learning-speed interval scaling, knockout review selection, minimax diagnostic probing, and `3/5` downstream layering unlocks.
-4. **Interactive Auto-Syncing Skill Graph**: `./tutor graph <slug> --html` + `--link <artifact>` automatically syncs live mastery state, focus glow, and level-up pulses into the embedded HTML graph on every session save.
+4. **Interactive Auto-Syncing Skill Graph**: `./tutor graph <slug> --html` + `--link <path>` auto-syncs live mastery state, focus glow, and level-up pulses on every session save. Renders inline in Antigravity (`<agent-embed>`), and works standalone in any browser (`open state/<slug>-graph.html`, refreshing as it auto-syncs) alongside ASCII `./tutor map <slug>` in terminal agents like Claude Code and Codex CLI.
 5. **Model-chosen `exact` vs. `open` mode**: Supports both verifiable STEM/CS (`exact`) and contested/interpretive domains (`open`) with level-gated skepticism, `--flaw` anti-orthodoxy tags, and `./tutor thesis` claim/crux tracking.
 
 ## Running Tests
