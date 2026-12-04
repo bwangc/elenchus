@@ -452,13 +452,17 @@ class TestTutorCLI(unittest.TestCase):
         html_after_add = artifact.read_text(encoding="utf-8")
         self.assertIn('"id":"s3"', html_after_add)
 
-        # Expired level-up pulse (>120s old) is stripped on subsequent sync so it does not replay
-        state_file = self.state_dir / "autosync-demo.json"
-        raw_state = json.loads(state_file.read_text(encoding="utf-8"))
-        raw_state["last_promotion"]["at"] = "2020-01-01T00:00:00Z"
-        state_file.write_text(json.dumps(raw_state), encoding="utf-8")
+        # Plain --sync ('show progress') and focus changes clear the one-shot level-up pulse
         code, _, _ = self.run_cli("graph", "autosync-demo", "--sync")
         self.assertEqual(code, 0)
+        self.assertNotIn('"u":', artifact.read_text(encoding="utf-8"))
+
+        # Re-promote s1 (2 -> 3) then switch focus -> focus clears level-up pulse too
+        self.run_cli("check", "autosync-demo", "s1", "--outcome", "pass", "--kind", "explain", "--recall", "unprompted")
+        self.run_cli("check", "autosync-demo", "s1", "--outcome", "pass", "--kind", "apply", "--recall", "unprompted")
+        self.assertEqual(self.run_cli("promote", "autosync-demo", "s1", "--reason", "Earned L3")[0], 0)
+        self.assertIn('"u":["s1",2,3,["s2"]]', artifact.read_text(encoding="utf-8"))
+        self.assertEqual(self.run_cli("focus", "autosync-demo", "s2")[0], 0)
         self.assertNotIn('"u":', artifact.read_text(encoding="utf-8"))
 
         # Preview sync & unlink
@@ -476,7 +480,8 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Learner Cross-Session Profile", prof_txt)
         self.assertIn("autosync-demo", prof_txt)
-        self.assertIn("s1 (2/5)", prof_txt)
+        self.assertIn("s1", prof_txt)
+        self.assertIn("3/5", prof_txt)
 
         code, prof_json, _ = self.run_cli("profile", "--json", "--exclude", "autosync-demo")
         self.assertEqual(code, 0)

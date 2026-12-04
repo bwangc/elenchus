@@ -255,6 +255,9 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
             raise ValueError(
                 "No graph artifact linked yet. Pass '--sync <path>' or link one first via '--link <path>'."
             )
+        if not preview and session.last_promotion is not None:
+            session.last_promotion = None
+            store.save(session)
         target = sync_graph_artifact(
             session,
             path=raw_path,
@@ -412,6 +415,7 @@ def _cmd_focus(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     session.get_subskill(args.subskill)
     session.current_focus = args.subskill
+    session.last_promotion = None
     store.save(session, event={"type": "focus", "subskill_id": args.subskill})
     print(render_skill_map(session))
     return 0
@@ -422,6 +426,7 @@ def _cmd_branch(args: argparse.Namespace, store: SessionStore) -> int:
     if args.branch not in session.branches:
         raise ValueError(f"Unknown branch '{args.branch}'. Available: {list(session.branches.keys())}")
     session.active_branch = args.branch
+    session.last_promotion = None
     active = session.active_subskills()
     already_diagnosed = any(s.diagnostic_level is not None for s in active)
     if args.branch in session.completed_branches:
