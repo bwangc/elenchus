@@ -26,39 +26,67 @@ CHART_VARS = [
 
 
 def _card_lines(name: str, line1_max: int = 12, line2_max: int = 15) -> list[str]:
-    """Wrap a punchy subskill display name cleanly onto 1-2 lines (never switching to subskill ID)."""
+    """Wrap a punchy subskill display name cleanly onto 1-2 lines, breaking on spaces or hyphens."""
     clean = " ".join(name.strip().split())
     if not clean:
         return [""]
-    words = clean.split(" ")
     if len(clean) <= line1_max:
         return [clean]
 
-    line1_words: list[str] = []
+    # Tokenize into (chunk, sep_after) where hyphenated pieces stay joined without spaces on the same line
+    tokens: list[tuple[str, str]] = []
+    words = clean.split(" ")
+    for wi, w in enumerate(words):
+        sep = " " if wi < len(words) - 1 else ""
+        if "-" in w and len(w) > 1:
+            parts = w.split("-")
+            for pi, part in enumerate(parts):
+                if pi < len(parts) - 1:
+                    tokens.append((f"{part}-", ""))
+                elif part:
+                    tokens.append((part, sep))
+                elif tokens:
+                    # trailing hyphen (e.g. "foo-")
+                    prev_txt, _ = tokens[-1]
+                    tokens[-1] = (prev_txt, sep)
+        else:
+            tokens.append((w, sep))
+
+    def _join(slice_tokens: list[tuple[str, str]]) -> str:
+        out = ""
+        for i, (txt, sep) in enumerate(slice_tokens):
+            out += txt + (sep if i < len(slice_tokens) - 1 else "")
+        return out
+
+    line1_toks: list[tuple[str, str]] = []
     idx = 0
-    for i, w in enumerate(words):
-        cand = " ".join(line1_words + [w])
-        if not line1_words or len(cand) <= line1_max:
-            line1_words.append(w)
+    for i, tok in enumerate(tokens):
+        cand = _join(line1_toks + [tok])
+        if not line1_toks or len(cand) <= line1_max:
+            line1_toks.append(tok)
             idx = i + 1
         else:
             break
-    line1 = " ".join(line1_words)
-    rem = words[idx:]
+    line1 = _join(line1_toks)
+    rem = tokens[idx:]
     if not rem:
+        if len(line1) > line2_max:
+            line1 = line1[: line2_max - 1].rstrip(" ,&-") + "…"
         return [line1]
 
-    line2_words: list[str] = []
+    line2_toks: list[tuple[str, str]] = []
     truncated = False
-    for w in rem:
-        cand = " ".join(line2_words + [w])
-        if not line2_words or len(cand) <= line2_max:
-            line2_words.append(w)
+    for tok in rem:
+        cand = _join(line2_toks + [tok])
+        if not line2_toks or len(cand) <= line2_max:
+            line2_toks.append(tok)
         else:
             truncated = True
             break
-    line2 = " ".join(line2_words)
-    if truncated:
+    line2 = _join(line2_toks)
+    if len(line2) > line2_max:
+        line2 = line2[: line2_max - 1].rstrip(" ,&-") + "…"
+    elif truncated:
         line2 = line2.rstrip(" ,&-") + "…"
     return [line1, line2]
 

@@ -149,6 +149,18 @@ def render_verbose_status(session: Session) -> str:
             sub_txt = f" ({ovr['subskill_id']})" if ovr.get("subskill_id") else ""
             lines.append(f"  - [{ovr['id']}] t{ovr['turn']} {ovr['action']}{sub_txt}: {ovr['reason']}")
 
+    if session.checks:
+        recent = session.checks[-8:]
+        lines.append(f"\nRecent Checks (last {len(recent)}):")
+        for c in recent:
+            rev = " [REVIEW]" if c.is_review else ""
+            facet = f" facet={c.facet}" if c.facet else ""
+            flaw = f" flaw={c.flaw}" if c.flaw else ""
+            note = f" — {c.note}" if c.note else ""
+            lines.append(
+                f"  - t{c.turn} {c.subskill_id} {c.outcome} ({c.kind}/{c.recall}{facet}{flaw}){rev}{note}"
+            )
+
     return "\n".join(lines)
 
 

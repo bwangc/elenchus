@@ -142,18 +142,55 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         subskills=subskills,
     )
 
+    prereq_count = 0
+    for pr_raw in args.prereq or []:
+        target_sid, prereqs_csv = _parse_kv(pr_raw, ":")
+        for pid in (p.strip() for p in prereqs_csv.split(",") if p.strip()):
+            add_prereq(session, sanitize_slug(target_sid), sanitize_slug(pid))
+            prereq_count += 1
+
+    encompass_count = 0
+    for enc_raw in args.encompass or []:
+        parts = [p.strip() for p in enc_raw.split(":", 2)]
+        if len(parts) != 3 or not all(parts):
+            raise ValueError(f"Expected 'subskill:target:weight', got {enc_raw!r}")
+        set_encompass(session, sanitize_slug(parts[0]), sanitize_slug(parts[1]), float(parts[2]))
+        encompass_count += 1
+
+    facet_count = 0
+    for fa_raw in args.facet or []:
+        parts = [p.strip() for p in fa_raw.split(":", 2)]
+        if len(parts) != 3 or not all(parts):
+            raise ValueError(f"Expected 'subskill:facet_id:description', got {fa_raw!r}")
+        add_facet(session, sanitize_slug(parts[0]), sanitize_slug(parts[1]), parts[2])
+        facet_count += 1
+
+    if args.link:
+        session.graph_artifact = str(Path(args.link).expanduser().resolve())
+
     path = store.save(session)
     print(f"Initialized session '{session.slug}' ({session.topic}) -> {path}")
+    extras = []
+    if prereq_count:
+        extras.append(f"Prereqs: {prereq_count}")
+    if encompass_count:
+        extras.append(f"Encompass: {encompass_count}")
+    if facet_count:
+        extras.append(f"Facets: {facet_count}")
+    extra_txt = (" | " + " | ".join(extras)) if extras else ""
     print(
         f"Phase: diagnostic | Mode: {session.mode} | "
-        f"Target: {session.target_level}/5 | Subskills: {len(session.active_subskills())}"
+        f"Target: {session.target_level}/5 | Subskills: {len(session.active_subskills())}{extra_txt}"
     )
+    if args.link:
+        print(f"Linked graph artifact -> {session.graph_artifact}")
     if not session.branches and len(session.subskills) >= 7:
         print(
             "Tip: 7+ flat subskills — consider splitting into a 2-level branch tree (--branch, "
             "3-5 subskills per branch) if they span foundational + advanced tiers."
         )
-    print("Next: tell the user you will ask 3-5 diagnostic questions (one at a time, easy to hard) without teaching.")
+    print("")
+    _print_next_action(session)
     return 0
 
 
@@ -216,6 +253,8 @@ def _cmd_map(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     if args.verbose:
         print(render_verbose_status(session))
+        print("")
+        _print_next_action(session)
     else:
         print(render_skill_map(session, all_branches=args.all_branches))
     return 0
@@ -271,54 +310,61 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
     raise ValueError("Specify a graph action: --link <path>, --sync [path], --html <path|->, or --unlink.")
 
 
+def _print_next_action(session: Session) -> None:
+    plan = next_action(session)
+    tier = f", skepticism={plan['skepticism_tier']}" if plan.get("skepticism_tier") else ""
+    print(f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{tier})")
+    print(f"GUIDANCE: {plan['recommendation']}")
+    if plan.get("missing_for_next_level"):
+        print("MISSING FOR NEXT LEVEL:")
+        for item in plan["missing_for_next_level"]:
+            print(f"  - {item}")
+    if plan.get("uncovered_facets"):
+        print("UNCOVERED FACETS:")
+        sub = session.get_subskill(plan["subskill_id"])
+        for fid in plan["uncovered_facets"]:
+            print(f"  - {fid}: {sub.facets.get(fid, '')}")
+    if plan.get("open_misconceptions"):
+        print("OPEN MISCONCEPTIONS:")
+        for mc in plan["open_misconceptions"]:
+            print(f"  - [{mc['id']}] {mc['description']}")
+    if plan.get("active_theses"):
+        print("ACTIVE THESES:")
+        for th in plan["active_theses"]:
+            conf = f" ({int(th['confidence'] * 100)}%)" if th.get("confidence") is not None else ""
+            print(f"  - [{th['id']}]{conf} {th['claim']}")
+    if plan.get("discipline_pulse"):
+        print("DISCIPLINE PULSE (anti-drift):")
+        for line in plan["discipline_pulse"]:
+            print(f"  ! {line}")
+
+
 def _cmd_next(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
-    plan = next_action(session)
     if args.json:
-        print(json.dumps(plan, indent=2))
+        print(json.dumps(next_action(session), indent=2))
     else:
-        tier = f", skepticism={plan['skepticism_tier']}" if plan.get("skepticism_tier") else ""
-        print(f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{tier})")
-        print(f"GUIDANCE: {plan['recommendation']}")
-        if plan.get("missing_for_next_level"):
-            print("MISSING FOR NEXT LEVEL:")
-            for item in plan["missing_for_next_level"]:
-                print(f"  - {item}")
-        if plan.get("uncovered_facets"):
-            print("UNCOVERED FACETS:")
-            sub = session.get_subskill(plan["subskill_id"])
-            for fid in plan["uncovered_facets"]:
-                print(f"  - {fid}: {sub.facets.get(fid, '')}")
-        if plan.get("open_misconceptions"):
-            print("OPEN MISCONCEPTIONS:")
-            for mc in plan["open_misconceptions"]:
-                print(f"  - [{mc['id']}] {mc['description']}")
-        if plan.get("active_theses"):
-            print("ACTIVE THESES:")
-            for th in plan["active_theses"]:
-                conf = f" ({int(th['confidence'] * 100)}%)" if th.get("confidence") is not None else ""
-                print(f"  - [{th['id']}]{conf} {th['claim']}")
-        if plan.get("discipline_pulse"):
-            print("DISCIPLINE PULSE (anti-drift):")
-            for line in plan["discipline_pulse"]:
-                print(f"  ! {line}")
+        _print_next_action(session)
     return 0
 
 
 def _cmd_diagnostic_q(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
-    entry = record_diagnostic_question(
+    record_diagnostic_question(
         session=session,
         subskill_id=args.subskill,
         outcome=args.outcome,
         summary=args.summary,
         difficulty_band=args.band,
     )
+    added_mcs = [add_misconception(session, args.subskill, desc) for desc in (args.add_mc or [])]
     store.save(session)
     print(
         f"Logged diagnostic Q#{len(session.diagnostic_log)} on '{args.subskill}': "
         f"outcome={args.outcome} ({args.band})"
     )
+    for mc in added_mcs:
+        print(f"Logged misconception {mc.id} on '{mc.subskill_id}': {mc.description}")
     plan = next_action(session)
     print(f"NEXT: {plan['recommendation']}")
     return 0
@@ -332,11 +378,17 @@ def _cmd_place(args: argparse.Namespace, store: SessionStore) -> int:
         placements[sid] = int(lvl_str)
 
     notes = apply_diagnostic_placement(session, placements=placements, focus_id=args.focus)
+    if args.link:
+        session.graph_artifact = str(Path(args.link).expanduser().resolve())
     store.save(session)
     for n in notes:
         print(n)
+    if args.link:
+        print(f"Linked and synced interactive knowledge graph -> {session.graph_artifact}")
     print(render_skill_map(session))
     print(f"Proposed starting focus: {session.current_focus} (let the user override).")
+    print("")
+    _print_next_action(session)
     return 0
 
 
@@ -355,6 +407,11 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
         facet=args.facet,
         note=args.note or "",
     )
+    added_mcs = [add_misconception(session, args.subskill, desc) for desc in (args.add_mc or [])]
+    resolved_mcs = [
+        resolve_misconception(session, mc_id, note=args.note or "")
+        for mc_id in (args.resolve_mc or [])
+    ]
     store.save(session)
 
     flaw_str = f" flaw={res.check.flaw}" if res.check.flaw else ""
@@ -364,6 +421,10 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
         f"{res.check.subskill_id} outcome={res.check.outcome} kind={res.check.kind} "
         f"recall={res.check.recall}{facet_str}{flaw_str} level={res.old_level}->{res.new_level}"
     )
+    for mc in added_mcs:
+        print(f"  + misconception {mc.id}: {mc.description}")
+    for mc in resolved_mcs:
+        print(f"  - resolved {mc.id}: {mc.description}")
     for g in res.guidance:
         print(f"  * {g}")
     if res.missing_for_next_level and res.new_level < 5:
@@ -371,6 +432,8 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
     if res.level_changed or res.phase_changed:
         print("")
         print(render_skill_map(session))
+    print("")
+    _print_next_action(session)
     return 0
 
 
@@ -382,6 +445,8 @@ def _cmd_promote(args: argparse.Namespace, store: SessionStore) -> int:
         print(f"  * {g}")
     print("")
     print(render_skill_map(session))
+    print("")
+    _print_next_action(session)
     return 0
 
 
@@ -391,6 +456,8 @@ def _cmd_explain(args: argparse.Namespace, store: SessionStore) -> int:
     store.save(session)
     print(f"Logged explanation on '{args.subskill}' (turn {info['turn']}, reason={args.reason}).")
     print(f"GUIDANCE: {info['guidance']}")
+    print("")
+    _print_next_action(session)
     return 0
 
 
@@ -401,6 +468,8 @@ def _cmd_focus(args: argparse.Namespace, store: SessionStore) -> int:
     session.last_promotion = None
     store.save(session)
     print(render_skill_map(session))
+    print("")
+    _print_next_action(session)
     return 0
 
 
@@ -424,6 +493,8 @@ def _cmd_branch(args: argparse.Namespace, store: SessionStore) -> int:
     store.save(session)
     print(f"Switched active branch to '{args.branch}' ({session.branches[args.branch]}), phase={session.phase}.")
     print(render_skill_map(session))
+    print("")
+    _print_next_action(session)
     return 0
 
 
@@ -690,6 +761,26 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help="External course prerequisite to check during diagnostic (repeatable)",
     )
+    sp.add_argument(
+        "--prereq",
+        action="append",
+        help="Wire prerequisite edge(s) 'subskill:prereq1[,prereq2]' (repeatable)",
+    )
+    sp.add_argument(
+        "--encompass",
+        action="append",
+        help="Set FIRe encompass weight 'subskill:target:weight' (repeatable)",
+    )
+    sp.add_argument(
+        "--facet",
+        action="append",
+        help="Add competency facet 'subskill:facet_id:description' (repeatable)",
+    )
+    sp.add_argument(
+        "--link",
+        default=None,
+        help="Optionally link an HTML graph artifact path immediately",
+    )
     sp.add_argument("--overwrite", action="store_true", help="Overwrite an existing session")
     sp.set_defaults(func=_cmd_init)
 
@@ -754,12 +845,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--outcome", required=True, choices=VALID_OUTCOMES)
     sp.add_argument("--band", default="medium", choices=["easy", "medium", "hard", "edge-case"])
     sp.add_argument("--summary", default="", help="Brief note of what the user knew/missed")
+    sp.add_argument("--add-mc", action="append", help="Also log a misconception on this subskill (repeatable)")
     sp.set_defaults(func=_cmd_diagnostic_q)
 
     sp = sub.add_parser("place", help="Apply diagnostic 0-5 placements and begin teaching")
     sp.add_argument("slug")
     sp.add_argument("levels", nargs="+", help="Assignments like subskill_id=2")
     sp.add_argument("--focus", default=None, help="Override initial focus subskill")
+    sp.add_argument("--link", default=None, help="Link & sync an existing HTML graph artifact in the same call")
     sp.set_defaults(func=_cmd_place)
 
     sp = sub.add_parser("check", help="Record an evaluated learner response & enforce promotion rules")
@@ -782,6 +875,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional competency facet id tested on this subskill",
     )
+    sp.add_argument("--add-mc", action="append", help="Also log a misconception on this subskill (repeatable)")
+    sp.add_argument("--resolve-mc", action="append", help="Also resolve misconception id(s) (repeatable)")
     sp.add_argument("--note", default="", help="What the learner actually demonstrated or missed")
     sp.set_defaults(func=_cmd_check)
 

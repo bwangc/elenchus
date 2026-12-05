@@ -423,6 +423,14 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(nodes_by_id["leaf"]["row"], 0.5)
         self.assertEqual(nodes_by_id["u1"]["row"], 2.0)
 
+        # Hyphenated labels wrap cleanly after hyphens instead of overflowing the card
+        from tutor_engine.graph_widget import _card_lines
+
+        self.assertEqual(_card_lines("Counter-Coalitions"), ["Counter-", "Coalitions"])
+        self.assertEqual(_card_lines("Coup-Proofing"), ["Coup-", "Proofing"])
+        self.assertEqual(_card_lines("High-Freq Trading"), ["High-Freq", "Trading"])
+        self.assertEqual(_card_lines("Meta-Rule"), ["Meta-Rule"])
+
     def test_graph_artifact_link_and_auto_sync(self) -> None:
         code, _, _ = self.run_cli(
             "init",
@@ -500,6 +508,94 @@ class TestTutorCLI(unittest.TestCase):
         code, prof_json, _ = self.run_cli("profile", "--json", "--exclude", "autosync-demo")
         self.assertEqual(code, 0)
         self.assertIn('"course_count": 0', prof_json)
+
+    def test_one_shot_batch_init_place_check_and_verbose_resume(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        artifact = self.state_dir / "oneshot-graph.html"
+        artifact.write_text("<!-- placeholder -->", encoding="utf-8")
+
+        # 1-call init with prereqs, facets, encompass weights, and auto-printed diagnostic NEXT
+        code, init_out, _ = self.run_cli(
+            "init",
+            "oneshot",
+            "--topic",
+            "One Shot Course",
+            "--mode",
+            "exact",
+            "--subskill",
+            "s1:Foundations|Base",
+            "--subskill",
+            "s2:Applications|Apps",
+            "--prereq",
+            "s2:s1",
+            "--encompass",
+            "s2:s1:0.8",
+            "--facet",
+            "s1:f1:Core definition",
+            "--facet",
+            "s1:f2:Edge cases",
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Prereqs: 1 | Encompass: 1 | Facets: 2", init_out)
+        self.assertIn("ACTION: DIAGNOSTIC_QUESTION", init_out)
+
+        # diagnostic-q with inline --add-mc
+        for i in range(3):
+            args = [
+                "diagnostic-q",
+                "oneshot",
+                "s1",
+                "--outcome",
+                "fail" if i == 0 else "pass",
+                "--summary",
+                f"probe {i}",
+            ]
+            if i == 0:
+                args.extend(["--add-mc", "Confused sign convention"])
+            code, dq_out, _ = self.run_cli(*args)
+            self.assertEqual(code, 0)
+            if i == 0:
+                self.assertIn("mc-001", dq_out)
+
+        # place with --link writes full HTML graph AND prints teaching ACTION
+        code, place_out, _ = self.run_cli("place", "oneshot", "s1=1", "s2=0", "--focus", "s1", "--link", str(artifact))
+        self.assertEqual(code, 0)
+        self.assertIn("Linked and synced interactive knowledge graph", place_out)
+        self.assertIn("ACTION: TEACH_FOCUS", place_out)
+        self.assertIn("f1: Core definition", place_out)
+        self.assertIn("const GRAPH =", artifact.read_text(encoding="utf-8"))
+
+        # check with --resolve-mc & --add-mc prints next ACTION automatically
+        code, chk_out, _ = self.run_cli(
+            "check",
+            "oneshot",
+            "s1",
+            "--outcome",
+            "pass",
+            "--kind",
+            "explain",
+            "--recall",
+            "unprompted",
+            "--facet",
+            "f1",
+            "--resolve-mc",
+            "mc-001",
+            "--add-mc",
+            "Minor boundary slip",
+            "--note",
+            "Fixed sign convention cleanly",
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("resolved mc-001", chk_out)
+        self.assertIn("misconception mc-002", chk_out)
+        self.assertIn("ACTION: TEACH_FOCUS", chk_out)
+
+        # 1-call resume via map --verbose includes recent checks AND next ACTION
+        code, verb_out, _ = self.run_cli("map", "oneshot", "--verbose")
+        self.assertEqual(code, 0)
+        self.assertIn("Recent Checks (last 1):", verb_out)
+        self.assertIn("Fixed sign convention cleanly", verb_out)
+        self.assertIn("ACTION: TEACH_FOCUS", verb_out)
 
     def test_media_wikimedia_search_formatting(self) -> None:
         from unittest.mock import patch

@@ -11,7 +11,8 @@ saved to `state/<slug>.json`.
 ./tutor media "<query>" [--limit 5] [--width 1200] [--download <path> --index 1]  # Search Wikimedia Commons for direct image URLs
 ./tutor init <slug> --topic "Title" --mode exact|open --target 4 \
   [--external-prereq "..."] \
-  --subskill "s1:Full Subskill Name|Punchy Name" --subskill "s2:Short Name"
+  --subskill "s1:Full Subskill Name|Punchy Name" --subskill "s2:Short Name" \
+  [--prereq "s2:s1"] [--encompass "s2:s1:0.75"] [--facet "s1:fid:Description"] [--link <artifact_path>]
 ./tutor mode <slug> exact|open                        # Switch evaluation mode anytime
 ./tutor init <slug> --topic "Broad Topic" --mode exact|open \
   --branch "b1:Full Branch One|Short One" --branch "b2:Full Branch Two|Short Two" \
@@ -21,11 +22,13 @@ saved to `state/<slug>.json`.
 ## Diagnostic Phase
 
 ```bash
-./tutor diagnostic-q <slug> <subskill> --outcome pass|partial|fail --band easy|medium|hard --summary "..."
-./tutor place <slug> s1=2 s2=0 s3=3 [--focus s2]
+./tutor diagnostic-q <slug> <subskill> --outcome pass|partial|fail --band easy|medium|hard [--add-mc "..."] --summary "..."
+./tutor place <slug> s1=2 s2=0 s3=3 [--focus s2] [--link <artifact_path>]
 ```
 
 ## Teaching Loop
+
+Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `branch`) and `map --verbose` automatically print the next recommended `ACTION:` block, so you rarely need a separate `./tutor next` call.
 
 ```bash
 ./tutor next <slug> [--json]                          # Mentor-only next-move advisor (stealth reviews, missing evidence)
@@ -38,6 +41,8 @@ saved to `state/<slug>.json`.
   [--confidence 0.85] \
   [--flaw factual_error|handwavy_mechanism|missed_counterevidence|miscalibrated|no_crux] \
   [--facet <facet_id>] \
+  [--add-mc "misconception description"] \
+  [--resolve-mc mc-001] \
   --note "what they actually showed"
 ./tutor promote <slug> <subskill> --reason "..."      # Deliberate promotion once floor met AND breadth genuinely earned
 ./tutor facet add <slug> <subskill> <id> "Description" # Add a competency facet (internal breadth checklist)
@@ -68,7 +73,7 @@ saved to `state/<slug>.json`.
 
 ```bash
 ./tutor map <slug> [--all-branches]                   # Exact SKILL.md ASCII map (user-facing)
-./tutor map <slug> --verbose                          # Internal mentor view (evidence, due reviews, calibration)
+./tutor map <slug> --verbose                          # One-shot mentor resume view (evidence, due reviews, recent checks & next move)
 ./tutor graph <slug> --html <path|->                  # Generate compact interactive HTML card-DAG widget (first render)
 ./tutor graph <slug> --link <artifact_path>           # Link created HTML artifact so every session save auto-syncs STATE/GRAPH
 ./tutor graph <slug> --sync [path]                    # Sync live STATE into existing artifact (and clear prior level-up pulse)

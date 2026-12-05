@@ -5,28 +5,28 @@ These workspace extensions sit alongside Jane Street's [SKILL.md](../SKILL.md) (
 ## 1. Session Start & Branching
 
 1. Check existing sessions (`./tutor list`).
-   - **Resume**: Silently run `./tutor map <slug> --verbose`, `./tutor history <slug> --limit 10`, and `./tutor next <slug>`, then continue seamlessly.
+   - **Resume**: Silently run `./tutor map <slug> --verbose` (includes recent checks + next move), then continue seamlessly.
    - **New topic**:
      - **Cross-session memory (`./tutor profile`)**: Silently inspect prior `3+/5` skills, theses, and misconceptions so you bridge directly from existing mental models instead of re-teaching basics.
-     - **Syllabus & prerequisite DAG**: For broad/unfamiliar topics, run a quick `search_web` for 1–2 canonical syllabi before `./tutor init <slug> --topic "..." --mode exact|open --target <4|5> ...`. Capture `--external-prereq`, wire internal `prereqs` (`./tutor prereq add`), override obvious FIRe weights (`./tutor encompass set`), and add 3–5 concrete `facets` per subskill (`./tutor facet add`).
+     - **Syllabus & prerequisite DAG (1 call)**: For broad/unfamiliar topics, run a quick `search_web` for 1–2 canonical syllabi before `./tutor init <slug> --topic "..." --mode exact|open --target <4|5> ...`. Pass `--external-prereq`, `--prereq sub:p1,p2`, `--encompass sub:target:w`, and 3–5 concrete `--facet sub:id:desc` per subskill directly in that single `init` call (which also outputs diagnostic Q#1's `Suggested node`).
      - **2-level branch tree**: Use `--branch` (3–5 atomic subskills per branch across 2–5 branches) whenever the topic needs **7+ subskills** or spans distinct prerequisite tiers. Attach punchy 1–3 word labels (`id:Full Name|Short Name`) whenever names exceed ~20 chars.
      - **Choose `--mode exact|open`**: `exact` for formally/empirically verifiable domains (math, CS); `open` for interpretive or contested domains (history, policy, life).
-2. **Diagnostic (3–5 questions, zero teaching)**: Follow `Suggested node` from `./tutor next`, logging each probe via `./tutor diagnostic-q`. Finish with `./tutor place <slug> s1=2 s2=0 ...`, render the interactive skill graph, and let the user tweak focus or subskills.
+2. **Diagnostic (3–5 questions, zero teaching)**: Follow `Suggested node` printed by `init`/`diagnostic-q`, logging each probe via `./tutor diagnostic-q` (with optional `--add-mc "..."`). Finish by creating the 1-line graph placeholder via `write_file` and running `./tutor place <slug> s1=2 s2=0 ... --link <artifact-dir>/<slug>-graph.html`, render the interactive skill graph, and let the user tweak focus or subskills.
 
 ## 2. Teaching Loop & Mastery Bar
 
 Before replying to a learner's answer:
-1. **Log via `./tutor check`** (with `--facet <id>` when defined):
+1. **Log via `./tutor check`** (with `--facet <id>`, and optional `--add-mc "..."` / `--resolve-mc mc-001` in the same call):
    - **No rubber-stamping**: `2+` checks (`>= 1` unprompted for L1–L3; `>= 2` unprompted first-try for L4–L5) is a minimum floor, never auto-promotion. Call `./tutor promote <slug> <subskill> --reason "..."` only when breadth across facets is genuinely earned. Hitting `3/5` unlocks downstream layering via `./tutor focus`.
    - **L0–L1 scaffolding**: Log discovery stepping stones with `--recall scaffold` (excluded from mastery floor/streaks), then test cold once the model clicks.
    - A vague or incomplete answer is `partial`, never `pass`. Defer `./tutor check` during devil's advocate until they defend or cave (`--devil-advocate held|caved`).
-   - Log misconceptions (`./tutor misconception add|resolve`) and direct explanations (`./tutor explain`, triggering the anti-parroting guard).
-2. **Consult `./tutor next <slug>` silently** (never leak telemetry):
+   - Log standalone misconceptions (`./tutor misconception add|resolve`) and direct explanations (`./tutor explain`, triggering the anti-parroting guard).
+2. **Follow the `ACTION:` block printed automatically by `check`/`promote`/`explain`/`place`/`focus`/`branch`** (never leak telemetry; use `./tutor next <slug>` only if you haven't run a mutating command):
    - `STEALTH_REVIEW`: weave in ONE question on the indicated earlier subskill without warning, logged with `--review`.
    - `TEACH_FOCUS`: ask ONE targeted question addressing missing evidence or an open misconception.
    - `START_FINAL_ASSESSMENT`: run `./tutor final-start <slug>` and cover every active subskill plus 1 `--kind integrative` problem.
 3. **Interactive skill graph**: Render after diagnostic placement, every level change, completion, or `"show progress"`/`"show graph"`.
-   - First render: create a 1-line placeholder artifact via `write_file` (`<!-- graph placeholder -->`, `UserFacing: true, RequestFeedback: false`) at `<artifact-dir>/<slug>-graph.html`, link it once via `./tutor graph <slug> --link <artifact-dir>/<slug>-graph.html` (which writes the full HTML directly on disk without loading it into context), and embed via `<agent-embed>`.
+   - First render: create a 1-line placeholder artifact via `write_file` (`<!-- graph placeholder -->`, `UserFacing: true, RequestFeedback: false`) at `<artifact-dir>/<slug>-graph.html`, link it via `--link <artifact-dir>/<slug>-graph.html` on `./tutor place` (or `./tutor graph <slug> --link ...`, which writes the full HTML directly on disk without loading it into context), and embed via `<agent-embed>`.
    - Subsequent updates: `./tutor` auto-syncs the linked HTML file on every save—just re-embed `<agent-embed>`. On `"show progress"` / `"show graph"`, run `./tutor graph <slug> --sync` first so any prior level-up pulse clears cleanly. Fall back to `./tutor map <slug>` in text-only environments.
 4. **Practical coding/math verification**: When coding, SQL, or simulation fits, write small starter + test files directly in `exercises/<slug>/<name>/` and grade against real execution output via `run_command` (log with `--kind exercise`).
 5. **Per-course notepad (`state/<slug>-notes.md`)**: Keep a simple plain Markdown bullet list in `state/<slug>-notes.md` (gitignored) for high-signal cues and Q&A takeaways without affecting promotion rules. Do nothing extra automatically—only review it when asked.
