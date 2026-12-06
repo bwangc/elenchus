@@ -41,6 +41,7 @@
     .card-border { transition: stroke 180ms ease, stroke-width 180ms ease; }
     .card-glow { transition: opacity 180ms ease; }
     .edge-path { transition: opacity 150ms ease, stroke-width 150ms ease; fill: none; stroke-linecap: round; }
+    .no-trans, .no-trans * { transition: none !important; }
     .pill-btn {
       transition: background 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 160ms ease;
     }
@@ -102,14 +103,14 @@
     }
     .lvl-ripple { transform-box: fill-box; transform-origin: center; animation: lvlRipple 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
     .lvl-ripple-2 { transform-box: fill-box; transform-origin: center; animation: lvlRipple 950ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both; }
-    .lvl-unlock-ripple { transform-box: fill-box; transform-origin: center; animation: lvlRipple 900ms cubic-bezier(0.16, 1, 0.3, 1) 520ms both; }
+    .lvl-unlock-ripple { transform-box: fill-box; transform-origin: center; animation: lvlRipple 900ms cubic-bezier(0.16, 1, 0.3, 1) 2820ms both; }
     .lvl-pop { transform-box: fill-box; transform-origin: center; animation: lvlCardPop 520ms cubic-bezier(0.22, 1, 0.36, 1); }
     .lvl-pip { transform-box: fill-box; transform-origin: center; animation: lvlPipIgnite 560ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both; }
     .lvl-num-out { transform-box: fill-box; transform-origin: center; animation: lvlNumOut 320ms cubic-bezier(0.4, 0, 0.2, 1) 60ms forwards; }
     .lvl-num-in { transform-box: fill-box; transform-origin: center; animation: lvlNumIn 420ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both; }
     .lvl-glow { animation: lvlGlowSurge 1300ms ease-out forwards; }
     .lvl-badge { transform-box: fill-box; transform-origin: center; animation: lvlBadgeFloat 2400ms linear forwards; }
-    .lvl-edge-pulse { fill: none; stroke-linecap: round; animation: edgePulseTravel 560ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both; pointer-events: none; }
+    .lvl-edge-pulse { fill: none; stroke-linecap: round; animation: edgePulseTravel 560ms cubic-bezier(0.22, 1, 0.36, 1) 2400ms both; pointer-events: none; }
     #dag-wrap {
       max-height: 330px;
       scrollbar-width: thin;
@@ -153,7 +154,8 @@
   </style>
 </head>
 <body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
-  <div id="graph-shell" class="min-w-0">
+  <div id="graph-shell" class="relative min-w-0">
+    <div id="lvl-pill-host" class="pointer-events-none absolute inset-0 z-30 overflow-visible"></div>
 
     <!-- Top Bar: Course Title + Progress Readout, and Branch Filter Pills (Right-click anywhere for Advanced Display) -->
     <div id="top-bar" class="relative z-10 pt-1.5 pb-2 border-b border-[var(--card-border)] space-y-2 text-xs">
@@ -330,6 +332,8 @@
 
     function buildGraph() {
       svg.innerHTML = '';
+      const pillHost = document.getElementById('lvl-pill-host');
+      if (pillHost) pillHost.innerHTML = '';
       edgeElements = [];
       nodeElements = {};
 
@@ -520,6 +524,7 @@
       const overlayGroup = el('g', { 'pointer-events': 'none' });
       svg.appendChild(overlayGroup);
 
+      const unlockArrivalMs = {};
       if (LEVEL_UP && LEVEL_UP.unlocked.size) {
         edgeElements.forEach(e => {
           if (e.isExtraFire || e.isTransitive) return;
@@ -527,19 +532,26 @@
             const col = (BRANCH_MAP[byId[e.srcId].branch] || DATA.branches[0]).color;
             const dAttr = e.path.getAttribute('d');
             const len = Math.max(40, Math.round(e.path.getTotalLength ? e.path.getTotalLength() : 90));
-            const dash = 26;
+            const dash = Math.min(44, Math.max(24, Math.round(len * 0.16)));
+            const dur = Math.round(Math.min(960, Math.max(480, 380 + len * 0.9)));
+            const arrival = 2400 + Math.round(dur * 0.78);
+            if (!unlockArrivalMs[e.dstId] || arrival < unlockArrivalMs[e.dstId]) {
+              unlockArrivalMs[e.dstId] = arrival;
+            }
             const glowP = el('path', {
               d: dAttr, stroke: col, 'stroke-width': '6', filter: 'url(#focus-blur)',
               'stroke-dasharray': `${dash} ${len + dash * 2}`, class: 'lvl-edge-pulse',
             });
             glowP.style.setProperty('--p-start', String(dash));
             glowP.style.setProperty('--p-end', String(-len));
+            glowP.style.animationDuration = `${dur}ms`;
             const coreP = el('path', {
               d: dAttr, stroke: '#ffffff', 'stroke-width': '2.2',
               'stroke-dasharray': `${dash} ${len + dash * 2}`, class: 'lvl-edge-pulse',
             });
             coreP.style.setProperty('--p-start', String(dash));
             coreP.style.setProperty('--p-end', String(-len));
+            coreP.style.animationDuration = `${dur}ms`;
             overlayGroup.appendChild(glowP);
             overlayGroup.appendChild(coreP);
           }
@@ -575,10 +587,12 @@
             fill: 'none', stroke: bColor, class: 'lvl-ripple-2', 'pointer-events': 'none',
           }));
         } else if (isUnlockedNow) {
-          body.appendChild(el('rect', {
+          const uRipple = el('rect', {
             x: -1, y: -1, width: NODE_W + 2, height: NODE_H + 2, rx: 9,
             fill: 'none', stroke: bColor, class: 'lvl-unlock-ripple', 'pointer-events': 'none',
-          }));
+          });
+          if (unlockArrivalMs[n.id]) uRipple.style.animationDelay = `${unlockArrivalMs[n.id]}ms`;
+          body.appendChild(uRipple);
         }
 
         if (n.focus) {
@@ -667,25 +681,30 @@
           body.appendChild(el('rect', pipAttrs));
         }
 
-        if (isLevelUp) {
-          const pillW = 78;
-          const pillX = (NODE_W - pillW) / 2;
-          const badgeG = el('g', { class: 'lvl-badge', 'pointer-events': 'none' });
-          badgeG.appendChild(el('rect', {
-            x: pillX, y: -16, width: pillW, height: 20, rx: 10,
-            fill: bColor, filter: 'url(#pill-blur)', opacity: '0.5',
-          }));
-          badgeG.appendChild(el('rect', {
-            x: pillX, y: -16, width: pillW, height: 20, rx: 10,
-            fill: bColor,
-          }));
-          badgeG.appendChild(el('text', {
-            x: NODE_W / 2, y: -2, 'text-anchor': 'middle', 'font-size': '12',
-            'font-weight': '700', 'font-style': 'italic', 'letter-spacing': '0.02em',
-            fill: '#ffffff',
-          }, 'Level Up!'));
-          overlayGroup.appendChild(el('g', { transform: `translate(${x}, ${y})` }));
-          overlayGroup.lastChild.appendChild(badgeG);
+        if (isLevelUp && pillHost) {
+          const spawnPill = () => {
+            const shellEl = document.getElementById('graph-shell');
+            const shellBox = shellEl.getBoundingClientRect();
+            const cBox = cardRect.getBoundingClientRect();
+            if (!cBox.width) return;
+            const sc = cBox.width / NODE_W;
+            const pillW = 78 * sc;
+            const pillH = 20 * sc;
+            const pill = document.createElement('div');
+            pill.className = 'lvl-badge absolute flex items-center justify-center rounded-full font-bold italic tracking-[0.02em] text-white select-none';
+            pill.style.width = `${pillW}px`;
+            pill.style.height = `${pillH}px`;
+            pill.style.fontSize = `${Math.max(10, 12 * sc)}px`;
+            pill.style.lineHeight = '1';
+            pill.style.left = `${(cBox.left - shellBox.left) + cBox.width / 2 - pillW / 2}px`;
+            pill.style.top = `${(cBox.top - shellBox.top) - 16 * sc}px`;
+            pill.style.background = bColor;
+            pill.style.boxShadow = `0 0 10px 1px color-mix(in srgb, ${bColor} 52%, transparent)`;
+            pill.textContent = 'Level Up!';
+            pillHost.innerHTML = '';
+            pillHost.appendChild(pill);
+          };
+          requestAnimationFrame(spawnPill);
         }
 
         g.addEventListener('mouseenter', () => { hoverId = n.id; renderVisualState(); });
@@ -985,8 +1004,16 @@
 
     svg.addEventListener('mouseleave', () => { hoverId = null; renderVisualState(); });
     svg.addEventListener('click', () => { pinnedId = DATA.default_pin; customPinned = false; renderVisualState(); });
+    function rebuildGraph() {
+      svg.classList.add('no-trans');
+      buildGraph();
+      renderVisualState();
+      svg.getBoundingClientRect();
+      svg.classList.remove('no-trans');
+    }
+
     document.getElementById('insp-badge').addEventListener('click', () => {
-      if (LEVEL_UP) { buildGraph(); renderVisualState(); }
+      if (LEVEL_UP) rebuildGraph();
     });
 
     const topBarEl = document.getElementById('top-bar');
@@ -1025,8 +1052,7 @@
     }
 
     buildBranchFilters();
-    buildGraph();
-    renderVisualState();
+    rebuildGraph();
     requestAnimationFrame(updateScrollChrome);
   </script>
 </body>
