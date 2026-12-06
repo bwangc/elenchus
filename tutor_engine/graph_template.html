@@ -66,14 +66,22 @@
       100% { transform: scale(1.18, 1.32); opacity: 0; stroke-width: 0.5; }
     }
     @keyframes lvlCardPop {
-      0% { transform: scale(1); }
-      34% { transform: scale(1.055); }
-      100% { transform: scale(1); }
+      0% { transform: translateY(0) scale(1); }
+      32% { transform: translateY(-5px) scale(1.045); }
+      100% { transform: translateY(0) scale(1); }
     }
     @keyframes lvlPipIgnite {
       0% { opacity: 0.15; transform: scaleY(0.4); }
       45% { opacity: 1; transform: scaleY(2.2); }
       100% { opacity: 1; transform: scaleY(1); }
+    }
+    @keyframes lvlNumOut {
+      0% { opacity: 1; transform: translateY(0); }
+      100% { opacity: 0; transform: translateY(-7px); }
+    }
+    @keyframes lvlNumIn {
+      0% { opacity: 0; transform: translateY(7px); }
+      100% { opacity: 1; transform: translateY(0); }
     }
     @keyframes lvlGlowSurge {
       0% { opacity: 0.98; }
@@ -81,19 +89,27 @@
       100% { opacity: var(--end-glow, 0.36); }
     }
     @keyframes lvlBadgeFloat {
-      0% { opacity: 0; transform: translateY(4px) scale(0.86); }
-      14% { opacity: 1; transform: translateY(-7px) scale(1.04); }
-      26% { opacity: 1; transform: translateY(-9px) scale(1); }
-      78% { opacity: 1; transform: translateY(-10px) scale(1); }
-      100% { opacity: 0; transform: translateY(-14px) scale(0.96); }
+      0% { opacity: 0; transform: translateY(4px) scale(0.88); animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+      22% { opacity: 1; transform: translateY(-9px) scale(1); animation-timing-function: linear; }
+      78% { opacity: 1; transform: translateY(-11px) scale(1); animation-timing-function: cubic-bezier(0.7, 0, 0.84, 0); }
+      100% { opacity: 0; transform: translateY(-24px) scale(0.88); }
+    }
+    @keyframes edgePulseTravel {
+      0% { stroke-dashoffset: var(--p-start); opacity: 0; }
+      15% { opacity: 1; }
+      82% { opacity: 1; }
+      100% { stroke-dashoffset: var(--p-end); opacity: 0; }
     }
     .lvl-ripple { transform-box: fill-box; transform-origin: center; animation: lvlRipple 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
     .lvl-ripple-2 { transform-box: fill-box; transform-origin: center; animation: lvlRipple 950ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both; }
-    .lvl-unlock-ripple { transform-box: fill-box; transform-origin: center; animation: lvlRipple 900ms cubic-bezier(0.16, 1, 0.3, 1) 360ms both; }
+    .lvl-unlock-ripple { transform-box: fill-box; transform-origin: center; animation: lvlRipple 900ms cubic-bezier(0.16, 1, 0.3, 1) 520ms both; }
     .lvl-pop { transform-box: fill-box; transform-origin: center; animation: lvlCardPop 520ms cubic-bezier(0.22, 1, 0.36, 1); }
     .lvl-pip { transform-box: fill-box; transform-origin: center; animation: lvlPipIgnite 560ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both; }
+    .lvl-num-out { transform-box: fill-box; transform-origin: center; animation: lvlNumOut 320ms cubic-bezier(0.4, 0, 0.2, 1) 60ms forwards; }
+    .lvl-num-in { transform-box: fill-box; transform-origin: center; animation: lvlNumIn 420ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both; }
     .lvl-glow { animation: lvlGlowSurge 1300ms ease-out forwards; }
-    .lvl-badge { transform-box: fill-box; transform-origin: center; animation: lvlBadgeFloat 2400ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    .lvl-badge { transform-box: fill-box; transform-origin: center; animation: lvlBadgeFloat 2400ms linear forwards; }
+    .lvl-edge-pulse { fill: none; stroke-linecap: round; animation: edgePulseTravel 560ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both; pointer-events: none; }
     #dag-wrap {
       max-height: 330px;
       scrollbar-width: thin;
@@ -504,6 +520,32 @@
       const overlayGroup = el('g', { 'pointer-events': 'none' });
       svg.appendChild(overlayGroup);
 
+      if (LEVEL_UP && LEVEL_UP.unlocked.size) {
+        edgeElements.forEach(e => {
+          if (e.isExtraFire || e.isTransitive) return;
+          if (e.srcId === LEVEL_UP.id && LEVEL_UP.unlocked.has(e.dstId)) {
+            const col = (BRANCH_MAP[byId[e.srcId].branch] || DATA.branches[0]).color;
+            const dAttr = e.path.getAttribute('d');
+            const len = Math.max(40, Math.round(e.path.getTotalLength ? e.path.getTotalLength() : 90));
+            const dash = 26;
+            const glowP = el('path', {
+              d: dAttr, stroke: col, 'stroke-width': '6', filter: 'url(#focus-blur)',
+              'stroke-dasharray': `${dash} ${len + dash * 2}`, class: 'lvl-edge-pulse',
+            });
+            glowP.style.setProperty('--p-start', String(dash));
+            glowP.style.setProperty('--p-end', String(-len));
+            const coreP = el('path', {
+              d: dAttr, stroke: '#ffffff', 'stroke-width': '2.2',
+              'stroke-dasharray': `${dash} ${len + dash * 2}`, class: 'lvl-edge-pulse',
+            });
+            coreP.style.setProperty('--p-start', String(dash));
+            coreP.style.setProperty('--p-end', String(-len));
+            overlayGroup.appendChild(glowP);
+            overlayGroup.appendChild(coreP);
+          }
+        });
+      }
+
       NODES.forEach(n => {
         const x = COL_X[n.col];
         const y = ROW_Y(n.row);
@@ -578,10 +620,22 @@
         });
 
         const lvlColor = (n.level > 0 || n.focus) ? bColor : 'var(--muted-foreground)';
-        body.appendChild(el('text', {
-          x: NODE_W - 7, y: 18, 'text-anchor': 'end', 'font-size': '12.5',
-          'font-weight': '600', fill: lvlColor,
-        }, `${n.level}/5`));
+        if (isLevelUp) {
+          const fromColor = (LEVEL_UP.from > 0 || n.focus) ? bColor : 'var(--muted-foreground)';
+          body.appendChild(el('text', {
+            x: NODE_W - 7, y: 18, 'text-anchor': 'end', 'font-size': '12.5',
+            'font-weight': '600', fill: fromColor, class: 'lvl-num-out',
+          }, `${LEVEL_UP.from}/5`));
+          body.appendChild(el('text', {
+            x: NODE_W - 7, y: 18, 'text-anchor': 'end', 'font-size': '12.5',
+            'font-weight': '600', fill: lvlColor, class: 'lvl-num-in',
+          }, `${n.level}/5`));
+        } else {
+          body.appendChild(el('text', {
+            x: NODE_W - 7, y: 18, 'text-anchor': 'end', 'font-size': '12.5',
+            'font-weight': '600', fill: lvlColor,
+          }, `${n.level}/5`));
+        }
 
         let advTag = null;
         if (n.penalty > 0 || n.credit > 0) {
