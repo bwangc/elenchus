@@ -205,6 +205,52 @@ def build_graph_structure(session: Session) -> dict[str, Any]:
         comp_ids.sort(key=lambda sid: order_index[sid])
         components.append([by_id[sid] for sid in comp_ids])
 
+    # Compute transitive reduction of prereqs for row-layout barycenters so redundant
+    # skip-edges don't pull single-node columns off-center (full prereqs are preserved in JSON).
+    ancestors_of: dict[str, set[str]] = {}
+
+    def _ancestors(sid: str) -> set[str]:
+        if sid in ancestors_of:
+            return ancestors_of[sid]
+        seen: set[str] = set()
+        stack = [p for p in by_id[sid].prereqs if p in by_id]
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            stack.extend(p for p in by_id[cur].prereqs if p in by_id)
+        ancestors_of[sid] = seen
+        return seen
+
+    direct_prereqs: dict[str, list[str]] = {}
+    all_children: dict[str, list[str]] = {s.id: [] for s in session.subskills}
+    for sub in session.subskills:
+        valid_p = [p for p in sub.prereqs if p in by_id]
+        for p in valid_p:
+            all_children[p].append(sub.id)
+        direct_prereqs[sub.id] = [
+            p for p in valid_p if not any(p in _ancestors(other) for other in valid_p if other != p)
+        ]
+
+    # Same-branch slack tightening (branched courses only): if a non-root node in a later branch
+    # sits multiple columns left of its earliest consumer(s) and all of those earliest consumers
+    # belong to its own branch, slide it right to sit directly before them so branches stay
+    # visually grouped without pulling earlier branches into later columns.
+    if len(branch_ids) > 1:
+        first_branch = branch_ids[0]
+        for sub in sorted(session.subskills, key=lambda x: -global_col_of.get(x.id, 0)):
+            ch = all_children[sub.id]
+            if not ch or not sub.branch:
+                continue
+            if not sub.prereqs and sub.branch == first_branch:
+                continue
+            cur_col = global_col_of.get(sub.id, 0)
+            min_ch_col = min(global_col_of[c] for c in ch)
+            earliest_ch = [c for c in ch if global_col_of[c] == min_ch_col]
+            if all(by_id[c].branch == sub.branch for c in earliest_ch) and min_ch_col > cur_col + 1:
+                global_col_of[sub.id] = min_ch_col - 1
+
     row_of: dict[str, float] = {}
     col_of: dict[str, int] = {}
     row_offset = 0.0
@@ -221,12 +267,12 @@ def build_graph_structure(session: Session) -> dict[str, Any]:
 
         for col_idx in sorted(comp_layers.keys()):
             layer = comp_layers[col_idx]
-            has_parents = any(any(p in local_row for p in sub.prereqs) for sub in layer)
+            has_parents = any(any(p in local_row for p in direct_prereqs[sub.id]) for sub in layer)
             if not has_parents:
                 ordered = list(layer)
             else:
                 def _bary(sub: Subskill) -> tuple[float, int]:
-                    parent_rows = [local_row[p] for p in sub.prereqs if p in local_row]
+                    parent_rows = [local_row[p] for p in direct_prereqs[sub.id] if p in local_row]
                     avg = sum(parent_rows) / len(parent_rows) if parent_rows else comp_max_row / 2.0
                     return (avg, layer.index(sub))
 
@@ -235,14 +281,20 @@ def build_graph_structure(session: Session) -> dict[str, Any]:
             n = len(ordered)
             if n == 1:
                 only = ordered[0]
-                parent_rows = [local_row[p] for p in only.prereqs if p in local_row]
-                rows = [
-                    round(sum(parent_rows) / len(parent_rows), 2)
-                    if parent_rows
-                    else round(comp_max_row / 2.0, 2)
-                ]
+                parent_rows = [local_row[p] for p in direct_prereqs[only.id] if p in local_row]
+                if not parent_rows:
+                    row_val = round(comp_max_row / 2.0, 2)
+                elif len(parent_rows) == 1:
+                    row_val = parent_rows[0]
+                else:
+                    mid = (min(parent_rows) + max(parent_rows)) / 2.0
+                    row_val = round(mid * 2.0) / 2.0
+                rows = [row_val]
             elif n == comp_max_layer:
                 rows = [float(i) for i in range(n)]
+            elif comp_max_layer - n == 1:
+                # Centered half-integer rails (e.g. 0.5/1.5 in 3-row, 0.5/1.5/2.5 in 4-row)
+                rows = [i + 0.5 for i in range(n)]
             elif comp_max_layer / n <= 2.0:
                 # Airy, balanced constellation spread across this component's height
                 rows = [round((i + 0.5) * comp_max_layer / n - 0.5, 2) for i in range(n)]
@@ -250,9 +302,9 @@ def build_graph_structure(session: Session) -> dict[str, Any]:
                 # Cap sibling spread in unusually tall single components via PAV near parent barycenters
                 desired = [
                     (
-                        sum(local_row[p] for p in sub.prereqs if p in local_row)
-                        / sum(1 for p in sub.prereqs if p in local_row)
-                        if any(p in local_row for p in sub.prereqs)
+                        sum(local_row[p] for p in direct_prereqs[sub.id] if p in local_row)
+                        / sum(1 for p in direct_prereqs[sub.id] if p in local_row)
+                        if any(p in local_row for p in direct_prereqs[sub.id])
                         else round((i + 0.5) * comp_max_layer / n - 0.5, 2)
                     )
                     for i, sub in enumerate(ordered)

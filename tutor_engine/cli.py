@@ -184,10 +184,10 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     )
     if args.link:
         print(f"Linked graph artifact -> {session.graph_artifact}")
-    if not session.branches and len(session.subskills) >= 7:
+    if not session.branches and len(session.subskills) >= 10:
         print(
-            "Tip: 7+ flat subskills — consider splitting into a 2-level branch tree (--branch, "
-            "3-5 subskills per branch) if they span foundational + advanced tiers."
+            "Tip: 10+ flat subskills — consider consolidating overlapping nodes into --facet items, "
+            "or splitting into a 2-level --branch tree if the topic genuinely spans broad domains/tiers."
         )
     print("")
     _print_next_action(session)
@@ -367,6 +367,10 @@ def _cmd_diagnostic_q(args: argparse.Namespace, store: SessionStore) -> int:
         print(f"Logged misconception {mc.id} on '{mc.subskill_id}': {mc.description}")
     plan = next_action(session)
     print(f"NEXT: {plan['recommendation']}")
+    if plan.get("discipline_pulse"):
+        print("DISCIPLINE PULSE (anti-drift):")
+        for line in plan["discipline_pulse"]:
+            print(f"  ! {line}")
     return 0
 
 
@@ -699,6 +703,10 @@ def _cmd_final_start(args: argparse.Namespace, store: SessionStore) -> int:
     print(render_skill_map(session))
     plan = next_action(session)
     print(f"NEXT: {plan['recommendation']}")
+    if plan.get("discipline_pulse"):
+        print("DISCIPLINE PULSE (anti-drift):")
+        for line in plan["discipline_pulse"]:
+            print(f"  ! {line}")
     return 0
 
 

@@ -1355,13 +1355,23 @@ def weakest_areas(session: Session) -> list[dict[str, Any]]:
 
 
 def discipline_pulse(session: Session) -> Optional[list[str]]:
-    """Periodic anti-drift reminder injected every 3 turns (and on first teaching turn) distilling SKILL.md."""
+    """Periodic anti-drift reminder injected on phase entry and every 3 turns/probes distilling SKILL.md."""
+    if session.phase == "diagnostic":
+        active_ids = {s.id for s in session.active_subskills()}
+        done = sum(1 for d in session.diagnostic_log if d.get("subskill_id") in active_ids)
+        if done == 0 or done % 3 == 0:
+            return [
+                "DIAGNOSTIC ONLY: Do not teach, hint, or explain anything until placement is done.",
+                "ONE QUESTION: Ask one question at a time (don't bundle two separate tasks with 'and'); end immediately after '?'.",
+                "STRICT GRADING: Vague or partial = 'partial', never 'pass'; never credit unexpressed insight.",
+            ]
+        return None
     if session.phase not in ("teaching", "final_assessment"):
         return None
     if len(session.checks) == 0 or (session.turn > 0 and session.turn % 3 == 0):
         return [
             "SOCRATIC METHOD: teach primarily by asking questions that force the user to reason, predict, and explain — not by lecturing.",
-            "ONE QUESTION: Ask one question at a time; end immediately after '?'.",
+            "ONE QUESTION: Ask one question at a time (don't bundle two separate tasks with 'and'); end immediately after '?'.",
             "ON A MISS: Narrow with a sharper question instead of giving the answer; explain briefly only after 2-3 misses or for underivable material, then re-test fresh.",
             "STRICT GRADING: Vague or partial = 'partial', never 'pass'; never credit unexpressed insight.",
             "EARN LEVELS: Judge holistic competence, don't flatter, and occasionally play devil's advocate on right answers.",
@@ -1402,6 +1412,7 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
                 "suggested_subskill_id": diag_pick["subskill_id"] if diag_pick else None,
                 "diagnostic_graph": diag_pick,
                 "external_prereqs": list(session.external_prereqs),
+                "discipline_pulse": discipline_pulse(session),
                 "recommendation": (
                     f"Ask diagnostic question #{done + 1} (difficulty: {next_band}) without teaching.{pick_note}"
                     f"{conflict_note} Stop immediately after the question.{ext_note}"
@@ -1414,6 +1425,7 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
             "suggested_subskill_id": diag_pick["subskill_id"] if diag_pick else None,
             "diagnostic_graph": diag_pick,
             "external_prereqs": list(session.external_prereqs),
+            "discipline_pulse": discipline_pulse(session),
             "recommendation": (
                 f"{done} diagnostic questions logged. Either ask 1 more probe (up to 5 total){pick_note}"
                 f"{conflict_note} or run 'place' to assign initial 0-5 levels and display the initial ASCII skill map.{ext_note}"

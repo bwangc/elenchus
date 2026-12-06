@@ -415,6 +415,19 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(select_default_focus(s), "s2")
 
     def test_periodic_discipline_pulse_and_holistic_pre_promote_audit(self) -> None:
+        # Diagnostic phase: fires immediately at 0 probes (right after init), silent on 1-2, fires again at 3
+        s_diag = make_session(target_level=4)
+        diag_pulse = next_action(s_diag)["discipline_pulse"]
+        self.assertIsNotNone(diag_pulse)
+        self.assertTrue(any("DIAGNOSTIC ONLY" in line for line in diag_pulse))
+        self.assertTrue(any("ONE QUESTION" in line for line in diag_pulse))
+        record_diagnostic_question(s_diag, "s1", "pass", "solid", "easy")
+        self.assertIsNone(next_action(s_diag)["discipline_pulse"])
+        record_diagnostic_question(s_diag, "s2", "partial", "mixed", "medium")
+        self.assertIsNone(next_action(s_diag)["discipline_pulse"])
+        record_diagnostic_question(s_diag, "s3", "fail", "missed", "hard")
+        self.assertIsNotNone(next_action(s_diag)["discipline_pulse"])
+
         s = make_session(target_level=4)
         apply_diagnostic_placement(s, {"s1": 2, "s2": 4, "s3": 4}, focus_id="s1")
 

@@ -144,7 +144,7 @@
       <div class="flex items-center justify-between gap-2 min-w-0">
         <span id="course-title" class="text-[13px] font-semibold text-[var(--foreground)] truncate"></span>
         <div class="flex items-center gap-2.5 shrink-0 font-medium tabular-nums text-[var(--muted-foreground)]">
-          <span id="adv-indicator" class="hidden px-1.5 py-0.5 rounded border border-[var(--qt-amber)] bg-[var(--card)] text-[var(--qt-amber)] italic font-bold" style="box-shadow:0 0 5px color-mix(in srgb,var(--qt-amber) 50%,transparent)">FIRe</span>
+          <span id="adv-indicator" class="hidden px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] italic font-bold">FIRe</span>
           <span id="overall-readout"></span>
         </div>
       </div>
@@ -231,7 +231,7 @@
 
     const NODE_W = 128;
     const NODE_H = 58;
-    const COL_GAP = 18;
+    const COL_GAP = 24;
     const PAD_X = 14;
     const ROW_STEP = 74;
     const TOP_PAD = 20;
@@ -264,6 +264,7 @@
 
     let edgeElements = [];
     let nodeElements = {};
+    let edgesGroup = null;
     let extraEdgesGroup = null;
     let activeExtraGroup = null;
 
@@ -329,59 +330,139 @@
       const cardClip = el('clipPath', { id: 'card-clip' });
       cardClip.appendChild(el('rect', { x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 8 }));
       defs.appendChild(cardClip);
+
+      // Theme-safe SVG knockout mask: punches a crisp 4px bridge-under gap around every card
+      // while keeping tight left/right port notches open so true connections touch card borders cleanly.
+      const edgeMask = el('mask', {
+        id: 'edge-under-mask', maskUnits: 'userSpaceOnUse',
+        x: 0, y: 0, width: FULL_SVG_W, height: FULL_SVG_H,
+      });
+      edgeMask.appendChild(el('rect', { x: 0, y: 0, width: FULL_SVG_W, height: FULL_SVG_H, fill: '#ffffff' }));
+      NODES.forEach(n => {
+        const nx = COL_X[n.col];
+        const ny = ROW_Y(n.row);
+        const portY = ny + NODE_H / 2;
+        edgeMask.appendChild(el('rect', {
+          x: nx - 4, y: ny - 4, width: NODE_W + 8, height: NODE_H + 8, rx: 11, fill: '#000000',
+        }));
+        edgeMask.appendChild(el('rect', {
+          x: nx - 5, y: portY - 4, width: 6, height: 8, fill: '#ffffff',
+        }));
+        edgeMask.appendChild(el('rect', {
+          x: nx + NODE_W - 1, y: portY - 4, width: 6, height: 8, fill: '#ffffff',
+        }));
+      });
+      defs.appendChild(edgeMask);
       svg.appendChild(defs);
 
-      const edgesGroup = el('g');
+      edgesGroup = el('g', { mask: 'url(#edge-under-mask)' });
       svg.appendChild(edgesGroup);
+
+      function routeEdge(src, target) {
+        const x1 = COL_X[src.col] + NODE_W;
+        const y1 = ROW_Y(src.row) + NODE_H / 2;
+        const x2 = COL_X[target.col];
+        const y2 = ROW_Y(target.row) + NODE_H / 2;
+
+        // Guard rare same/reverse-column extra FIRe links cleanly
+        if (target.col <= src.col) {
+          const midX = (x1 + x2) / 2;
+          const arcY = Math.max(10, Math.min(y1, y2) - 42);
+          return {
+            d: `M ${x1} ${y1} Q ${midX} ${arcY}, ${x2} ${y2}`,
+            mx: midX,
+            my: 0.25 * y1 + 0.5 * arcY + 0.25 * y2,
+            passesBehind: false,
+          };
+        }
+
+        const interNodes = NODES.filter(m => m.col > src.col && m.col < target.col);
+        const dx = (x2 - x1) * 0.5;
+        let c1x = x1 + dx, c1y = y1, c2x = x2 - dx, c2y = y2;
+
+        // Only bow gently if collinear (y1 == y2) and an intermediate card sits dead-center on the line
+        if (Math.abs(y1 - y2) < 2 && interNodes.some(m => y1 >= ROW_Y(m.row) - 4 && y1 <= ROW_Y(m.row) + NODE_H + 4)) {
+          const dir = src.row <= maxRowVal / 2 ? -1 : 1;
+          const bowY = Math.max(12, Math.min(FULL_SVG_H - 12, y1 + dir * 36));
+          c1y = bowY;
+          c2y = bowY;
+        }
+
+        const d = `M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`;
+
+        const cubicPt = t => {
+          const u = 1 - t;
+          return [
+            u * u * u * x1 + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * x2,
+            u * u * u * y1 + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * y2,
+          ];
+        };
+        const otherNodes = NODES.filter(m => m.id !== src.id && m.id !== target.id);
+        let passesBehind = false;
+        if (otherNodes.length) {
+          for (let i = 1; i < 20; i++) {
+            const [px, py] = cubicPt(i / 20);
+            if (otherNodes.some(m =>
+              px >= COL_X[m.col] - 3 && px <= COL_X[m.col] + NODE_W + 3 &&
+              py >= ROW_Y(m.row) - 3 && py <= ROW_Y(m.row) + NODE_H + 3
+            )) {
+              passesBehind = true;
+              break;
+            }
+          }
+        }
+        const badgeOccluded = (px, py) => otherNodes.some(m =>
+          px + 18 >= COL_X[m.col] && px - 18 <= COL_X[m.col] + NODE_W &&
+          py + 9 >= ROW_Y(m.row) && py - 9 <= ROW_Y(m.row) + NODE_H
+        );
+
+        let [mx, my] = cubicPt(0.5);
+        if (otherNodes.length && badgeOccluded(mx, my)) {
+          for (const t of [0.35, 0.65, 0.25, 0.75, 0.18, 0.82]) {
+            const [cx, cy] = cubicPt(t);
+            if (!badgeOccluded(cx, cy)) { mx = cx; my = cy; break; }
+          }
+        }
+        return { d, mx, my, passesBehind };
+      }
 
       NODES.forEach(target => {
         target.prereqs.forEach(pid => {
           const src = byId[pid];
           if (!src) return;
-          const x1 = COL_X[src.col] + NODE_W;
-          const y1 = ROW_Y(src.row) + NODE_H / 2;
-          const x2 = COL_X[target.col];
-          const y2 = ROW_Y(target.row) + NODE_H / 2;
-
-          let d;
-          if (target.col - src.col > 2) {
-            const bottomY = FULL_SVG_H - 6;
-            d = `M ${x1} ${y1 + 14} C ${x1 + 110} ${bottomY}, ${x2 - 140} ${bottomY}, ${x2} ${y2 + 10}`;
-          } else {
-            const dx = (x2 - x1) * 0.5;
-            d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-          }
+          const isTransitive = target.prereqs.some(other => other !== pid && getAncestors(other).has(pid));
+          const { d, mx, my, passesBehind } = routeEdge(src, target);
 
           const explicitW = target.encompasses[pid];
           const isNonDefaultFire = explicitW !== undefined && Math.abs(explicitW - 0.5) > 0.001;
           const isHighFire = explicitW !== undefined && explicitW >= 0.7;
           const isZeroFire = explicitW !== undefined && explicitW === 0;
-          const path = el('path', { d, class: 'edge-path' });
+          const pathAttrs = { d, class: 'edge-path' };
+          if (isTransitive) pathAttrs['stroke-dasharray'] = '4 3';
+          const path = el('path', pathAttrs);
           edgesGroup.appendChild(path);
 
           let badge = null;
           if (isNonDefaultFire) {
-            const mx = (x1 + x2) / 2;
-            const my = (y1 + y2) / 2 - 8;
-            const col = isHighFire ? 'var(--qt-amber)' : 'var(--muted-foreground)';
+            const col = 'var(--muted-foreground)';
             const label = isZeroFire ? '0' : (explicitW >= 1 ? '1.0' : explicitW.toFixed(2).replace(/^0/, '').replace(/0$/, ''));
             badge = el('g');
             badge.appendChild(el('rect', {
-              x: mx - 17, y: my - 9, width: 34, height: 15, rx: 4,
+              x: mx - 17, y: my - 7.5, width: 34, height: 15, rx: 4,
               fill: 'var(--card)', stroke: col, 'stroke-width': '1',
             }));
             badge.appendChild(el('text', {
-              x: mx, y: my + 2.5, 'text-anchor': 'middle', 'font-size': '12',
+              x: mx, y: my + 4, 'text-anchor': 'middle', 'font-size': '12',
               fill: col, 'font-weight': '600',
             }, label));
             edgesGroup.appendChild(badge);
           }
 
-          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire, isZeroFire, isExtraFire: false });
+          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire, isZeroFire, isExtraFire: false, isTransitive, passesBehind });
         });
       });
 
-      extraEdgesGroup = el('g', { 'pointer-events': 'none' });
+      extraEdgesGroup = el('g', { 'pointer-events': 'none', mask: 'url(#edge-under-mask)' });
       svg.appendChild(extraEdgesGroup);
 
       // Non-direct-prereq FIRe encompassing links (behind nodes, shown in Advanced display)
@@ -390,42 +471,34 @@
           if (target.prereqs.includes(pid) || w <= 0) return;
           const src = byId[pid];
           if (!src) return;
-          const x1 = COL_X[src.col] + NODE_W / 2;
-          const y1 = ROW_Y(src.row);
-          const x2 = COL_X[target.col] + NODE_W / 2;
-          const y2 = ROW_Y(target.row);
-          const midX = (x1 + x2) / 2;
-          const arcY = Math.max(8, Math.min(y1, y2) - 42);
-          const d = `M ${x1} ${y1} Q ${midX} ${arcY}, ${x2} ${y2}`;
+          const { d, mx: bx, my: by, passesBehind } = routeEdge(src, target);
 
           const path = el('path', {
-            d, class: 'edge-path', stroke: 'var(--qt-amber)', 'stroke-width': '1.5',
+            d, class: 'edge-path', stroke: 'var(--muted-foreground)', 'stroke-width': '1.5',
             'stroke-dasharray': '4 3',
           });
           extraEdgesGroup.appendChild(path);
 
-          const bx = midX;
-          const by = 0.25 * y1 + 0.5 * arcY + 0.25 * y2;
           const label = w >= 1 ? '1.0' : w.toFixed(2).replace(/^0/, '').replace(/0$/, '');
           const badge = el('g');
           badge.appendChild(el('rect', {
-            x: bx - 17, y: by - 8, width: 34, height: 15, rx: 4,
-            fill: 'var(--card)', stroke: 'var(--qt-amber)', 'stroke-width': '1.1',
+            x: bx - 17, y: by - 7.5, width: 34, height: 15, rx: 4,
+            fill: 'var(--card)', stroke: 'var(--muted-foreground)', 'stroke-width': '1.1',
           }));
           badge.appendChild(el('text', {
-            x: bx, y: by + 3.5, 'text-anchor': 'middle', 'font-size': '12',
-            fill: 'var(--qt-amber)', 'font-weight': '600',
+            x: bx, y: by + 4, 'text-anchor': 'middle', 'font-size': '12',
+            fill: 'var(--muted-foreground)', 'font-weight': '600',
           }, label));
           extraEdgesGroup.appendChild(badge);
 
-          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire: w >= 0.7, isZeroFire: false, isExtraFire: true });
+          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire: w >= 0.7, isZeroFire: false, isExtraFire: true, passesBehind });
         });
       });
 
       const nodesGroup = el('g');
       svg.appendChild(nodesGroup);
 
-      activeExtraGroup = el('g', { 'pointer-events': 'none' });
+      activeExtraGroup = el('g', { 'pointer-events': 'none', mask: 'url(#edge-under-mask)' });
       svg.appendChild(activeExtraGroup);
 
       const overlayGroup = el('g', { 'pointer-events': 'none' });
@@ -513,7 +586,7 @@
         let advTag = null;
         if (n.penalty > 0 || n.credit > 0) {
           const tagTxt = n.penalty > 0 ? `!${n.penalty.toFixed(1)}` : `+${n.credit.toFixed(1)}`;
-          const tagCol = n.penalty > 0 ? 'var(--qt-coral)' : 'var(--qt-amber)';
+          const tagCol = 'var(--muted-foreground)';
           advTag = el('text', {
             x: NODE_W - 7, y: 34, 'text-anchor': 'end', 'font-size': '12',
             'font-weight': '600', fill: tagCol,
@@ -683,6 +756,12 @@
       else advInd.classList.add('hidden');
 
       const inspecting = Boolean(hoverId || customPinned);
+      const maskVal = inspecting ? '' : 'url(#edge-under-mask)';
+      [edgesGroup, extraEdgesGroup, activeExtraGroup].forEach(grp => {
+        if (!grp) return;
+        if (maskVal) grp.setAttribute('mask', maskVal);
+        else grp.removeAttribute('mask');
+      });
       const extraPeers = new Set();
       if (advancedMode && inspecting && targetId) {
         edgeElements.forEach(e => {
@@ -762,14 +841,29 @@
             parent.appendChild(e.path);
             if (e.badge) parent.appendChild(e.badge);
           }
-          const op = onPeer ? '0.94' : (inspecting ? '0.14' : (branchTouch ? '0.78' : '0.18'));
+          const op = onPeer ? '0.95' : (inspecting ? '0.14' : (branchTouch ? '0.72' : '0.18'));
           e.path.setAttribute('opacity', op);
           if (e.badge) e.badge.style.opacity = onPeer ? '1' : (inspecting ? '0.18' : (branchTouch ? '0.9' : '0.22'));
           return;
         }
 
-        const isAncEdge = targetId && (anc.has(e.srcId) && (anc.has(e.dstId) || e.dstId === targetId));
-        const isDescEdge = targetId && ((e.srcId === targetId || desc.has(e.srcId)) && desc.has(e.dstId));
+        if (e.isTransitive) {
+          const onEndpoint = inspecting && (e.srcId === targetId || e.dstId === targetId);
+          const showPath = onEndpoint || advancedMode;
+          e.path.style.display = showPath ? 'block' : 'none';
+          if (e.badge) e.badge.style.display = (advancedMode && showPath) ? 'block' : 'none';
+          if (!showPath) return;
+          const srcBranch = byId[e.srcId].branch;
+          const srcColor = (BRANCH_MAP[srcBranch] || DATA.branches[0]).color;
+          e.path.setAttribute('stroke', onEndpoint ? srcColor : 'var(--muted-foreground)');
+          e.path.setAttribute('stroke-width', onEndpoint ? '1.8' : '1.35');
+          e.path.setAttribute('opacity', onEndpoint ? '0.88' : (inspecting ? '0.12' : (branchTouch ? '0.50' : '0.14')));
+          if (e.badge) e.badge.style.opacity = onEndpoint ? '1' : (inspecting ? '0.16' : (branchTouch ? '0.85' : '0.16'));
+          return;
+        }
+
+        const isAncEdge = inspecting && targetId && (anc.has(e.srcId) && (anc.has(e.dstId) || e.dstId === targetId));
+        const isDescEdge = inspecting && targetId && ((e.srcId === targetId || desc.has(e.srcId)) && desc.has(e.dstId));
 
         if (e.badge) e.badge.style.display = advancedMode ? 'block' : 'none';
 
@@ -787,13 +881,13 @@
         if (isAncEdge || isDescEdge) {
           e.path.setAttribute('stroke', srcColor);
           e.path.setAttribute('stroke-width', isAncEdge ? '2.1' : '2.0');
-          e.path.setAttribute('opacity', (isAncEdge || branchMatch || inspecting) ? '0.92' : '0.45');
-          if (e.badge) e.badge.style.opacity = (isAncEdge || branchMatch || inspecting) ? '1' : '0.45';
+          e.path.setAttribute('opacity', '0.95');
+          if (e.badge) e.badge.style.opacity = '1';
         } else {
           e.path.setAttribute('stroke', branchMatch ? srcColor : 'var(--muted-foreground)');
-          e.path.setAttribute('stroke-width', branchMatch ? '1.45' : '1.15');
-          e.path.setAttribute('opacity', inspecting ? '0.12' : (branchMatch ? '0.58' : '0.14'));
-          if (e.badge) e.badge.style.opacity = inspecting ? '0.18' : (branchMatch ? '0.85' : '0.18');
+          e.path.setAttribute('stroke-width', branchMatch ? '1.65' : '1.15');
+          e.path.setAttribute('opacity', inspecting ? '0.12' : (branchMatch ? '0.78' : '0.14'));
+          if (e.badge) e.badge.style.opacity = inspecting ? '0.18' : (branchMatch ? '0.88' : '0.18');
         }
       });
 
@@ -809,7 +903,7 @@
     document.getElementById('graph-shell').addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       ctxCheck.textContent = advancedMode ? 'ON' : 'OFF';
-      ctxCheck.style.color = advancedMode ? 'var(--qt-amber)' : 'var(--muted-foreground)';
+      ctxCheck.style.color = advancedMode ? 'var(--foreground)' : 'var(--muted-foreground)';
       ctxMenu.classList.remove('hidden');
       const rect = ctxMenu.getBoundingClientRect();
       const left = Math.min(ev.clientX, Math.max(8, window.innerWidth - rect.width - 8));
