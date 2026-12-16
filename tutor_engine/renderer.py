@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from .models import LEVEL_LABELS, Misconception, Session, Subskill
+from .models import LEVEL_LABELS, CheckRecord, Misconception, Session, Subskill
 from .rules import (
     calibration_stats,
     due_reviews,
@@ -82,6 +82,47 @@ def _status_tag(session: Session, sub: Subskill) -> str:
     return ""
 
 
+def _check_line(check: CheckRecord) -> str:
+    review = " [REVIEW]" if check.is_review else ""
+    facet = f" facet={check.facet}" if check.facet else ""
+    flaw = f" flaw={check.flaw}" if check.flaw else ""
+    note = f" — {check.note}" if check.note else ""
+    return (
+        f"  - t{check.turn} {check.subskill_id} {check.outcome} "
+        f"({check.kind}/{check.recall}{facet}{flaw}){review}{note}"
+    )
+
+
+def render_resume(session: Session) -> str:
+    """Return recent context for the active branch, to accompany the next action."""
+    active = session.active_subskills()
+    ids = {s.id for s in active}
+    branch = f" / {session.branches.get(session.active_branch, session.active_branch)}" if session.active_branch else ""
+    lines = [
+        f"{session.topic}{branch} | turn {session.turn} | target {session.target_level}/5 | {session.difficulty}",
+    ]
+    if session.phase == "diagnostic":
+        lines.append("Skills: " + ", ".join(f"{s.id} ({s.name})" for s in active))
+        probes = [q for q in session.diagnostic_log if q.get("subskill_id") in ids]
+        for q in probes[-5:]:
+            lines.append(f"  - {q['subskill_id']} {q['outcome']} {q.get('difficulty_band', '')} — {q.get('summary', '')}")
+    else:
+        lines.append("Levels: " + ", ".join(f"{s.id}={s.level}" for s in active))
+        if session.phase == "teaching" and session.current_focus in ids:
+            focus = session.get_subskill(session.current_focus)
+            lines.append(f"Focus: {focus.id} | passes since level change: {len(focus.evidence_since_level)}")
+            if focus.covered_facets:
+                lines.append("Covered: " + ", ".join(focus.covered_facets))
+            if focus.just_explained_turn is not None and session.turn - focus.just_explained_turn < 2:
+                lines.append(f"Explained t{focus.just_explained_turn}. Re-test from a fresh angle.")
+        recent = [c for c in session.checks if c.subskill_id in ids][-4:]
+        lines.extend(_check_line(c) for c in recent)
+    for entry in session.overrides:
+        if entry["action"] == "rule" and (not entry.get("subskill_id") or entry["subskill_id"] in ids):
+            lines.append(f"Approved rule ({entry.get('subskill_id', 'course')}): {entry['reason']}")
+    return "\n".join(lines)
+
+
 def render_verbose_status(session: Session) -> str:
     """Mentor-side status view showing evidence progress, open misconceptions, theses, reviews, and calibration."""
     lines = [render_skill_map(session)]
@@ -152,14 +193,7 @@ def render_verbose_status(session: Session) -> str:
     if session.checks:
         recent = session.checks[-8:]
         lines.append(f"\nRecent Checks (last {len(recent)}):")
-        for c in recent:
-            rev = " [REVIEW]" if c.is_review else ""
-            facet = f" facet={c.facet}" if c.facet else ""
-            flaw = f" flaw={c.flaw}" if c.flaw else ""
-            note = f" — {c.note}" if c.note else ""
-            lines.append(
-                f"  - t{c.turn} {c.subskill_id} {c.outcome} ({c.kind}/{c.recall}{facet}{flaw}){rev}{note}"
-            )
+        lines.extend(_check_line(c) for c in recent)
 
     return "\n".join(lines)
 
@@ -293,11 +327,27 @@ def render_learner_profile(
     sessions: list[Session],
     exclude_slugs: set[str] | None = None,
     include_zero: bool = False,
+    brief: bool = False,
 ) -> str:
     """Render a compact mentor-side cross-session learner profile."""
     prof = build_learner_profile(sessions, exclude_slugs=exclude_slugs, include_zero=include_zero)
     if not prof["courses"]:
         return "No prior sessions found."
+
+    if brief:
+        lines = []
+        for course in prof["courses"]:
+            lines.append(f"{course['slug']} — {course['topic']} [{course['phase']}]")
+            if course["strong_skills"]:
+                lines.append("  " + ", ".join(
+                    f"{sk['name']} L{sk['level']}" + (" (stale)" if sk["stale"] else "")
+                    for sk in course["strong_skills"]
+                ))
+            for thesis in course["active_theses"]:
+                lines.append(f"  Thesis ({thesis['subskill_id']}): {thesis['claim']}")
+            for mc in course["open_misconceptions"]:
+                lines.append(f"  Misconception ({mc['subskill_id']}): {mc['description']}")
+        return "\n".join(lines)
 
     lines = [f"Learner Cross-Session Profile ({prof['course_count']} courses):"]
     lines.append("=" * 80)
