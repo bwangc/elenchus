@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from tutor_engine.graph import (
     ancestors,
@@ -795,6 +796,74 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(s.last_promotion["unlocked"], [])
         remove_subskill(s, "s1")
         self.assertIsNone(s.last_promotion)
+
+    def test_embodied_mode_gates_l3_multiday_l4_and_l5_field_reps(self) -> None:
+        local_tz = datetime.now().astimezone().tzinfo
+        day1_noon = datetime(2026, 12, 10, 12, 0, 0, tzinfo=local_tz).astimezone(timezone.utc).isoformat()
+        day1_1pm = datetime(2026, 12, 10, 13, 0, 0, tzinfo=local_tz).astimezone(timezone.utc).isoformat()
+        day1_late = datetime(2026, 12, 10, 23, 50, 0, tzinfo=local_tz).astimezone(timezone.utc).isoformat()
+        day2_early = datetime(2026, 12, 11, 0, 10, 0, tzinfo=local_tz).astimezone(timezone.utc).isoformat()
+        day2_morning = datetime(2026, 12, 11, 8, 30, 0, tzinfo=local_tz).astimezone(timezone.utc).isoformat()
+
+        s = make_session(target_level=5)
+        s.mode = "open"
+        s.embodied = True
+        apply_diagnostic_placement(s, {"s1": 1, "s2": 5, "s3": 5}, focus_id="s1")
+
+        # L1 -> L2: verbal Socratic checks still work normally in embodied mode
+        record_check(s, "s1", outcome="pass", kind="explain", recall="unprompted")
+        record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted")
+        self.assertEqual(promote_subskill(s, "s1", reason="Solid L2 mental model")["new_level"], 2)
+
+        # L2 -> L3: pure verbal checks are blocked; needs >=1 --kind exercise field rep
+        record_check(s, "s1", outcome="pass", kind="explain", recall="unprompted")
+        record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted")
+        with self.assertRaisesRegex(ValueError, "--kind exercise"):
+            promote_subskill(s, "s1", reason="verbal only")
+        plan = next_action(s)
+        self.assertIn("EMBODIED GATE", plan["recommendation"])
+
+        # Caved exercise does not satisfy the L3 field-rep gate
+        record_check(s, "s1", outcome="pass", kind="exercise", recall="unprompted", devil_advocate="caved")
+        with self.assertRaisesRegex(ValueError, "--kind exercise"):
+            promote_subskill(s, "s1", reason="caved exercise")
+
+        # One real field rep unlocks L2 -> L3
+        record_check(s, "s1", outcome="pass", kind="exercise", recall="prompted")
+        self.assertEqual(promote_subskill(s, "s1", reason="Completed and debriefed first real rep")["new_level"], 3)
+
+        # L3 -> L4: 2 unprompted exercises on the SAME local day cannot pass
+        with patch("tutor_engine.assessment.utc_now_iso", return_value=day1_noon):
+            record_check(s, "s1", outcome="pass", kind="exercise", recall="unprompted")
+        with patch("tutor_engine.assessment.utc_now_iso", return_value=day1_1pm):
+            record_check(s, "s1", outcome="pass", kind="exercise", recall="unprompted")
+        with self.assertRaisesRegex(ValueError, "distinct days"):
+            promote_subskill(s, "s1", reason="same-day cram")
+        self.assertIn("different day", next_action(s)["recommendation"])
+
+        # Midnight boundary (23:50 -> 00:10, < 6h apart) also blocked on fresh L3 evidence
+        s.get_subskill("s1").evidence_since_level = []
+        with patch("tutor_engine.assessment.utc_now_iso", return_value=day1_late):
+            record_check(s, "s1", outcome="pass", kind="exercise", recall="unprompted")
+        with patch("tutor_engine.assessment.utc_now_iso", return_value=day2_early):
+            record_check(s, "s1", outcome="pass", kind="exercise", recall="unprompted")
+        with self.assertRaisesRegex(ValueError, "distinct days"):
+            promote_subskill(s, "s1", reason="20-minute midnight boundary")
+
+        # Next morning (08:30, >= 6h later on a distinct local day) unlocks L3 -> L4
+        with patch("tutor_engine.assessment.utc_now_iso", return_value=day2_morning):
+            record_check(s, "s1", outcome="pass", kind="exercise", recall="unprompted")
+        self.assertEqual(promote_subskill(s, "s1", reason="Multi-day unprompted field reps")["new_level"], 4)
+
+        # L4 -> L5: adversarial + teach_back without real-world exercise is blocked in embodied mode
+        record_check(s, "s1", outcome="pass", kind="adversarial", recall="unprompted", devil_advocate="held")
+        record_check(s, "s1", outcome="pass", kind="teach_back", recall="unprompted")
+        with self.assertRaisesRegex(ValueError, "--kind exercise"):
+            promote_subskill(s, "s1", reason="verbal L5 only")
+
+        # Adding an unprompted high-load real-world exercise unlocks L4 -> L5
+        record_check(s, "s1", outcome="pass", kind="exercise", recall="unprompted")
+        self.assertEqual(promote_subskill(s, "s1", reason="High-load field transfer + crucible + teach-back")["new_level"], 5)
 
 
 if __name__ == "__main__":

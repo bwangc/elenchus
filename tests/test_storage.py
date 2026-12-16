@@ -187,3 +187,10 @@ class TestSessionStore(unittest.TestCase):
         result = self.cli("list")
         self.assertIn("damaged session 'demo'", result.stderr)
         self.assertIn("./tutor recover demo", result.stderr)
+
+    def test_non_boolean_embodied_flag_is_rejected_on_load(self) -> None:
+        data = json.loads(self.path.read_bytes())
+        data["embodied"] = "yes"
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Invalid embodied flag"):
+            self.store.load("demo")

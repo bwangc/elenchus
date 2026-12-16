@@ -1,4 +1,4 @@
-# Workspace Instructions — Jane Street Socratic Tutor
+# Workspace Instructions — Elenchus
 
 This workspace implements Jane Street's `socratic-tutor` skill (`.agents/skills/socratic-tutor/SKILL.md`) with a local deterministic state engine (`./tutor`), spaced-review scheduler, and interactive skill graph.
 

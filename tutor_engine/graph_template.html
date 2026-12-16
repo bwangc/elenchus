@@ -316,7 +316,9 @@
 
     let edgeElements = [];
     let nodeElements = {};
+    let directEdgesGroup = null;
     let edgesGroup = null;
+    let directExtraGroup = null;
     let extraEdgesGroup = null;
     let activeExtraGroup = null;
 
@@ -413,6 +415,9 @@
       defs.appendChild(edgeMask);
       svg.appendChild(defs);
 
+      directEdgesGroup = el('g');
+      svg.appendChild(directEdgesGroup);
+
       edgesGroup = el('g', { mask: 'url(#edge-under-mask)' });
       svg.appendChild(edgesGroup);
 
@@ -481,10 +486,12 @@
           const isNonDefaultFire = explicitW !== undefined && Math.abs(explicitW - 0.5) > 0.001;
           const isHighFire = explicitW !== undefined && explicitW >= 0.7;
           const isZeroFire = explicitW !== undefined && explicitW === 0;
+          const isSpanning = target.col !== src.col + 1;
+          const parentGroup = isSpanning ? edgesGroup : directEdgesGroup;
           const pathAttrs = { d, class: 'edge-path' };
           if (isTransitive) pathAttrs['stroke-dasharray'] = '4 3';
           const path = el('path', pathAttrs);
-          edgesGroup.appendChild(path);
+          parentGroup.appendChild(path);
 
           let badge = null;
           if (isNonDefaultFire) {
@@ -499,12 +506,15 @@
               x: mx, y: my + 4, 'text-anchor': 'middle', 'font-size': '12',
               fill: col, 'font-weight': '600',
             }, label));
-            edgesGroup.appendChild(badge);
+            parentGroup.appendChild(badge);
           }
 
-          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire, isZeroFire, isExtraFire: false, isTransitive });
+          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire, isZeroFire, isExtraFire: false, isTransitive, isSpanning });
         });
       });
+
+      directExtraGroup = el('g', { 'pointer-events': 'none' });
+      svg.appendChild(directExtraGroup);
 
       extraEdgesGroup = el('g', { 'pointer-events': 'none', mask: 'url(#edge-under-mask)' });
       svg.appendChild(extraEdgesGroup);
@@ -515,13 +525,15 @@
           if (target.prereqs.includes(pid) || w <= 0) return;
           const src = byId[pid];
           if (!src) return;
+          const isSpanning = target.col !== src.col + 1;
+          const parentGroup = isSpanning ? extraEdgesGroup : directExtraGroup;
           const { d, mx: bx, my: by } = routeEdge(src, target);
 
           const path = el('path', {
             d, class: 'edge-path', stroke: 'var(--muted-foreground)', 'stroke-width': '1.5',
             'stroke-dasharray': '4 3',
           });
-          extraEdgesGroup.appendChild(path);
+          parentGroup.appendChild(path);
 
           const label = w >= 1 ? '1.0' : w.toFixed(2).replace(/^0/, '').replace(/0$/, '');
           const badge = el('g');
@@ -533,9 +545,9 @@
             x: bx, y: by + 4, 'text-anchor': 'middle', 'font-size': '12',
             fill: 'var(--muted-foreground)', 'font-weight': '600',
           }, label));
-          extraEdgesGroup.appendChild(badge);
+          parentGroup.appendChild(badge);
 
-          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire: w >= 0.7, isZeroFire: false, isExtraFire: true });
+          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire: w >= 0.7, isZeroFire: false, isExtraFire: true, isSpanning });
         });
       });
 
@@ -943,7 +955,8 @@
           if (e.badge) e.badge.style.display = advancedMode ? 'block' : 'none';
           if (!advancedMode) return;
           const onPeer = inspecting && (e.srcId === targetId || e.dstId === targetId);
-          const parent = onPeer ? activeExtraGroup : extraEdgesGroup;
+          const restingGroup = e.isSpanning ? extraEdgesGroup : directExtraGroup;
+          const parent = onPeer ? activeExtraGroup : restingGroup;
           if (e.path.parentNode !== parent) {
             parent.appendChild(e.path);
             if (e.badge) parent.appendChild(e.badge);

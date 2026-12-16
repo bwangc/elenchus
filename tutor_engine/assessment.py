@@ -21,6 +21,7 @@ from .models import (
     FinalAssessmentState,
     Session,
     Subskill,
+    parse_utc_iso,
     utc_now_iso,
 )
 from .spaced_review import apply_fire_credit, apply_fire_penalty
@@ -38,9 +39,20 @@ class CheckResult:
     new_phase: str = ""
 
 
+def _has_multiday_span(entries: list[dict[str, Any]], min_days: int = 2, min_hours: float = 6.0) -> bool:
+    """Return True if timestamped evidence spans at least min_days local calendar dates and min_hours."""
+    dts = [dt for e in entries if (dt := parse_utc_iso(e.get("timestamp"))) is not None]
+    if len(dts) < 2:
+        return False
+    distinct_local_days = {dt.astimezone().date() for dt in dts}
+    span_hours = (max(dts) - min(dts)).total_seconds() / 3600.0
+    return len(distinct_local_days) >= min_days and span_hours >= min_hours
+
+
 def missing_promotion_requirements(
     subskill: Subskill,
     mode: str = "exact",
+    embodied: bool = False,
 ) -> list[str]:
     """Return exact unmet requirements to advance subskill by +1 level."""
     if subskill.level >= 5:
@@ -64,17 +76,46 @@ def missing_promotion_requirements(
         else:
             missing.append("at least 1 unprompted recall pass (not immediately after explanation or nudge)")
 
+    if embodied and next_level == 3:
+        has_exercise = any(e.get("kind") == "exercise" for e in valid_ev)
+        if not has_exercise:
+            missing.append("at least 1 real-world field rep (--kind exercise) required for level 3 (embodied mode)")
+
     if next_level == 4:
-        has_applied = any(e.get("kind") in APPLIED_KINDS for e in valid_ev)
-        if not has_applied:
-            if mode == "open":
+        if embodied:
+            unprompted_ex = [
+                e for e in valid_ev if e.get("kind") == "exercise" and e.get("recall") == "unprompted"
+            ]
+            if len(unprompted_ex) < 2:
                 missing.append(
-                    "at least 1 analytical check (explain/apply/steelman/source_critique/synthesis/flaw_find)"
+                    f"{len(unprompted_ex)}/2 unprompted real-world field reps (--kind exercise) "
+                    "required for level 4 (embodied mode)"
                 )
-            else:
-                missing.append("at least 1 applied check (predict/explain/apply/flaw_find/debug/exercise)")
+            elif not _has_multiday_span(unprompted_ex):
+                missing.append(
+                    "field reps (--kind exercise) for level 4 must span >= 2 distinct days (>= 6h apart; "
+                    "cannot cram embodied mastery in one sitting)"
+                )
+        else:
+            has_applied = any(e.get("kind") in APPLIED_KINDS for e in valid_ev)
+            if not has_applied:
+                if mode == "open":
+                    missing.append(
+                        "at least 1 analytical check (explain/apply/steelman/source_critique/synthesis/flaw_find)"
+                    )
+                else:
+                    missing.append("at least 1 applied check (predict/explain/apply/flaw_find/debug/exercise)")
 
     if next_level == 5:
+        if embodied:
+            has_unprompted_ex = any(
+                e.get("kind") == "exercise" and e.get("recall") == "unprompted" for e in valid_ev
+            )
+            if not has_unprompted_ex:
+                missing.append(
+                    "at least 1 unprompted real-world high-load/transfer rep (--kind exercise) "
+                    "required for level 5 (embodied mode)"
+                )
         if mode == "open":
             has_counter = any(
                 e.get("kind") in {"edge_case", "adversarial", "steelman", "source_critique"}
@@ -215,7 +256,7 @@ def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[st
     if sub.level >= 5:
         raise ValueError(f"Subskill '{sub.id}' is already at maximum level 5/5.")
 
-    missing = missing_promotion_requirements(sub, mode=session.mode)
+    missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
     if missing:
         raise ValueError(
             f"Cannot promote '{sub.id}' from {sub.level} -> {sub.level + 1}: "
@@ -460,6 +501,7 @@ def _record_teaching_check(
                 sub.evidence_since_level.append(
                     {
                         "turn": session.turn,
+                        "timestamp": now,
                         "kind": kind,
                         "recall": effective_recall,
                         "devil_advocate": devil_advocate,
@@ -467,7 +509,7 @@ def _record_teaching_check(
                         "is_review": True,
                     }
                 )
-                if not missing_promotion_requirements(sub, mode=session.mode):
+                if not missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied):
                     guidance.extend(_eligibility_guidance(session, sub, via_review=True))
         else:
             # Failed or partial spaced review -> lower level and revisit!
@@ -505,6 +547,7 @@ def _record_teaching_check(
             sub.evidence_since_level.append(
                 {
                     "turn": session.turn,
+                    "timestamp": now,
                     "kind": kind,
                     "recall": effective_recall,
                     "devil_advocate": devil_advocate,
@@ -512,7 +555,7 @@ def _record_teaching_check(
                     "is_review": False,
                 }
             )
-            if sub.level < 5 and not missing_promotion_requirements(sub, mode=session.mode):
+            if sub.level < 5 and not missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied):
                 guidance.extend(_eligibility_guidance(session, sub, via_review=False))
     elif outcome == "partial":
         sub.consecutive_failures += 1
@@ -688,7 +731,7 @@ def record_check(
         old_level=old_level,
         new_level=sub.level,
         guidance=guidance,
-        missing_for_next_level=missing_promotion_requirements(sub, mode=session.mode),
+        missing_for_next_level=missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied),
         phase_changed=phase_changed,
         new_phase=session.phase,
     )

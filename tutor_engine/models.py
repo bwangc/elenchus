@@ -222,6 +222,7 @@ class Session:
     created_at: str
     updated_at: str
     mode: str = "exact"  # exact | open
+    embodied: bool = False  # require real-world --kind exercise reps for L3+ and multi-day spread for L4+
     target_level: int = 4  # 4 = independent (default), 5 = full mastery
     phase: str = "diagnostic"  # diagnostic | teaching | final_assessment | completed
     difficulty: str = "normal"  # easier | normal | harder
@@ -270,6 +271,7 @@ class Session:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "mode": self.mode,
+            "embodied": self.embodied,
             "target_level": self.target_level,
             "phase": self.phase,
             "difficulty": self.difficulty,
@@ -301,6 +303,7 @@ class Session:
             created_at=data["created_at"],
             updated_at=data["updated_at"],
             mode=data.get("mode", "exact"),
+            embodied=data.get("embodied", False),
             target_level=data.get("target_level", 4),
             phase=data.get("phase", "diagnostic"),
             difficulty=data.get("difficulty", "normal"),

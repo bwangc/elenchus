@@ -34,6 +34,8 @@ def _decode_session(data: bytes, slug: str) -> Session:
         raise ValueError(f"Expected session '{slug}', found '{session.slug}'.")
     if session.phase not in VALID_PHASES or session.mode not in VALID_MODES:
         raise ValueError(f"Invalid course phase or mode for '{slug}'.")
+    if not isinstance(session.embodied, bool):
+        raise ValueError(f"Invalid embodied flag for '{slug}'.")
     if (
         isinstance(session.target_level, bool)
         or session.target_level not in (4, 5)

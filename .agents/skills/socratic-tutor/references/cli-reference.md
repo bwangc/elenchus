@@ -9,11 +9,12 @@ saved to `state/<slug>.json`.
 ./tutor list                                          # List existing sessions
 ./tutor profile [--json | --brief] [--exclude <slug>] [--all]   # Cross-session learner memory digest (3+/5 skills, theses, misconceptions)
 ./tutor media "<query>" [--limit 5] [--width 1200] [--download <path> --index 1]  # Search Wikimedia Commons for direct image URLs
-./tutor init <slug> --topic "Title" --mode exact|open --target 4 \
+./tutor init <slug> --topic "Title" --mode exact|open --target 4 [--embodied] \
   [--external-prereq "..."] \
   --subskill "s1:Full Subskill Name|Punchy Name" --subskill "s2:Short Name" \
   [--prereq "s2:s1"] [--encompass "s2:s1:0.75"] [--facet "s1:fid:Description"] [--link <artifact_path>]
 ./tutor mode <slug> exact|open                        # Switch evaluation mode anytime
+./tutor embodied <slug> on|off                        # Toggle real-world field-rep gating (L3+ exercise, L4+ multi-day)
 ./tutor init <slug> --topic "Broad Topic" --mode exact|open \
   --branch "b1:Full Branch One|Short One" --branch "b2:Full Branch Two|Short Two" \
   --subskill "b1/s1:Full Subskill Name|Punchy Name" --subskill "b2/s2:Subskill 2"
@@ -108,6 +109,7 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
 - **Level 4→5 (mastery)**: Same `>= 2` unprompted first-try floor + at least `1`
   `edge_case`/`adversarial` (or `devil_advocate=held`) pass AND at least `1` `teach_back` pass
   (in `open` mode: `steelman`/`adversarial`/`source_critique` + `teach_back`/`crux`/`synthesis`).
+- **Embodied mode (`--embodied` / `./tutor embodied <slug> on`)**: For behavioral, physical, or performance skills where verbal chat alone cannot prove independent mastery. Leaves L0→L2 unchanged, requires `>= 1` `--kind exercise` real-world field rep for L2→L3, `>= 2` unprompted `--kind exercise` reps spanning `>= 2` distinct local calendar days (`>= 6h` apart) for L3→L4, and `>= 1` unprompted high-load/transfer `--kind exercise` rep in addition to standard L5 bars for L4→L5.
 - **Anti-parroting, retry-after-nudge & scaffold guards**: Checks within 2 turns of
   `./tutor explain` auto-downgrade to `post_explanation`; passes immediately following a
   `partial`/`fail` nudge auto-downgrade to `prompted`; `recall=scaffold` stepping stones never

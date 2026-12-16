@@ -988,6 +988,47 @@ class TestTutorCLI(unittest.TestCase):
         self.assertNotIn("const fanout", html_doc)
         self.assertNotIn("overall-readout').innerHTML", html_doc)
         self.assertIn("(hoverId || pinnedId) === LEVEL_UP.id", html_doc)
+        self.assertIn("const isSpanning = target.col !== src.col + 1;", html_doc)
+
+    def test_embodied_cli_init_toggle_and_promotion_floor(self) -> None:
+        code, out, err = self.run_cli(
+            "init", "habit", "--topic", "Embodied Habit", "--mode", "open", "--target", "5", "--embodied",
+            "--subskill", "a:Core Practice|Practice",
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("Embodied: on", out)
+
+        code, out, _ = self.run_cli("list")
+        self.assertEqual(code, 0)
+        self.assertIn("[embodied]", out)
+
+        code, _, err = self.run_cli("place", "habit", "a=2")
+        self.assertEqual(code, 0, err)
+        code, out, _ = self.run_cli("map", "habit", "--verbose")
+        self.assertEqual(code, 0)
+        self.assertIn("Embodied: on", out)
+        self.assertIn("--kind exercise", out)
+
+        # Pure verbal checks cannot promote L2 -> L3 while embodied is on
+        self.run_cli("check", "habit", "a", "--outcome", "pass", "--kind", "explain", "--recall", "unprompted")
+        self.run_cli("check", "habit", "a", "--outcome", "pass", "--kind", "apply", "--recall", "unprompted")
+        code, _, err = self.run_cli("promote", "habit", "a", "--reason", "verbal only")
+        self.assertEqual(code, 1)
+        self.assertIn("--kind exercise", err)
+
+        # Toggling embodied off and back on persists cleanly
+        code, out, _ = self.run_cli("embodied", "habit", "off")
+        self.assertEqual(code, 0)
+        self.assertIn("'off'", out)
+        code, out, _ = self.run_cli("embodied", "habit", "on")
+        self.assertEqual(code, 0)
+        self.assertIn("'on'", out)
+
+        # Logging a real-world exercise check unlocks L2 -> L3
+        self.run_cli("check", "habit", "a", "--outcome", "pass", "--kind", "exercise", "--recall", "unprompted")
+        code, out, err = self.run_cli("promote", "habit", "a", "--reason", "Debriefed real field rep")
+        self.assertEqual(code, 0, err)
+        self.assertIn("promoted 2 -> 3", out)
 
 
 if __name__ == "__main__":

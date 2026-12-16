@@ -1,4 +1,4 @@
-# Jane Street Socratic Tutor — Local Mastery Workspace
+# Elenchus — Local Mastery Workspace
 
 A rigorous, state-backed implementation of Jane Street's [`SKILL.md`](./.agents/skills/socratic-tutor/SKILL.md) with a zero-dependency Python engine (`./tutor`) that enforces mastery floors, spaced reviews, knowledge graphs, and cross-session memory programmatically.
 

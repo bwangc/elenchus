@@ -1,4 +1,4 @@
-"""Command-line interface for the Jane Street Socratic Tutor engine."""
+"""Command-line interface for the Elenchus Socratic Tutor engine."""
 
 from __future__ import annotations
 
@@ -141,6 +141,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         created_at=now,
         updated_at=now,
         mode=args.mode,
+        embodied=bool(args.embodied),
         target_level=args.target,
         phase="diagnostic",
         difficulty="normal",
@@ -180,6 +181,8 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     path = store.save(session, overwrite=args.overwrite)
     print(f"Initialized session '{session.slug}' ({session.topic}) -> {path}")
     extras = []
+    if session.embodied:
+        extras.append("Embodied: on")
     if prereq_count:
         extras.append(f"Prereqs: {prereq_count}")
     if encompass_count:
@@ -209,9 +212,10 @@ def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
         print("No sessions yet. Run './tutor init <slug> ...' to start.")
         return 0
     for s in sessions:
+        emb = " [embodied]" if s.embodied else ""
         print(
             f"  {s.slug:<28} {s.overall_pct():>3}%  "
-            f"[{s.phase:<16}]  mode={s.mode:<5}  target={s.target_level}/5  turns={s.turn:<3}  {s.topic}"
+            f"[{s.phase:<16}]  mode={s.mode:<5}  target={s.target_level}/5  turns={s.turn:<3}  {s.topic}{emb}"
         )
     for slug, reason in damaged:
         print(
@@ -357,7 +361,8 @@ def _print_next_action(session: Session, plan: Optional[dict[str, Any]] = None) 
     if plan is None:
         plan = next_action(session)
     tier = f", skepticism={plan['skepticism_tier']}" if plan.get("skepticism_tier") else ""
-    print(f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{tier})")
+    emb = ", embodied=on" if session.embodied else ""
+    print(f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{emb}{tier})")
     print(f"GUIDANCE: {plan['recommendation']}")
     if plan.get("missing_for_next_level"):
         print("MISSING FOR NEXT LEVEL:")
@@ -628,6 +633,15 @@ def _cmd_mode(args: argparse.Namespace, store: SessionStore) -> int:
     return 0
 
 
+def _cmd_embodied(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    session.embodied = args.state == "on"
+    store.save(session)
+    status = "on" if session.embodied else "off"
+    print(f"Embodied practice gating set to '{status}' for '{session.slug}'.")
+    return 0
+
+
 def _cmd_thesis(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     if args.th_action == "add":
@@ -773,7 +787,7 @@ def _cmd_history(args: argparse.Namespace, store: SessionStore) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="tutor",
-        description="Jane Street Socratic Tutor — strict mastery tracker & spaced-review engine.",
+        description="Elenchus — strict Socratic mastery tracker & spaced-review engine.",
     )
     p.add_argument("--state-dir", default=None, help="Override state directory (default: ./state)")
 
@@ -788,6 +802,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=list(VALID_MODES),
         default=None,
         help="Evaluation mode (tutor judgment call, required): exact or open",
+    )
+    sp.add_argument(
+        "--embodied",
+        action="store_true",
+        help="Require real-world --kind exercise field reps for L3+ and multi-day spread for L4+",
     )
     sp.add_argument(
         "--branch",
@@ -1044,6 +1063,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("slug")
     sp.add_argument("mode", choices=VALID_MODES)
     sp.set_defaults(func=_cmd_mode)
+
+    sp = sub.add_parser("embodied", help="Toggle embodied field-rep promotion gating (on|off)")
+    sp.add_argument("slug")
+    sp.add_argument("state", choices=["on", "off"])
+    sp.set_defaults(func=_cmd_embodied)
 
     sp = sub.add_parser("thesis", help="Track learner theses, confidence, and falsifying cruxes (open mode)")
     th_sub = sp.add_subparsers(dest="th_action", required=True)

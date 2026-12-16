@@ -106,8 +106,9 @@ def render_resume(session: Session) -> str:
     active = session.active_subskills()
     ids = {s.id for s in active}
     branch = f" / {session.branches.get(session.active_branch, session.active_branch)}" if session.active_branch else ""
+    emb = " | embodied" if session.embodied else ""
     lines = [
-        f"{session.topic}{branch} | turn {session.turn} | target {session.target_level}/5 | {session.difficulty}",
+        f"{session.topic}{branch} | turn {session.turn} | target {session.target_level}/5 | {session.difficulty}{emb}",
     ]
     if session.phase == "diagnostic":
         lines.append("Skills: " + ", ".join(f"{s.id} ({s.name})" for s in active))
@@ -132,8 +133,9 @@ def render_resume(session: Session) -> str:
 def render_verbose_status(session: Session) -> str:
     """Mentor-side status view showing evidence progress, open misconceptions, theses, reviews, and calibration."""
     lines = [render_skill_map(session)]
+    emb = " | Embodied: on" if session.embodied else ""
     lines.append(
-        f"Phase: {session.phase} | Mode: {session.mode} | Target: {session.target_level}/5 | "
+        f"Phase: {session.phase} | Mode: {session.mode}{emb} | Target: {session.target_level}/5 | "
         f"Difficulty: {session.difficulty} | Turn: {session.turn}"
     )
     if session.external_prereqs:
@@ -147,7 +149,7 @@ def render_verbose_status(session: Session) -> str:
 
     lines.append("\nSubskill Evidence & Next-Level Requirements:")
     for sub in session.active_subskills():
-        missing = missing_promotion_requirements(sub, mode=session.mode)
+        missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
         missing_txt = "minimum floor met (tutor judgment to promote)" if not missing else "; ".join(missing)
         prereq_txt = f" [prereqs: {', '.join(sub.prereqs)}]" if sub.prereqs else ""
         lines.append(

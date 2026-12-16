@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-USER_AGENT = "JaneStreetSocraticTutor/1.0 (local educational CLI)"
+USER_AGENT = "Elenchus/1.0 (local educational CLI)"
 WIKIMEDIA_API = "https://commons.wikimedia.org/w/api.php"
 ALLOWED_MIMES = {
     "image/png",

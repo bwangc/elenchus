@@ -278,7 +278,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         focus_id = select_default_focus(session)
     assert focus_id is not None
     sub = session.get_subskill(focus_id)
-    missing = missing_promotion_requirements(sub, mode=session.mode)
+    missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
     covered_facets, uncovered_facets = facet_coverage_summary(sub)
     weak_prereqs = unmet_prereqs(session, sub)
     sub_open_mcs = [m for m in open_mcs if m.subskill_id == sub.id]
@@ -370,6 +370,18 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
     if session.mode == "open":
         move += f" {skep_guidance}"
 
+    if session.embodied and sub.level >= 2:
+        if any("distinct days" in m for m in missing):
+            move += (
+                " EMBODIED GATE: Today's field rep is logged — wait for a rep on a different day (>=6h later) "
+                "before promoting to L4 (you can work on another frontier skill meanwhile)."
+            )
+        elif any("--kind exercise" in m for m in missing):
+            move += (
+                " EMBODIED GATE: Requires real-world field rep evidence (--kind exercise). "
+                "Debrief a real rep or assign ONE concrete, low-friction rep before promoting."
+            )
+
     if suggest_devil:
         if session.mode == "open":
             move += " Consider raising ONE high-leverage counter-example (comparative, not trivia) to test conviction."
@@ -380,6 +392,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         "action": "TEACH_FOCUS",
         "phase": "teaching",
         "mode": session.mode,
+        "embodied": session.embodied,
         "skepticism_tier": skep_tier,
         "subskill_id": sub.id,
         "level": sub.level,
