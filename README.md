@@ -40,6 +40,7 @@ Each Codex or Claude graph is a snapshot of the shared local session. New graphs
 
 ```bash
 ./tutor list                              # Active & completed sessions
+./tutor map <slug> --verbose              # Standard mentor view for resuming a lesson
 ./tutor profile                           # Cross-session learner memory digest
 ./tutor map <slug>                        # ASCII skill map
 ./tutor graph <slug> --codex <path.html>  # Inline fragment for Codex with Visualize
@@ -49,6 +50,8 @@ Each Codex or Claude graph is a snapshot of the shared local session. New graphs
 ./tutor history <slug>                    # Audit log of checks & level changes
 ./tutor media "<query>"                   # Verified Wikimedia Commons image URLs
 ```
+
+For optional read-only previews, `./tutor resume <slug>` shows the latest five diagnostic probes or four checks in the active branch plus the next action. `./tutor profile --brief` lists courses, skills at 3+/5, active theses and open misconceptions. Both omit detail. The tutor continues to use `map --verbose` and the full `profile` for lessons.
 
 ## Key Engine Invariants
 

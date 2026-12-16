@@ -710,6 +710,106 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("Fixed sign convention cleanly", verb_out)
         self.assertIn("ACTION: TEACH_FOCUS", verb_out)
 
+    def test_resume_diagnostic_uses_only_active_branch_probes(self) -> None:
+        code, _, err = self.run_cli(
+            "init", "course", "--topic", "Course", "--mode", "exact",
+            "--subskill", "left/a:First", "--subskill", "right/b:Second",
+        )
+        self.assertEqual(code, 0, err)
+        self.run_cli("diagnostic-q", "course", "a", "--outcome", "pass", "--summary", "old branch")
+        self.run_cli("branch", "course", "right")
+        self.run_cli("diagnostic-q", "course", "b", "--outcome", "partial", "--summary", "current probe")
+        code, out, err = self.run_cli("resume", "course")
+        self.assertEqual(code, 0, err)
+        self.assertIn("b (Second)", out)
+        self.assertIn("current probe", out)
+        self.assertNotIn("old branch", out)
+        self.assertIn("ACTION: DIAGNOSTIC_QUESTION", out)
+
+    def test_resume_is_read_only_and_includes_the_full_current_action(self) -> None:
+        self.run_cli(
+            "init", "course", "--topic", "Course", "--mode", "exact",
+            "--subskill", "a:Foundations", "--subskill", "b:Applications",
+            "--facet", "a:definition:Core definition", "--facet", "a:limits:Boundary cases",
+        )
+        self.run_cli("place", "course", "a=2", "b=1", "--focus", "a")
+        for i in range(5):
+            code, _, err = self.run_cli(
+                "check", "course", "a", "--outcome", "pass", "--facet", "definition", "--note", f"example {i}",
+            )
+            self.assertEqual(code, 0, err)
+        self.run_cli("explain", "course", "a", "--reason", "new_material", "--note", "An exception")
+        path = self.state_dir / "course.json"
+        original = path.read_bytes()
+        code, out, err = self.run_cli("resume", "course")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertIn("Covered: definition", out)
+        self.assertIn("Boundary cases", out)
+        self.assertIn("Explained t6", out)
+        self.assertIn("passes since level change: 5", out)
+        self.assertNotIn("example 0", out)
+        self.assertIn("example 1", out)
+        self.assertIn("example 4", out)
+        self.assertEqual(out.count("ACTION:"), 1)
+        self.assertTrue(out.endswith(self.run_cli("next", "course")[1]))
+        verbose = self.run_cli("map", "course", "--verbose")[1]
+        self.assertIn("example 0", verbose)
+        self.assertLess(len(out), len(verbose))
+        self.assertNotIn("example 4", self.run_cli("map", "course")[1])
+
+    def test_brief_profile_preserves_transfer_context_and_exclusions(self) -> None:
+        self.run_cli(
+            "init", "course", "--topic", "Course", "--mode", "open",
+            "--subskill", "a:Foundations", "--subskill", "b:Applications",
+        )
+        self.run_cli("place", "course", "a=3", "b=2")
+        self.run_cli("thesis", "add", "course", "a", "Prior position")
+        self.run_cli("misconception", "add", "course", "b", "Mixed up causes")
+        code, out, err = self.run_cli("profile", "--brief")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Foundations L3", out)
+        self.assertIn("Prior position", out)
+        self.assertIn("Mixed up causes", out)
+        self.assertNotIn("Building", out)
+        self.assertIn("Building", self.run_cli("profile")[1])
+        self.assertEqual(self.run_cli("profile", "--brief", "--exclude", "course")[1], "No prior sessions found.\n")
+        self.assertNotEqual(self.run_cli("profile", "--brief", "--all")[0], 0)
+
+    def test_check_only_deduplicates_requirements_for_the_same_skill(self) -> None:
+        self.run_cli(
+            "init", "course", "--topic", "Course", "--mode", "exact",
+            "--subskill", "a:Foundations", "--subskill", "b:Applications",
+        )
+        self.run_cli("place", "course", "a=2", "b=2", "--focus", "a")
+        code, out, err = self.run_cli("check", "course", "a", "--outcome", "pass")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.count("1/2 independent passing checks"), 1)
+        code, out, err = self.run_cli("check", "course", "b", "--outcome", "pass", "--review")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Remaining for level 3", out)
+        self.assertIn("Focus on 'a'", out)
+        self.assertEqual(out.count("1/2 independent passing checks"), 2)
+
+    def test_check_preserves_full_promotion_audit_and_evidence(self) -> None:
+        self.run_cli(
+            "init", "course", "--topic", "Course", "--mode", "exact", "--target", "5",
+            "--subskill", "a:Foundations",
+        )
+        self.run_cli("place", "course", "a=4")
+        code, out, err = self.run_cli("check", "course", "a", "--outcome", "pass", "--kind", "edge_case")
+        self.assertEqual(code, 0, err)
+        self.assertIn("1 teach_back pass", out)
+        code, out, err = self.run_cli("check", "course", "a", "--outcome", "pass", "--kind", "teach_back")
+        self.assertEqual(code, 0, err)
+        self.assertIn("t1 edge_case(unprompted), t2 teach_back(unprompted)", out)
+        self.assertIn("PRE-PROMOTE AUDIT", out)
+        self.assertIn("Across ALL checks on 'a'", out)
+        self.assertIn("without you filling in missing terms", out)
+        self.assertIn("glossing over 'I forget / not sure'", out)
+        self.assertIn("or rushing to advance the story", out)
+        self.assertNotIn("LEVEL UP", out)
+
     def test_media_wikimedia_search_formatting(self) -> None:
         from unittest.mock import patch
 
