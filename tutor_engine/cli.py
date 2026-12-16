@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from .graph_widget import (
     render_interactive_graph_html,
@@ -29,6 +29,7 @@ from .models import (
 from .renderer import (
     build_learner_profile,
     render_learner_profile,
+    render_resume,
     render_skill_map,
     render_summary,
     render_verbose_status,
@@ -208,6 +209,8 @@ def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
 
 
 def _cmd_profile(args: argparse.Namespace, store: SessionStore) -> int:
+    if args.brief and args.all:
+        raise ValueError("Choose --brief for transfer skills or --all for the full profile.")
     sessions = store.list_sessions()
     excluded = set(args.exclude or [])
     if args.json:
@@ -219,7 +222,7 @@ def _cmd_profile(args: argparse.Namespace, store: SessionStore) -> int:
             )
         )
     else:
-        print(render_learner_profile(sessions, exclude_slugs=excluded, include_zero=args.all))
+        print(render_learner_profile(sessions, exclude_slugs=excluded, include_zero=args.all, brief=args.brief))
     return 0
 
 
@@ -249,6 +252,13 @@ def _cmd_media(args: argparse.Namespace, store: SessionStore) -> int:
     return 0
 
 
+def _cmd_resume(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    print(render_resume(session))
+    _print_next_action(session)
+    return 0
+
+
 def _cmd_map(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     if args.verbose:
@@ -262,6 +272,9 @@ def _cmd_map(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
+    snapshot_host = "codex" if args.codex else "claude" if args.claude else None
+    if args.theme and not args.claude:
+        raise ValueError("--theme only applies to a --claude snapshot.")
     if args.unlink:
         session.graph_artifact = None
         store.save(session)
@@ -297,21 +310,32 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
             raise FileNotFoundError(f"Graph artifact not found at '{raw_path}'. Create it first via write_file.")
         print(f"Synced interactive knowledge graph -> {target}")
         return 0
-    if args.html:
-        html_doc = render_interactive_graph_html(session)
-        if args.html == "-":
+    if args.html or snapshot_host:
+        path = args.codex or args.claude or args.html
+        html_doc = render_interactive_graph_html(
+            session,
+            host=snapshot_host,
+            theme=args.theme or "dark",
+        )
+        if path == "-":
             print(html_doc)
         else:
-            out = Path(args.html)
+            out = Path(path).expanduser()
+            if snapshot_host:
+                if out.suffix.lower() != ".html":
+                    raise ValueError(f"Use an .html file for a {snapshot_host.title()} graph snapshot.")
+                if session.graph_artifact and out.resolve() == Path(session.graph_artifact).resolve():
+                    raise ValueError("Use a separate snapshot path to preserve the linked graph.")
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(html_doc, encoding="utf-8")
             print(f"Generated interactive knowledge graph -> {out}")
         return 0
-    raise ValueError("Specify a graph action: --link <path>, --sync [path], --html <path|->, or --unlink.")
+    raise ValueError("Specify --html, --codex, --claude, --link, --sync, or --unlink.")
 
 
-def _print_next_action(session: Session) -> None:
-    plan = next_action(session)
+def _print_next_action(session: Session, plan: Optional[dict[str, Any]] = None) -> None:
+    if plan is None:
+        plan = next_action(session)
     tier = f", skepticism={plan['skepticism_tier']}" if plan.get("skepticism_tier") else ""
     print(f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{tier})")
     print(f"GUIDANCE: {plan['recommendation']}")
@@ -431,13 +455,19 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
         print(f"  - resolved {mc.id}: {mc.description}")
     for g in res.guidance:
         print(f"  * {g}")
-    if res.missing_for_next_level and res.new_level < 5:
+    plan = next_action(session)
+    # A review or focus change can make the next action about a different skill.
+    repeated = (
+        plan.get("subskill_id") == res.check.subskill_id
+        and plan.get("missing_for_next_level") == res.missing_for_next_level
+    )
+    if res.missing_for_next_level and res.new_level < 5 and not repeated:
         print(f"  Remaining for level {res.new_level + 1}: " + "; ".join(res.missing_for_next_level))
     if res.level_changed or res.phase_changed:
         print("")
         print(render_skill_map(session))
     print("")
-    _print_next_action(session)
+    _print_next_action(session, plan)
     return 0
 
 
@@ -469,7 +499,6 @@ def _cmd_focus(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     session.get_subskill(args.subskill)
     session.current_focus = args.subskill
-    session.last_promotion = None
     store.save(session)
     print(render_skill_map(session))
     print("")
@@ -796,7 +825,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=_cmd_list)
 
     sp = sub.add_parser("profile", help="Show cross-session learner memory digest (strong skills, theses, misconceptions)")
-    sp.add_argument("--json", action="store_true", help="Output structured JSON")
+    output = sp.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="Output structured JSON")
+    output.add_argument("--brief", action="store_true", help="List courses, 3+/5 skills, active theses and open misconceptions")
     sp.add_argument("--exclude", action="append", default=[], help="Exclude a session slug (repeatable)")
     sp.add_argument("--all", action="store_true", help="Also include untouched 0/5 subskills")
     sp.set_defaults(func=_cmd_profile)
@@ -810,6 +841,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", action="store_true", help="Output structured JSON")
     sp.set_defaults(func=_cmd_media)
 
+    sp = sub.add_parser("resume", help="Show recent active-branch context and next action (mentor only, read-only)")
+    sp.add_argument("slug")
+    sp.set_defaults(func=_cmd_resume)
+
     sp = sub.add_parser("map", help="Render the SKILL.md ASCII skill map")
     sp.add_argument("slug")
     sp.add_argument("--all-branches", action="store_true", help="Show all branches in a 2-level tree")
@@ -818,27 +853,44 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("graph", help="Generate, link, or sync interactive HTML knowledge graph")
     sp.add_argument("slug")
-    sp.add_argument(
+    action = sp.add_mutually_exclusive_group()
+    action.add_argument(
         "--html",
         default=None,
         help="Write interactive HTML knowledge graph to path (or '-' for stdout)",
     )
-    sp.add_argument(
+    action.add_argument(
+        "--codex",
+        metavar="PATH",
+        help="Write a Codex inline graph snapshot to an .html path (or '-' for stdout) without changing the session",
+    )
+    action.add_argument(
+        "--claude",
+        metavar="PATH",
+        help="Write a self-contained Claude app graph snapshot to an .html path (or '-' for stdout) without changing the session",
+    )
+    action.add_argument(
         "--link",
         default=None,
         help="Link an existing HTML artifact path so every session save auto-syncs STATE/GRAPH",
     )
-    sp.add_argument(
+    action.add_argument(
         "--unlink",
         action="store_true",
         help="Remove the linked HTML artifact path from this session",
     )
-    sp.add_argument(
+    action.add_argument(
         "--sync",
         nargs="?",
         const="",
         default=None,
         help="Sync live STATE (or full HTML if topology changed) into an existing artifact path",
+    )
+    sp.add_argument(
+        "--theme",
+        choices=("dark", "light"),
+        default=None,
+        help="Color theme for a --claude snapshot (default: dark; the Claude app preview cannot detect the app theme)",
     )
     sp.set_defaults(func=_cmd_graph)
 

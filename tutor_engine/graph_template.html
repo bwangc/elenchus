@@ -28,7 +28,15 @@
         --secondary: #f1f5f9;
       }
     }
-    body {
+    :where(html:not(.dark):not(.light)) body #dag-wrap {
+      max-height: calc(100vh - 140px);
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
+  <!-- BEGIN WIDGET -->
+  <style>
+    #graph-shell {
       --qt-sky: #0EA5E9;
       --qt-violet: #8B5CF6;
       --qt-teal: #14B8A6;
@@ -119,9 +127,6 @@
     @media (min-width: 500px) {
       #dag-wrap { max-height: 640px; }
     }
-    :where(html:not(.dark):not(.light)) #dag-wrap {
-      max-height: calc(100vh - 140px);
-    }
     #top-bar, #inspector {
       transition: box-shadow 140ms ease;
     }
@@ -152,8 +157,6 @@
       box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
     }
   </style>
-</head>
-<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
   <div id="graph-shell" class="relative min-w-0">
     <div id="lvl-pill-host" class="pointer-events-none absolute inset-0 z-30 overflow-visible"></div>
 
@@ -175,7 +178,7 @@
     </div>
 
     <!-- Interactive Inspector Bar -->
-    <div id="inspector" class="relative z-10 pt-2 pb-1.5 border-t border-[var(--card-border)] space-y-1.5 text-xs">
+    <div id="inspector" aria-live="polite" class="relative z-10 pt-2 pb-1.5 border-t border-[var(--card-border)] space-y-1.5 text-xs">
       <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <div class="flex items-center gap-2 min-w-0">
           <span id="insp-title" class="font-semibold text-[var(--foreground)]"></span>
@@ -202,12 +205,18 @@
   </div>
 
   <script>
+    (() => {
     const GRAPH = __GRAPH_JSON__;
     const STATE = __STATE_JSON__;
+    // Celebrate a promotion only when it happened moments ago, so reopening an old graph stays calm.
+    const LEVEL_UP_FRESH_SECONDS = 600;
     const LEVEL_UP = Array.isArray(STATE.u) && STATE.u[2] > STATE.u[1]
+      && Number.isFinite(STATE.t) && Date.now() / 1000 - STATE.t < LEVEL_UP_FRESH_SECONDS
       ? { id: STATE.u[0], from: STATE.u[1], to: STATE.u[2], unlocked: new Set(STATE.u[3] || []) }
       : null;
-    const DATA = { ...GRAPH, default_branch: STATE.b, default_pin: STATE.p };
+    // A fresh Codex overview should show every earned glow. Never change the teaching branch.
+    const inline = Boolean(window.openai);
+    const DATA = { ...GRAPH, default_branch: inline && !LEVEL_UP ? 'all' : STATE.b, default_pin: LEVEL_UP ? LEVEL_UP.id : STATE.p };
     const BRANCH_MAP = Object.fromEntries(DATA.branches.map(b => [b.id, b]));
     const NODES = DATA.nodes.map(n => {
       const st = (STATE.s || {})[n.id] || [0, 'locked'];
@@ -262,10 +271,11 @@
     const ROW_Y = r => TOP_PAD + r * ROW_STEP;
 
     const svgNS = 'http://www.w3.org/2000/svg';
-    const svg = document.getElementById('dag');
+    const shell = document.getElementById('graph-shell');
+    if (inline) shell.classList.add('codex-inline');
+    const svg = shell.querySelector('#dag');
     svg.setAttribute('viewBox', `0 0 ${FULL_SVG_W} ${FULL_SVG_H}`);
     svg.style.width = '100%';
-    svg.style.minWidth = `${Math.min(FULL_SVG_W, 680)}px`;
 
     function el(tag, attrs = {}, text = null) {
       const node = document.createElementNS(svgNS, tag);
@@ -279,6 +289,30 @@
     let pinnedId = DATA.default_pin;
     let customPinned = false;
     let hoverId = null;
+
+    // Keep card labels readable in a narrow chat. "All" retains the full-course overview.
+    function sizeGraph() {
+      const overview = Math.min(FULL_SVG_W, 680);
+      const detail = inline && (activeBranch !== 'all' || !DATA.has_branches);
+      svg.style.minWidth = (detail ? Math.max(overview, FULL_SVG_W * 0.84) : overview) + 'px';
+    }
+
+    // View preferences belong to this inline graph, never to the tutor session.
+    function rememberView() {
+      window.openai?.setWidgetState?.({
+        modelContent: customPinned ? { topic: DATA.topic, skill: byId[pinnedId].name } : null,
+        privateContent: { branch: activeBranch, pin: customPinned ? pinnedId : null, advancedMode },
+      }).catch(() => {});
+    }
+
+    function restoreView(state) {
+      const view = state?.privateContent;
+      activeBranch = view?.branch === 'all' || DATA.branches.some(b => b.id === view?.branch)
+        ? view.branch : DATA.default_branch;
+      customPinned = NODES.some(n => n.id === view?.pin);
+      pinnedId = customPinned ? view.pin : DATA.default_pin;
+      advancedMode = view?.advancedMode === true;
+    }
 
     let edgeElements = [];
     let nodeElements = {};
@@ -302,6 +336,7 @@
         const btn = document.createElement('button');
         btn.dataset.branch = id;
         btn.dataset.active = String(activeBranch === id);
+        btn.setAttribute('aria-pressed', btn.dataset.active);
         btn.className = 'pill-btn px-2 py-0.5 rounded-md border border-[var(--card-border)] bg-[var(--card)] text-[var(--muted-foreground)] font-medium flex items-center gap-1.5';
         if (colorDot) {
           btn.style.setProperty('--pill-accent', colorDot);
@@ -317,11 +352,14 @@
         btn.appendChild(txt);
         btn.addEventListener('click', () => {
           activeBranch = id;
+          sizeGraph();
           document.querySelectorAll('#branch-filters .pill-btn').forEach(b => {
             b.dataset.active = String(b.dataset.branch === activeBranch);
+            b.setAttribute('aria-pressed', b.dataset.active);
           });
           renderVisualState();
           scrollBranchIntoView(id);
+          rememberView();
         });
         return btn;
       };
@@ -718,6 +756,7 @@
             customPinned = true;
           }
           renderVisualState();
+          rememberView();
         });
 
         nodesGroup.appendChild(g);
@@ -796,9 +835,13 @@
 
         const facetsEl = document.getElementById('insp-facets');
         if (n.facets.length) {
-          facetsEl.innerHTML = n.facets.map(([fname, done]) =>
-            `<span class="px-1.5 py-0.5 leading-tight rounded border border-[var(--card-border)] bg-[var(--card)] font-mono ${done ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'}">${done ? '✓' : '○'} ${fname}</span>`
-          ).join('');
+          facetsEl.replaceChildren(...n.facets.map(([fname, done]) => {
+            const tag = document.createElement('span');
+            tag.className = 'px-1.5 py-0.5 leading-tight rounded border border-[var(--card-border)] bg-[var(--card)] font-mono';
+            tag.style.color = done ? 'var(--foreground)' : 'var(--muted-foreground)';
+            tag.textContent = (done ? '✓ ' : '○ ') + fname;
+            return tag;
+          }));
         } else {
           facetsEl.innerHTML = `<span class="text-[var(--muted-foreground)] font-mono">No facets tagged yet</span>`;
         }
@@ -973,7 +1016,7 @@
 
     function closeMenu() { ctxMenu.classList.add('hidden'); }
 
-    document.getElementById('graph-shell').addEventListener('contextmenu', (ev) => {
+    shell.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       ctxCheck.textContent = advancedMode ? 'ON' : 'OFF';
       ctxCheck.style.color = advancedMode ? 'var(--foreground)' : 'var(--muted-foreground)';
@@ -989,21 +1032,24 @@
       advancedMode = !advancedMode;
       closeMenu();
       renderVisualState();
+      rememberView();
     });
 
-    document.getElementById('ctx-reset-pin').addEventListener('click', () => {
+    function resetPin() {
       pinnedId = DATA.default_pin;
       customPinned = false;
       hoverId = null;
       closeMenu();
       renderVisualState();
-    });
+      rememberView();
+    }
+    document.getElementById('ctx-reset-pin').addEventListener('click', resetPin);
 
     document.addEventListener('click', closeMenu);
     document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeMenu(); });
 
     svg.addEventListener('mouseleave', () => { hoverId = null; renderVisualState(); });
-    svg.addEventListener('click', () => { pinnedId = DATA.default_pin; customPinned = false; renderVisualState(); });
+    svg.addEventListener('click', resetPin);
     function rebuildGraph() {
       svg.classList.add('no-trans');
       buildGraph();
@@ -1026,11 +1072,9 @@
       inspectorEl.dataset.scrolled = String(maxScroll > 2 && dagWrapEl.scrollTop < maxScroll - 2);
     }
 
-    function scrollBranchIntoView(branchId) {
-      if (branchId === 'all') return;
+    function scrollBranchIntoView(branchId, behavior = 'smooth') {
       const maxScroll = Math.max(0, dagWrapEl.scrollHeight - dagWrapEl.clientHeight);
-      if (maxScroll <= 2) return;
-      const inBranch = NODES.filter(n => n.branch === branchId);
+      const inBranch = NODES.filter(n => branchId === 'all' ? n.id === pinnedId : n.branch === branchId);
       if (!inBranch.length) return;
       const minY = Math.min(...inBranch.map(n => ROW_Y(n.row)));
       const maxY = Math.max(...inBranch.map(n => ROW_Y(n.row) + NODE_H));
@@ -1039,7 +1083,10 @@
       const padTop = parseFloat(getComputedStyle(dagWrapEl).paddingTop) || 0;
       const centerPx = padTop + ((minY + maxY) / 2) * scale;
       const target = Math.max(0, Math.min(maxScroll, centerPx - dagWrapEl.clientHeight / 2));
-      dagWrapEl.scrollTo({ top: target, behavior: 'smooth' });
+      const minX = Math.min(...inBranch.map(n => COL_X[n.col]));
+      const maxX = Math.max(...inBranch.map(n => COL_X[n.col] + NODE_W));
+      const left = (minX + maxX) * scale / 2 - dagWrapEl.clientWidth / 2;
+      dagWrapEl.scrollTo({ top: target, left, behavior });
     }
 
     dagWrapEl.addEventListener('scroll', updateScrollChrome, { passive: true });
@@ -1051,9 +1098,26 @@
       ro.observe(svg);
     }
 
+    restoreView(window.openai?.widgetState);
+    sizeGraph();
+    window.addEventListener('openai:set_globals', event => {
+      const globals = event.detail?.globals;
+      if (!globals || !('widgetState' in globals)) return;
+      const previous = activeBranch;
+      restoreView(globals.widgetState);
+      if (previous !== activeBranch) {
+        sizeGraph();
+        buildBranchFilters();
+        scrollBranchIntoView(activeBranch);
+      }
+      renderVisualState();
+    });
     buildBranchFilters();
     rebuildGraph();
+    if (inline) scrollBranchIntoView(activeBranch, 'instant');
     requestAnimationFrame(updateScrollChrome);
+    })();
   </script>
+  <!-- END WIDGET -->
 </body>
 </html>

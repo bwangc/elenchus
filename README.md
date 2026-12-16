@@ -28,12 +28,23 @@ Commands during a session:
 - `"harder"` / `"easier"` — adjust difficulty
 - `"just tell me"` — explain the current question directly, then re-test from a fresh angle
 
+In Codex desktop with Visualize available, try `"Show my guitar graph"` with a saved guitar course. The tutor renders the same interactive SVG as Antigravity, including the branch filters, focus glow, prerequisite highlighting, and skill inspector. Click a card to pin it. Selecting a card only changes the view.
+
+Fresh Codex progress views open on **All** so you can see earned glows across branches. Select a branch to highlight it. The tutor keeps your teaching focus, and level-up animations still open on the active branch.
+
+In the Claude desktop app (Code tab), the tutor writes the same widget as a self-contained page with `./tutor graph <slug> --claude state/<slug>-skills.html` and opens it in the side panel. The file loads from disk, so showing the graph costs no tokens. The side panel can't detect the app theme, so the page is dark by default; pass `--theme light` if you use the app in light mode.
+
+Each Codex or Claude graph is a snapshot of the shared local session. New graphs appear after placement, level changes, completion, and progress requests. Earlier Codex messages keep their snapshots; the Claude file is rewritten in place. The Antigravity link stays in the session, and text-only clients use `./tutor map`.
+
 ### 2. Inspect from the Terminal
 
 ```bash
 ./tutor list                              # Active & completed sessions
 ./tutor profile                           # Cross-session learner memory digest
 ./tutor map <slug>                        # ASCII skill map
+./tutor graph <slug> --codex <path.html>  # Inline fragment for Codex with Visualize
+./tutor graph <slug> --claude <path.html> # Self-contained page for the Claude app side panel
+./tutor graph <slug> --html <path.html>   # Standalone document for a browser
 ./tutor summary <slug>                    # Weakest areas, misconceptions & calibration
 ./tutor history <slug>                    # Audit log of checks & level changes
 ./tutor media "<query>"                   # Verified Wikimedia Commons image URLs
@@ -44,7 +55,7 @@ Commands during a session:
 1. **Strict anti-inflation floor + deliberate promotion**: Leveling up requires `>= 2` independent passing checks since the last level change (`>= 1` unprompted for L1–L3; `>= 2` unprompted first-try for L4–L5), no caving under devil's advocate, and a separate `./tutor promote --reason "..."` call guided by internal `facets`.
 2. **Anti-parroting & scaffolding guards**: Immediate checks after `./tutor explain` auto-downgrade to `post_explanation`; retries after nudges auto-downgrade to `prompted`; L0–L1 discovery steps (`--recall scaffold`) never inflate the mastery floor.
 3. **Prerequisite DAG, FIRe & Knockout Reviews**: Cycle-checked prerequisite DAG with FIRe implicit review credit, upward failure penalties, learning-speed interval scaling, knockout review selection, minimax diagnostic probing, and `3/5` downstream layering unlocks.
-4. **Interactive Auto-Syncing Skill Graph**: `./tutor graph <slug> --html` + `--link <path>` auto-syncs live mastery state, focus glow, and level-up pulses on every session save. Renders inline in Antigravity (`<agent-embed>`), and works standalone in any browser (`open state/<slug>-graph.html`, refreshing as it auto-syncs) alongside ASCII `./tutor map <slug>` in terminal agents like Claude Code and Codex CLI.
+4. **Interactive Auto-Syncing Skill Graph**: `./tutor graph <slug> --html` + `--link <path>` auto-syncs live mastery state, focus glow, and level-up pulses on every session save (a level-up animates only within 10 minutes of the promotion, so reopening an old graph never replays it). Renders inline in Antigravity (`<agent-embed>`), and works standalone in any browser (`open state/<slug>-graph.html`, refreshing as it auto-syncs) alongside ASCII `./tutor map <slug>` in terminal agents like Claude Code and Codex CLI.
 5. **Model-chosen `exact` vs. `open` mode**: Supports both verifiable STEM/CS (`exact`) and contested/interpretive domains (`open`) with level-gated skepticism, `--flaw` anti-orthodoxy tags, and `./tutor thesis` claim/crux tracking.
 
 ## Running Tests

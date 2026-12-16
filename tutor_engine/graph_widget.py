@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -360,14 +361,23 @@ def build_graph_state(session: Session) -> dict[str, Any]:
     default_pin = session.current_focus or (session.subskills[0].id if session.subskills else "")
     focus_id = session.current_focus if (session.current_focus and session.phase == "teaching") else ""
 
+    # The level-up animation ships with its promotion time; the widget plays it only while
+    # the promotion is fresh, so no host has to clear or opt into it.
     level_up_payload: list[Any] | None = None
-    if session.last_promotion and session.last_promotion.get("turn") == session.turn:
-        lp = session.last_promotion
-        if lp.get("to", 0) > lp.get("from", 0):
+    promoted_at: int | None = None
+    lp = session.last_promotion
+    if lp and lp.get("turn") == session.turn and lp.get("to", 0) > lp.get("from", 0):
+        try:
+            at = datetime.fromisoformat(lp.get("at") or "")
+        except ValueError:
+            at = None
+        if at is not None:
+            if at.tzinfo is None:
+                at = at.replace(tzinfo=timezone.utc)
+            promoted_at = int(at.timestamp())
             level_up_payload = [lp["id"], lp["from"], lp["to"]]
             if lp.get("unlocked"):
                 level_up_payload.append(list(lp["unlocked"]))
-            default_pin = lp["id"]
 
     states: dict[str, list[Any]] = {}
     for sub in session.subskills:
@@ -398,25 +408,23 @@ def build_graph_state(session: Session) -> dict[str, Any]:
     }
     if level_up_payload:
         out["u"] = level_up_payload
+        out["t"] = promoted_at
     return out
+
+
+def _script_json(data: dict[str, Any]) -> str:
+    """Keep literal markup in course names from closing the script or becoming a comment."""
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", r"\u003c")
 
 
 def render_graph_structure_json(session: Session) -> str:
     """Render compact static GRAPH JSON."""
-    return json.dumps(
-        build_graph_structure(session),
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
+    return _script_json(build_graph_structure(session))
 
 
 def render_graph_state_json(session: Session) -> str:
     """Render compact dynamic STATE JSON."""
-    return json.dumps(
-        build_graph_state(session),
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
+    return _script_json(build_graph_state(session))
 
 
 def sync_graph_artifact(
@@ -475,16 +483,60 @@ def _compact_html(doc: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def render_interactive_graph_html(session: Session) -> str:
-    """Render a compact, self-contained, theme-adaptive interactive HTML knowledge graph for any Session."""
-    graph_json = render_graph_structure_json(session)
-    state_json = render_graph_state_json(session)
+# The Claude app's file preview supplies no theme tokens and always reports a light
+# color scheme, so a Claude snapshot pins its own theme instead of following the media query.
+_CLAUDE_THEMES = {
+    "dark": "--background: #0f1117; --foreground: #f1f5f9; --muted-foreground: #94a3b8; "
+    "--card: #161b26; --border: #2e3a50; --secondary: #1e2636; --popover: #161b26;",
+    "light": "--background: #f8fafc; --foreground: #0f172a; --muted-foreground: #64748b; "
+    "--card: #ffffff; --border: #cbd5e1; --secondary: #f1f5f9; --popover: #ffffff;",
+}
 
-    template = (Path(__file__).resolve().parent / "graph_template.html").read_text(encoding="utf-8")
-    raw_html = (
-        template
-        .replace("__TOPIC__", html.escape(session.topic))
-        .replace("__GRAPH_JSON__", graph_json)
-        .replace("__STATE_JSON__", state_json)
-    )
-    return _compact_html(raw_html)
+
+def _claude_page_head(theme: str) -> str:
+    if theme not in _CLAUDE_THEMES:
+        raise ValueError(f"Unknown graph theme '{theme}'. Use one of: {', '.join(_CLAUDE_THEMES)}.")
+    return f"""<!DOCTYPE html>
+<html lang="en" class="{theme}">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Knowledge Graph — __TOPIC__</title>
+<style>
+:root {{ color-scheme: {theme}; {_CLAUDE_THEMES[theme]} --primary-foreground: #ffffff; }}
+body {{ margin: 0; padding: 0 16px; background: var(--background); -webkit-font-smoothing: antialiased; }}
+</style>
+</head>
+<body>
+"""
+
+
+def render_interactive_graph_html(
+    session: Session,
+    *,
+    host: str | None = None,
+    theme: str = "dark",
+) -> str:
+    """Use the same SVG widget for a standalone document and for Codex/Claude snapshots.
+
+    host=None: Antigravity/browser document. host="codex": inline fragment themed by the
+    Codex host. host="claude": the same fragment wrapped in a self-contained page for the
+    Claude app's file preview (no CDN, no host tokens), pinned to `theme`.
+    """
+    template = Path(__file__).with_name("graph_template.html").read_text(encoding="utf-8")
+    if host in ("codex", "claude"):
+        _, widget = template.split("<!-- BEGIN WIDGET -->", 1)
+        widget, _ = widget.split("<!-- END WIDGET -->", 1)
+        styles = Path(__file__).with_name("graph_codex.css").read_text(encoding="utf-8")
+        template = f"<style>{styles}</style>\n{widget}"
+        if host == "claude":
+            template = f"{_claude_page_head(theme)}{template}\n</body>\n</html>\n"
+    elif host is not None:
+        raise ValueError(f"Unknown graph host '{host}'.")
+
+    values = {
+        "__TOPIC__": html.escape(session.topic),
+        "__GRAPH_JSON__": render_graph_structure_json(session),
+        "__STATE_JSON__": render_graph_state_json(session),
+    }
+    return re.sub(r"__TOPIC__|__GRAPH_JSON__|__STATE_JSON__", lambda m: values[m[0]], _compact_html(template))

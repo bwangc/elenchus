@@ -581,6 +581,7 @@ def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[st
         "to": sub.level,
         "turn": session.turn,
         "unlocked": newly_unlocked,
+        "at": utc_now_iso(),
     }
 
     guidance = [

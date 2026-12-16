@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import time
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -431,6 +432,113 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(_card_lines("High-Freq Trading"), ["High-Freq", "Trading"])
         self.assertEqual(_card_lines("Meta-Rule"), ["Meta-Rule"])
 
+    def test_codex_snapshot_shares_widget_without_relinking(self) -> None:
+        topic = "Music </script> & __STATE_JSON__"
+        code, _, err = self.run_cli(
+            "init", "music", "--topic", topic, "--mode", "exact",
+            "--branch", "b1:Fundamentals", "--branch", "b2:Harmony",
+            "--subskill", "b1/pitch:Pitch", "--subskill", "b2/chords:Triads",
+            "--prereq", "chords:pitch",
+        )
+        self.assertEqual(code, 0, err)
+        linked = self.state_dir / "antigravity.html"
+        linked.touch()
+        self.assertEqual(self.run_cli("graph", "music", "--link", str(linked))[0], 0)
+        session = self.state_dir / "music.json"
+        original = session.read_bytes()
+        document = linked.read_text(encoding="utf-8")
+
+        out = self.state_dir / "thread" / "music.html"
+        code, _, err = self.run_cli("graph", "music", "--codex", str(out))
+        self.assertEqual(code, 0, err)
+        fragment = out.read_text(encoding="utf-8")
+        for token in ("<!doctype", "<html", "<head>", "<body", "<script src=", "gstatic.com"):
+            self.assertNotIn(token, fragment.lower())
+        self.assertEqual(fragment.count("</script>"), 1)
+        self.assertIn('<svg id="dag"', fragment)
+        # Same markup, layout, event handlers, animations and initial progress.
+        start = '<div id="graph-shell"'
+        self.assertEqual(fragment[fragment.index(start):].strip(),
+                         document[document.index(start):document.index("</body>")].strip())
+        graph = json.loads(fragment.split("const GRAPH = ", 1)[1].split(";\n", 1)[0])
+        self.assertEqual(graph["topic"], topic)
+        self.assertEqual(graph["nodes"][1]["prereqs"], ["pitch"])
+        self.assertEqual(self.run_cli("graph", "music", "--codex", str(linked))[0], 1)
+        self.assertEqual(self.run_cli("graph", "music", "--codex", str(session))[0], 1)
+        self.assertEqual(session.read_bytes(), original)
+        self.assertEqual(linked.read_text(encoding="utf-8"), document)
+
+    def test_claude_snapshot_is_self_contained_page_around_codex_widget(self) -> None:
+        code, _, err = self.run_cli(
+            "init", "claude", "--topic", "Claude </title> & Co", "--mode", "exact",
+            "--subskill", "a:First", "--subskill", "b:Second", "--prereq", "b:a",
+        )
+        self.assertEqual(code, 0, err)
+        linked = self.state_dir / "antigravity.html"
+        linked.touch()
+        self.assertEqual(self.run_cli("graph", "claude", "--link", str(linked))[0], 0)
+        session = self.state_dir / "claude.json"
+        original = session.read_bytes()
+
+        out = self.state_dir / "claude-skills.html"
+        code, _, err = self.run_cli("graph", "claude", "--claude", str(out))
+        self.assertEqual(code, 0, err)
+        page = out.read_text(encoding="utf-8")
+        self.assertTrue(page.startswith("<!DOCTYPE html>"))
+        self.assertIn("<title>Knowledge Graph — Claude &lt;/title&gt; &amp; Co</title>", page)
+        for token in ("<script src=", "gstatic.com"):
+            self.assertNotIn(token, page.lower())
+        for token in ("--foreground:", "--popover:", "--primary-foreground:"):
+            self.assertIn(token, page)
+        # The app preview always reports a light scheme, so the page pins dark unless asked.
+        self.assertIn('<html lang="en" class="dark">', page)
+        self.assertIn("color-scheme:dark;--background:#0f1117;", page)
+        self.assertNotIn("prefers-color-scheme", page.split("</head>", 1)[0])
+        light = self.run_cli("graph", "claude", "--claude", "-", "--theme", "light")[1]
+        self.assertIn('<html lang="en" class="light">', light)
+        self.assertIn("color-scheme:light;--background:#f8fafc;", light)
+        self.assertEqual(self.run_cli("graph", "claude", "--codex", "-", "--theme", "light")[0], 1)
+        # The body is exactly the Codex fragment, so both hosts share one widget.
+        fragment = self.run_cli("graph", "claude", "--codex", "-")[1].strip()
+        self.assertEqual(page.split("<body>\n", 1)[1].split("\n</body>", 1)[0].strip(), fragment)
+        self.assertEqual(self.run_cli("graph", "claude", "--claude", str(linked))[0], 1)
+        self.assertEqual(self.run_cli("graph", "claude", "--claude", str(self.state_dir / "x.htm"))[0], 1)
+        self.assertEqual(session.read_bytes(), original)
+
+    def test_snapshots_carry_promotion_time_so_the_widget_expires_the_pulse(self) -> None:
+        def run(*args: str) -> str:
+            code, out, err = self.run_cli(*args)
+            self.assertEqual(code, 0, err)
+            return out
+
+        run("init", "pulse", "--topic", "Pulse", "--mode", "exact",
+            "--subskill", "a:First", "--subskill", "b:Second", "--prereq", "b:a")
+        for i in range(3):
+            run("diagnostic-q", "pulse", "a", "--outcome", "pass", "--summary", f"probe {i}")
+        run("place", "pulse", "a=2", "b=0", "--focus", "a")
+        for kind in ("explain", "apply"):
+            run("check", "pulse", "a", "--outcome", "pass", "--kind", kind, "--recall", "unprompted")
+        run("promote", "pulse", "a", "--reason", "Earned L3")
+        run("focus", "pulse", "b")
+        path = self.state_dir / "pulse.json"
+        original = path.read_bytes()
+        # No flag needed: every snapshot ships the pulse with its promotion time, and the
+        # widget plays it only while fresh (and pins the promoted card only then).
+        for host in ("--codex", "--claude"):
+            snapshot = run("graph", "pulse", host, "-")
+            self.assertIn('"p":"b","f":"b"', snapshot)
+            self.assertIn('"u":["a",2,3,["b"]]', snapshot)
+            promoted_at = int(snapshot.split('"t":', 1)[1].split("}", 1)[0])
+            self.assertLess(abs(time.time() - promoted_at), 60)
+            self.assertIn("LEVEL_UP_FRESH_SECONDS", snapshot)
+        self.assertEqual(path.read_bytes(), original)
+
+        # Promotions saved before timestamps existed never replay.
+        data = json.loads(original)
+        del data["last_promotion"]["at"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertNotIn('"u":', run("graph", "pulse", "--codex", "-"))
+
     def test_graph_artifact_link_and_auto_sync(self) -> None:
         code, _, _ = self.run_cli(
             "init",
@@ -485,12 +593,17 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn('"u":', artifact.read_text(encoding="utf-8"))
 
-        # Re-promote s1 (2 -> 3) then switch focus -> focus clears level-up pulse too
+        # Re-promote s1 (2 -> 3) then switch focus on the same turn -> preserves level-up/unlock pulse
         self.run_cli("check", "autosync-demo", "s1", "--outcome", "pass", "--kind", "explain", "--recall", "unprompted")
         self.run_cli("check", "autosync-demo", "s1", "--outcome", "pass", "--kind", "apply", "--recall", "unprompted")
         self.assertEqual(self.run_cli("promote", "autosync-demo", "s1", "--reason", "Earned L3")[0], 0)
         self.assertIn('"u":["s1",2,3,["s2"]]', artifact.read_text(encoding="utf-8"))
         self.assertEqual(self.run_cli("focus", "autosync-demo", "s2")[0], 0)
+        html_after_focus = artifact.read_text(encoding="utf-8")
+        self.assertIn('"f":"s2"', html_after_focus)
+        self.assertIn('"u":["s1",2,3,["s2"]]', html_after_focus)
+        # Subsequent turn or --sync clears the one-shot pulse
+        self.assertEqual(self.run_cli("graph", "autosync-demo", "--sync")[0], 0)
         self.assertNotIn('"u":', artifact.read_text(encoding="utf-8"))
 
         code, out, _ = self.run_cli("graph", "autosync-demo", "--unlink")

@@ -74,9 +74,11 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
 ```bash
 ./tutor map <slug> [--all-branches]                   # Exact SKILL.md ASCII map (user-facing)
 ./tutor map <slug> --verbose                          # One-shot mentor resume view (evidence, due reviews, recent checks & next move)
+./tutor graph <slug> --codex <path.html|->               # Read-only Codex inline snapshot
+./tutor graph <slug> --claude <path.html|-> [--theme dark|light] # Read-only self-contained page for the Claude app side panel (dark by default)
 ./tutor graph <slug> --html <path|->                  # Generate compact interactive HTML card-DAG widget (first render)
 ./tutor graph <slug> --link <artifact_path>           # Link created HTML artifact so every session save auto-syncs STATE/GRAPH
-./tutor graph <slug> --sync [path]                    # Sync live STATE into existing artifact (and clear prior level-up pulse)
+./tutor graph <slug> --sync [path]                    # Force-sync live STATE into an existing artifact (saves already do this)
 ./tutor graph <slug> --unlink                         # Detach linked HTML artifact path
 ./tutor final-start <slug>                            # Unlock final mixed assessment (requires all active >= target)
 ./tutor summary <slug>                                # Final map + weakest/most-fragile areas + calibration
