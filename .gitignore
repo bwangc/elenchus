@@ -8,3 +8,4 @@ exercises/*
 !exercises/.gitkeep
 *.docx
 *.pdf
+music-audio/
