@@ -67,15 +67,6 @@ APPLIED_KINDS = {
     "synthesis",
 }
 
-OPEN_EVALUATIVE_KINDS = {
-    "steelman",
-    "crux",
-    "source_critique",
-    "synthesis",
-    "adversarial",
-    "flaw_find",
-}
-
 # Expanding spaced-review intervals (turns and calendar days)
 TURN_INTERVALS = [7, 12, 18, 28, 40]
 DAY_INTERVALS = [1, 3, 7, 14, 30]
@@ -83,6 +74,18 @@ DAY_INTERVALS = [1, 3, 7, 14, 30]
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def parse_utc_iso(ts: Optional[str]) -> Optional[datetime]:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        return None
 
 
 @dataclass

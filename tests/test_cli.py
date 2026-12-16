@@ -950,6 +950,45 @@ class TestTutorCLI(unittest.TestCase):
             self.assertIn("Territory in 44 BC.", out)
             self.assertNotIn("Audio.ogg", out)
 
+    def test_init_branch_validation_and_focus_branch_guard(self) -> None:
+        # Mixing branched and unbranched subskills is rejected
+        code, _, err = self.run_cli(
+            "init", "mixed", "--topic", "Mixed", "--mode", "exact",
+            "--branch", "b1:Branch One", "--subskill", "b1/a:First", "--subskill", "orphan:Second",
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("mix", err.lower())
+
+        # --active-branch is sanitized to match branch slugs
+        code, _, err = self.run_cli(
+            "init", "clean-branch", "--topic", "Clean", "--mode", "exact",
+            "--branch", "b1:Branch One", "--branch", "b2:Branch Two",
+            "--active-branch", "B2",
+            "--subskill", "b1/a:First", "--subskill", "b2/b:Second",
+        )
+        self.assertEqual(code, 0, err)
+        self.run_cli("place", "clean-branch", "b=1")
+
+        # Focusing a subskill in an inactive branch is rejected
+        code, _, err = self.run_cli("focus", "clean-branch", "a")
+        self.assertEqual(code, 1)
+        self.assertIn("outside the active branch", err)
+
+    def test_card_lines_truncation_and_clean_widget_html(self) -> None:
+        from tutor_engine.graph_widget import _card_lines
+
+        self.assertEqual(_card_lines("Electromagnetism Basics"), ["Electromagn…", "Basics"])
+
+        self.run_cli(
+            "init", "widget", "--topic", "Widget", "--mode", "exact",
+            "--subskill", "a:Alpha", "--subskill", "b:Beta", "--prereq", "b:a",
+        )
+        _, html_doc, err = self.run_cli("graph", "widget", "--html", "-")
+        self.assertNotIn("passesBehind", html_doc)
+        self.assertNotIn("const fanout", html_doc)
+        self.assertNotIn("overall-readout').innerHTML", html_doc)
+        self.assertIn("(hoverId || pinnedId) === LEVEL_UP.id", html_doc)
+
 
 if __name__ == "__main__":
     unittest.main()

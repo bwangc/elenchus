@@ -34,8 +34,13 @@ def _decode_session(data: bytes, slug: str) -> Session:
         raise ValueError(f"Expected session '{slug}', found '{session.slug}'.")
     if session.phase not in VALID_PHASES or session.mode not in VALID_MODES:
         raise ValueError(f"Invalid course phase or mode for '{slug}'.")
-    if session.target_level not in (4, 5) or any(
-        not isinstance(s.level, int) or not 0 <= s.level <= 5 for s in session.subskills
+    if (
+        isinstance(session.target_level, bool)
+        or session.target_level not in (4, 5)
+        or any(
+            isinstance(s.level, bool) or not isinstance(s.level, int) or not 0 <= s.level <= 5
+            for s in session.subskills
+        )
     ):
         raise ValueError(f"Invalid skill or target level for '{slug}'.")
     session._loaded_digest = hashlib.sha256(data).digest()
@@ -63,6 +68,9 @@ class SessionStore:
     def session_path(self, slug: str) -> Path:
         return self.state_dir / f"{sanitize_slug(slug)}.json"
 
+    def _lock_path(self, slug: str) -> Path:
+        return self.state_dir / ".locks" / f"{sanitize_slug(slug)}.lock"
+
     def exists(self, slug: str) -> bool:
         return self.session_path(slug).exists()
 
@@ -74,7 +82,7 @@ class SessionStore:
         if previous == path:
             yield
             return
-        with exclusive_lock(path.with_suffix(".lock")):
+        with exclusive_lock(self._lock_path(slug)):
             self._local.locked = path
             try:
                 yield
@@ -100,18 +108,31 @@ class SessionStore:
             digest = hashlib.sha256(previous).digest() if previous is not None else None
             if not overwrite and session._loaded_digest != digest:
                 raise ValueError(f"Session '{session.slug}' changed on disk. Reload before saving.")
+
+            backup = self.state_dir / ".backups" / path.name
+            rotate_previous = previous is not None
             if overwrite and previous is not None:
-                # Never rotate a damaged file into the last good backup.
-                _decode_session(previous, path.stem)
+                # Never rotate a damaged file into the last good backup; quarantine it instead.
+                try:
+                    _decode_session(previous, path.stem)
+                except ValueError:
+                    atomic_write(backup.with_suffix(".damaged"), previous)
+                    rotate_previous = False
 
             session.updated_at = utc_now_iso()
             payload = (json.dumps(session.to_dict(), indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-            backup = self.state_dir / ".backups" / path.name
-            if previous is not None:
-                atomic_write(backup, previous)
-            elif not backup.exists():
-                atomic_write(backup, payload)
-            atomic_write(path, payload)
+            if previous is not None and rotate_previous:
+                pending_backup = backup.with_suffix(".pending")
+                try:
+                    atomic_write(pending_backup, previous)
+                    atomic_write(path, payload)
+                    os.replace(pending_backup, backup)
+                finally:
+                    pending_backup.unlink(missing_ok=True)
+            else:
+                atomic_write(path, payload)
+                if not backup.exists():
+                    atomic_write(backup, payload)
             session._loaded_digest = hashlib.sha256(payload).digest()
             _sync_link(session)
         return path
@@ -146,12 +167,19 @@ class SessionStore:
             _sync_link(restored)
         return path
 
-    def list_sessions(self) -> list[Session]:
+    def scan_sessions(self) -> tuple[list[Session], list[tuple[str, str]]]:
         sessions: list[Session] = []
+        damaged: list[tuple[str, str]] = []
         for path in sorted(self.state_dir.glob("*.json")):
             try:
                 sessions.append(_decode_session(path.read_bytes(), path.stem))
-            except (ValueError, FileNotFoundError):
+            except FileNotFoundError:
                 continue
+            except ValueError as exc:
+                damaged.append((path.stem, str(exc)))
         sessions.sort(key=lambda s: s.updated_at, reverse=True)
+        return sessions, damaged
+
+    def list_sessions(self) -> list[Session]:
+        sessions, _ = self.scan_sessions()
         return sessions

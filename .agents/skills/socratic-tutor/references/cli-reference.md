@@ -7,7 +7,7 @@ saved to `state/<slug>.json`.
 
 ```bash
 ./tutor list                                          # List existing sessions
-./tutor profile [--json] [--exclude <slug>] [--all]   # Cross-session learner memory digest (3+/5 skills, theses, misconceptions)
+./tutor profile [--json | --brief] [--exclude <slug>] [--all]   # Cross-session learner memory digest (3+/5 skills, theses, misconceptions)
 ./tutor media "<query>" [--limit 5] [--width 1200] [--download <path> --index 1]  # Search Wikimedia Commons for direct image URLs
 ./tutor init <slug> --topic "Title" --mode exact|open --target 4 \
   [--external-prereq "..."] \
@@ -22,7 +22,7 @@ saved to `state/<slug>.json`.
 ## Diagnostic Phase
 
 ```bash
-./tutor diagnostic-q <slug> <subskill> --outcome pass|partial|fail --band easy|medium|hard [--add-mc "..."] --summary "..."
+./tutor diagnostic-q <slug> <subskill> --outcome pass|partial|fail --band easy|medium|hard|edge-case [--add-mc "..."] --summary "..."
 ./tutor place <slug> s1=2 s2=0 s3=3 [--focus s2] [--link <artifact_path>]
 ```
 
@@ -74,13 +74,15 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
 ```bash
 ./tutor map <slug> [--all-branches]                   # Exact SKILL.md ASCII map (user-facing)
 ./tutor map <slug> --verbose                          # One-shot mentor resume view (evidence, due reviews, recent checks & next move)
+./tutor resume <slug>                                 # Optional compact read-only preview of recent branch context & next action
 ./tutor graph <slug> --codex <path.html|->               # Read-only Codex inline snapshot
 ./tutor graph <slug> --claude <path.html|-> [--theme dark|light] # Read-only self-contained page for the Claude app side panel (dark by default)
 ./tutor graph <slug> --html <path|->                  # Generate compact interactive HTML card-DAG widget (first render)
 ./tutor graph <slug> --link <artifact_path>           # Link created HTML artifact so every session save auto-syncs STATE/GRAPH
 ./tutor graph <slug> --sync [path]                    # Force-sync live STATE into an existing artifact (saves already do this)
 ./tutor graph <slug> --unlink                         # Detach linked HTML artifact path
-./tutor final-start <slug>                            # Unlock final mixed assessment (requires all active >= target)
+./tutor final-start <slug> [--force]                  # Unlock final mixed assessment (requires all active >= target unless --force)
+./tutor recover <slug> [--replace]                    # Restore a missing/damaged session from backup (or roll back one save with --replace)
 ./tutor summary <slug>                                # Final map + weakest/most-fragile areas + calibration
 ./tutor history <slug> [--limit 20]                   # Recent check log
 ```
@@ -101,7 +103,8 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
   least `1` with `recall=unprompted`, and `devil_advocate != caved`.
 - **Level 3→4 (independent)**: `>= 2` independent passing checks with `>= 2` `recall=unprompted`
   first-try passes + at least `1` applied kind (`predict`, `explain`, `apply`, `flaw_find`,
-  `connect`, `debug`, `exercise`, `edge_case`, `adversarial`, `teach_back`).
+  `connect`, `debug`, `exercise`, `edge_case`, `adversarial`, `teach_back`, `integrative`,
+  `steelman`, `crux`, `source_critique`, `synthesis`).
 - **Level 4→5 (mastery)**: Same `>= 2` unprompted first-try floor + at least `1`
   `edge_case`/`adversarial` (or `devil_advocate=held`) pass AND at least `1` `teach_back` pass
   (in `open` mode: `steelman`/`adversarial`/`source_critique` + `teach_back`/`crux`/`synthesis`).

@@ -12,6 +12,7 @@ from typing import Iterator
 @contextmanager
 def exclusive_lock(path: Path) -> Iterator[None]:
     """Keep a stable lock file across atomic replacements of the data file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as lock:
         if os.name == "nt":
             import msvcrt

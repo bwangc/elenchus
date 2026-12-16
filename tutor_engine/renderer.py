@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from .models import LEVEL_LABELS, CheckRecord, Misconception, Session, Subskill
+from .models import CheckRecord, Session, Subskill, parse_utc_iso
 from .rules import (
     calibration_stats,
     due_reviews,
@@ -147,7 +147,7 @@ def render_verbose_status(session: Session) -> str:
 
     lines.append("\nSubskill Evidence & Next-Level Requirements:")
     for sub in session.active_subskills():
-        missing = missing_promotion_requirements(sub, session.target_level, mode=session.mode)
+        missing = missing_promotion_requirements(sub, mode=session.mode)
         missing_txt = "minimum floor met (tutor judgment to promote)" if not missing else "; ".join(missing)
         prereq_txt = f" [prereqs: {', '.join(sub.prereqs)}]" if sub.prereqs else ""
         lines.append(
@@ -260,15 +260,10 @@ def render_summary(session: Session) -> str:
 
 
 def _days_since(iso_ts: Optional[str], now: datetime) -> Optional[int]:
-    if not iso_ts:
+    dt = parse_utc_iso(iso_ts)
+    if dt is None:
         return None
-    try:
-        dt = datetime.fromisoformat(iso_ts.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return max(0, (now - dt).days)
-    except ValueError:
-        return None
+    return max(0, (now - dt).days)
 
 
 def build_learner_profile(

@@ -38,6 +38,7 @@ from tutor_engine.rules import (
     resolve_misconception,
     select_default_focus,
     set_encompass,
+    set_focus,
     skepticism_tier,
     start_final_assessment,
     update_thesis,
@@ -693,6 +694,107 @@ class TestSocraticRules(unittest.TestCase):
         self.assertIn("s1", due_ids)
         self.assertNotIn("s2", due_ids)
         self.assertEqual(due[0]["learning_speed"], 0.65)
+
+    def test_final_assessment_discipline_pulse_and_unprompted_guard(self) -> None:
+        s = make_session(target_level=4)
+        apply_diagnostic_placement(s, {"s1": 4, "s2": 4, "s3": 4}, focus_id="s1")
+        s.turn = 3  # turn % 3 == 0 so discipline_pulse fires
+        start_final_assessment(s)
+
+        plan_q = next_action(s)
+        self.assertEqual(plan_q["action"], "FINAL_ASSESSMENT_QUESTION")
+        self.assertIsNotNone(plan_q["discipline_pulse"])
+
+        # Spaced review is rejected during final_assessment
+        with self.assertRaises(ValueError):
+            record_check(s, "s1", outcome="pass", kind="apply", is_review=True)
+
+        # Prompted or post-explanation passes must NOT mark subskill passed in final_assessment
+        r_prompted = record_check(s, "s1", outcome="pass", kind="apply", recall="prompted")
+        self.assertNotIn("s1", s.final_assessment.passed_subskills)
+        self.assertTrue(any("requires unprompted recall" in g for g in r_prompted.guidance))
+
+        record_explanation(s, "s1", note="Clarified corner case")
+        r_post_exp = record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted")
+        self.assertEqual(r_post_exp.check.recall, "post_explanation")
+        self.assertNotIn("s1", s.final_assessment.passed_subskills)
+
+        # Clean unprompted passes advance through remaining skills to FINAL_INTEGRATIVE_PROBLEM
+        s.turn += 3
+        for sid in ("s1", "s2", "s3"):
+            record_check(s, sid, outcome="pass", kind="apply", recall="unprompted")
+        s.turn = 12  # turn % 3 == 0
+        plan_int = next_action(s)
+        self.assertEqual(plan_int["action"], "FINAL_INTEGRATIVE_PROBLEM")
+        self.assertIsNotNone(plan_int["discipline_pulse"])
+
+    def test_set_focus_branch_guard_and_override_reopens_completed(self) -> None:
+        s = Session(
+            slug="branched",
+            topic="Branched",
+            created_at=utc_now_iso(),
+            updated_at=utc_now_iso(),
+            phase="completed",
+            active_branch="b1",
+            branches={"b1": "Branch 1", "b2": "Branch 2"},
+            completed_branches=["b1", "b2"],
+            subskills=[
+                Subskill(id="a", name="A", level=4, branch="b1"),
+                Subskill(id="b", name="B", level=4, branch="b2"),
+            ],
+        )
+
+        # Inactive branch focus is rejected by set_focus, and stale out-of-branch focus is ignored by next_action
+        with self.assertRaises(ValueError):
+            set_focus(s, "b")
+
+        # Invalid override leaves turn untouched
+        prev_turn = s.turn
+        with self.assertRaises(KeyError):
+            apply_user_requested_override(s, action="level", requested_by_user=True, reason="bad", subskill_id="missing", new_level=2)
+        self.assertEqual(s.turn, prev_turn)
+
+        # Lowering a skill in another branch removes it from completed_branches
+        apply_user_requested_override(
+            s, action="level", requested_by_user=True, reason="forgot b", subskill_id="b", new_level=2
+        )
+        self.assertEqual(s.completed_branches, ["b1"])
+        self.assertEqual(s.phase, "completed")
+
+        # Lowering a skill in the active branch reopens completed -> teaching and focuses it
+        apply_user_requested_override(
+            s, action="level", requested_by_user=True, reason="forgot a", subskill_id="a", new_level=2
+        )
+        self.assertEqual(s.phase, "teaching")
+        self.assertEqual(s.completed_branches, [])
+        self.assertEqual(s.current_focus, "a")
+
+        # Stale out-of-branch current_focus never hijacks next_action
+        s.current_focus = "b"
+        self.assertEqual(next_action(s)["subskill_id"], "a")
+
+    def test_multiday_fire_credit_and_remove_subskill_cleanup(self) -> None:
+        s = make_session(target_level=4)
+        add_prereq(s, "s2", "s1")
+        apply_diagnostic_placement(s, {"s1": 3, "s2": 3, "s3": 3}, focus_id="s2")
+        s1 = s.get_subskill("s1")
+        # 2 days elapsed against stage-1 day_threshold=3 -> 2/3 day progress > 0.15 minimum discount
+        two_days_ago = (datetime.now(timezone.utc) - timedelta(days=2)).replace(microsecond=0).isoformat()
+        s1.last_reviewed_at = two_days_ago
+        s1.last_checked_at = two_days_ago
+        record_check(s, "s2", outcome="pass", kind="apply", recall="unprompted")
+        self.assertGreater(s1.implicit_review_credit, 0.3)
+
+        # remove_subskill cleans up failed_subskills and stale last_promotion
+        start_final_assessment(s, force=True)
+        record_check(s, "s3", outcome="fail", kind="apply", recall="unprompted")
+        self.assertIn("s3", s.final_assessment.failed_subskills)
+        s.last_promotion = {"id": "s1", "from": 2, "to": 3, "turn": s.turn, "unlocked": ["s3"], "at": utc_now_iso()}
+        remove_subskill(s, "s3")
+        self.assertNotIn("s3", s.final_assessment.failed_subskills)
+        self.assertEqual(s.last_promotion["unlocked"], [])
+        remove_subskill(s, "s1")
+        self.assertIsNone(s.last_promotion)
 
 
 if __name__ == "__main__":

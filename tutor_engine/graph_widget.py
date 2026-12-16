@@ -5,7 +5,6 @@ from __future__ import annotations
 import html
 import json
 import re
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +13,8 @@ from .graph import (
     frontier_classification,
     topological_layers,
 )
-from .models import Session, Subskill
-from .rules import _topic_learning_speed
+from .models import Session, Subskill, parse_utc_iso
+from .spaced_review import topic_learning_speed
 
 CHART_VARS = [
     "var(--qt-sky)",
@@ -75,6 +74,8 @@ def _card_lines(name: str, line1_max: int = 12, line2_max: int = 15) -> list[str
         if len(line1) > line2_max:
             line1 = line1[: line2_max - 1].rstrip(" ,&-") + "…"
         return [line1]
+    if len(line1) > line1_max:
+        line1 = line1[: line1_max - 1].rstrip(" ,&-") + "…"
 
     line2_toks: list[tuple[str, str]] = []
     truncated = False
@@ -368,13 +369,8 @@ def build_graph_state(session: Session) -> dict[str, Any]:
     promoted_at: int | None = None
     lp = session.last_promotion
     if lp and lp.get("turn") == session.turn and lp.get("to", 0) > lp.get("from", 0):
-        try:
-            at = datetime.fromisoformat(lp.get("at") or "")
-        except ValueError:
-            at = None
+        at = parse_utc_iso(lp.get("at"))
         if at is not None:
-            if at.tzinfo is None:
-                at = at.replace(tzinfo=timezone.utc)
             promoted_at = int(at.timestamp())
             level_up_payload = [lp["id"], lp["from"], lp["to"]]
             if lp.get("unlocked"):
@@ -386,7 +382,7 @@ def build_graph_state(session: Session) -> dict[str, Any]:
         lvl = sub.level
         credit = round(sub.implicit_review_credit, 2)
         penalty = round(sub.upward_penalty, 2)
-        speed = _topic_learning_speed(sub)
+        speed = topic_learning_speed(sub)
         covered = [fid for fid in sub.facets if fid in sub.covered_facets]
         if lvl == 0 and st == "locked" and credit == 0 and penalty == 0 and speed == 1.0 and not covered:
             continue

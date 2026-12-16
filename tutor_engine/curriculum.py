@@ -1,0 +1,356 @@
+"""Curriculum, branch, prerequisite, facet, misconception, and thesis state mutations."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from .graph import SkillGraph, validate_dag
+from .models import (
+    VALID_THESIS_STATUSES,
+    FinalAssessmentState,
+    Misconception,
+    Session,
+    Subskill,
+    Thesis,
+    utc_now_iso,
+)
+from .spaced_review import frontier_compression_score
+
+
+def active_skill(session: Session, sid: str) -> Subskill:
+    sub = session.get_subskill(sid)
+    if session.active_branch and sub.branch != session.active_branch:
+        raise ValueError(f"'{sid}' is outside the active branch '{session.active_branch}'. Switch branches first.")
+    return sub
+
+
+def unmet_prereqs(session: Session, subskill: Subskill, min_level: int = 3) -> list[Subskill]:
+    """Return prerequisite subskills whose level is still below min(min_level, target_level)."""
+    return SkillGraph(session).unmet_prereqs(subskill, min_level)
+
+
+def select_default_focus(session: Session) -> Optional[str]:
+    """Choose the next frontier subskill (prereqs solid first, lowest level, core fan-out, review compression)."""
+    active = session.active_subskills()
+    candidates = [s for s in active if s.level < session.target_level]
+    if not candidates:
+        return None
+
+    graph = SkillGraph(session)
+    active_ids = {s.id for s in active}
+    frontier = []
+    branch_frontier = []
+    for sub in candidates:
+        unmet = graph.unmet_prereqs(sub)
+        if not unmet:
+            frontier.append(sub)
+        elif all(p.id not in active_ids for p in unmet):
+            branch_frontier.append(sub)
+
+    def _frontier_key(s: Subskill) -> tuple[int, int, float]:
+        # Lowest level first; among ties, prioritize core trunks (most downstream dependents)
+        # then highest FIRe compression score (fends off aging ancestor reviews).
+        core_fanout = len(graph.descendants(s.id))
+        return (s.level, -core_fanout, -frontier_compression_score(graph, s, session.turn))
+
+    # Relax cross-branch prerequisites only when nothing is fully unlocked.
+    if frontier or branch_frontier:
+        return min(frontier or branch_frontier, key=_frontier_key).id
+
+    # Fallback: lowest level in curriculum order
+    return min(candidates, key=lambda s: s.level).id
+
+
+def set_focus(session: Session, subskill_id: str) -> Subskill:
+    """Set focus to a subskill in the active branch."""
+    sub = active_skill(session, subskill_id)
+    session.current_focus = sub.id
+    return sub
+
+
+def switch_branch(session: Session, branch: str) -> None:
+    """Move the current assessment with its branch, including interrupted attempts."""
+    if branch not in session.branches:
+        raise ValueError(f"Unknown branch '{branch}'. Available: {list(session.branches)}")
+    if branch == session.active_branch:
+        return
+    active = [s for s in session.subskills if s.branch == branch]
+    if not active:
+        raise ValueError(f"Branch '{branch}' has no subskills.")
+
+    if session.active_branch and session.final_assessment.attempt_number:
+        session.branch_assessments[session.active_branch] = session.final_assessment
+    session.active_branch = branch
+    session.final_assessment = session.branch_assessments.pop(branch, FinalAssessmentState())
+    session.last_promotion = None
+    session.current_focus = None
+    if branch in session.completed_branches:
+        session.phase = "completed"
+    elif session.final_assessment.active:
+        session.phase = "final_assessment"
+    elif any(s.diagnostic_level is not None for s in active):
+        session.phase = "teaching"
+        session.current_focus = select_default_focus(session)
+    else:
+        session.phase = "diagnostic"
+
+
+def add_subskill(
+    session: Session,
+    subskill_id: str,
+    name: str,
+    short_name: str = "",
+    level: int = 0,
+    branch: Optional[str] = None,
+    description: str = "",
+    level5_criteria: str = "",
+    prereqs: Optional[list[str]] = None,
+    position: str = "end",
+) -> Subskill:
+    """Add a new subskill mid-session cleanly."""
+    if not (0 <= level <= 5):
+        raise ValueError(f"Level must be 0..5, got {level}.")
+    if position not in ("start", "end"):
+        raise ValueError(f"Position must be 'start' or 'end', got {position!r}.")
+    if any(s.id == subskill_id for s in session.subskills):
+        raise ValueError(f"Subskill '{subskill_id}' already exists.")
+
+    resolved_branch = branch
+    if resolved_branch is None and session.active_branch:
+        resolved_branch = session.active_branch
+    if resolved_branch is not None and session.branches and resolved_branch not in session.branches:
+        raise ValueError(f"Unknown branch '{resolved_branch}'. Available: {list(session.branches.keys())}")
+
+    valid_ids = {s.id for s in session.subskills}
+    clean_prereqs = list(dict.fromkeys(prereqs or []))
+    for pid in clean_prereqs:
+        if pid not in valid_ids:
+            raise ValueError(f"Unknown prerequisite subskill '{pid}'. Available: {sorted(valid_ids)}")
+
+    now = utc_now_iso()
+    sub = Subskill(
+        id=subskill_id,
+        name=name.strip(),
+        short_name=short_name.strip(),
+        branch=resolved_branch,
+        description=description.strip(),
+        level=level,
+        diagnostic_level=level if session.phase != "diagnostic" else None,
+        last_checked_turn=session.turn if session.phase != "diagnostic" else None,
+        last_checked_at=now if session.phase != "diagnostic" else None,
+        last_reviewed_turn=session.turn if session.phase != "diagnostic" else None,
+        last_reviewed_at=now if session.phase != "diagnostic" else None,
+        review_stage=1 if level >= 3 else 0,
+        level5_criteria=level5_criteria.strip(),
+        prereqs=clean_prereqs,
+    )
+    if position == "start":
+        session.subskills.insert(0, sub)
+    else:
+        session.subskills.append(sub)
+
+    try:
+        validate_dag(session.subskills)
+    except ValueError:
+        session.subskills.remove(sub)
+        raise
+
+    if session.phase == "completed" and level < session.target_level and sub.branch == session.active_branch:
+        session.phase = "teaching"
+        if session.active_branch and session.active_branch in session.completed_branches:
+            session.completed_branches.remove(session.active_branch)
+        session.current_focus = sub.id
+    elif session.phase == "teaching" and session.current_focus is None:
+        session.current_focus = select_default_focus(session)
+
+    return sub
+
+
+def remove_subskill(session: Session, subskill_id: str) -> Subskill:
+    """Remove a subskill from a session (refusing to leave an active scope empty)."""
+    target = session.get_subskill(subskill_id)
+    same_scope = [s for s in session.subskills if s.branch == target.branch]
+    if len(same_scope) <= 1:
+        raise ValueError(f"Cannot remove '{subskill_id}' — it is the last subskill in its scope.")
+
+    session.subskills = [s for s in session.subskills if s.id != subskill_id]
+    for s in session.subskills:
+        s.prereqs = [pid for pid in s.prereqs if pid != subskill_id]
+        s.encompasses.pop(subskill_id, None)
+    if session.current_focus == subskill_id:
+        session.current_focus = select_default_focus(session)
+    for assessment in [session.final_assessment, *session.branch_assessments.values()]:
+        if subskill_id in assessment.passed_subskills:
+            assessment.passed_subskills.remove(subskill_id)
+        if subskill_id in assessment.failed_subskills:
+            assessment.failed_subskills.remove(subskill_id)
+    if session.last_promotion:
+        if session.last_promotion.get("id") == subskill_id:
+            session.last_promotion = None
+        elif subskill_id in session.last_promotion.get("unlocked", []):
+            session.last_promotion["unlocked"] = [
+                uid for uid in session.last_promotion["unlocked"] if uid != subskill_id
+            ]
+    return target
+
+
+def add_prereq(session: Session, subskill_id: str, prereq_id: str) -> tuple[str, str]:
+    """Wire prereq_id as an upstream prerequisite of subskill_id, rejecting cycles."""
+    sub = session.get_subskill(subskill_id)
+    session.get_subskill(prereq_id)
+    if prereq_id == sub.id:
+        raise ValueError(f"Subskill '{sub.id}' cannot be a prerequisite of itself.")
+    if prereq_id in sub.prereqs:
+        return sub.id, prereq_id
+
+    sub.prereqs.append(prereq_id)
+    try:
+        validate_dag(session.subskills)
+    except ValueError:
+        sub.prereqs.remove(prereq_id)
+        raise
+    return sub.id, prereq_id
+
+
+def remove_prereq(session: Session, subskill_id: str, prereq_id: str) -> tuple[str, str]:
+    """Remove an upstream prerequisite edge from subskill_id."""
+    sub = session.get_subskill(subskill_id)
+    if prereq_id not in sub.prereqs:
+        raise ValueError(f"'{prereq_id}' is not a prerequisite of '{sub.id}'.")
+    sub.prereqs = [pid for pid in sub.prereqs if pid != prereq_id]
+    return sub.id, prereq_id
+
+
+def set_encompass(session: Session, subskill_id: str, target_id: str, weight: float) -> tuple[str, str, float]:
+    """Set an explicit FIRe encompassing weight (0.0-1.0) from subskill_id -> target_id."""
+    sub = session.get_subskill(subskill_id)
+    session.get_subskill(target_id)
+    if target_id == sub.id:
+        raise ValueError(f"Subskill '{sub.id}' cannot encompass itself.")
+    if not (0.0 <= weight <= 1.0):
+        raise ValueError(f"Encompassing weight must be in [0.0, 1.0], got {weight}.")
+    sub.encompasses[target_id] = round(float(weight), 3)
+    return sub.id, target_id, sub.encompasses[target_id]
+
+
+def remove_encompass(session: Session, subskill_id: str, target_id: str) -> tuple[str, str]:
+    """Remove an explicit encompassing weight override (reverts to default if target is a prereq)."""
+    sub = session.get_subskill(subskill_id)
+    if target_id not in sub.encompasses:
+        raise ValueError(f"No explicit encompassing weight for '{target_id}' on '{sub.id}'.")
+    del sub.encompasses[target_id]
+    return sub.id, target_id
+
+
+def add_facet(session: Session, subskill_id: str, facet_id: str, description: str) -> tuple[str, str]:
+    """Add or update a competency facet on a subskill (judgment-based breadth checklist)."""
+    sub = session.get_subskill(subskill_id)
+    desc = description.strip()
+    if not desc:
+        raise ValueError("Facet description cannot be empty.")
+    sub.facets[facet_id] = desc
+    return facet_id, desc
+
+
+def facet_coverage_summary(subskill: Subskill) -> tuple[list[str], list[str]]:
+    """Return (covered_facet_ids, uncovered_facet_ids) in curriculum order."""
+    if not subskill.facets:
+        return [], []
+    covered = [fid for fid in subskill.facets if fid in subskill.covered_facets]
+    uncovered = [fid for fid in subskill.facets if fid not in subskill.covered_facets]
+    return covered, uncovered
+
+
+def add_misconception(session: Session, subskill_id: str, description: str) -> Misconception:
+    session.get_subskill(subskill_id)
+    mid = f"mc-{len(session.misconceptions) + 1:03d}"
+    mc = Misconception(
+        id=mid,
+        subskill_id=subskill_id,
+        description=description.strip(),
+        detected_at=utc_now_iso(),
+        detected_turn=session.turn,
+    )
+    session.misconceptions.append(mc)
+    return mc
+
+
+def resolve_misconception(session: Session, misconception_id: str, note: str = "") -> Misconception:
+    for mc in session.misconceptions:
+        if mc.id == misconception_id:
+            mc.status = "resolved"
+            mc.resolved_at = utc_now_iso()
+            mc.resolved_turn = session.turn
+            mc.resolution_note = note.strip()
+            return mc
+    raise KeyError(f"Unknown misconception '{misconception_id}'.")
+
+
+def add_thesis(
+    session: Session,
+    subskill_id: str,
+    claim: str,
+    confidence: Optional[float] = None,
+    crux: str = "",
+) -> Thesis:
+    """Record a learner's substantive take/thesis in open-ended domains."""
+    session.get_subskill(subskill_id)
+    if confidence is not None and not (0.0 <= confidence <= 1.0):
+        raise ValueError(f"Confidence must be in [0.0, 1.0], got {confidence}.")
+    now = utc_now_iso()
+    tid = f"th-{len(session.theses) + 1:03d}"
+    th = Thesis(
+        id=tid,
+        subskill_id=subskill_id,
+        claim=claim.strip(),
+        created_at=now,
+        created_turn=session.turn,
+        updated_at=now,
+        confidence=confidence,
+        crux=crux.strip(),
+        status="active",
+        history=[],
+    )
+    session.theses.append(th)
+    return th
+
+
+def update_thesis(
+    session: Session,
+    thesis_id: str,
+    claim: Optional[str] = None,
+    confidence: Optional[float] = None,
+    crux: Optional[str] = None,
+    status: Optional[str] = None,
+    note: str = "",
+) -> Thesis:
+    """Update a learner's thesis/confidence/crux when evidence causes a revision."""
+    if confidence is not None and not (0.0 <= confidence <= 1.0):
+        raise ValueError(f"Confidence must be in [0.0, 1.0], got {confidence}.")
+    if status is not None and status not in VALID_THESIS_STATUSES:
+        raise ValueError(f"Invalid status '{status}'. Must be one of {VALID_THESIS_STATUSES}.")
+    for th in session.theses:
+        if th.id == thesis_id:
+            now = utc_now_iso()
+            th.history.append(
+                {
+                    "turn": session.turn,
+                    "timestamp": now,
+                    "prev_claim": th.claim,
+                    "prev_confidence": th.confidence,
+                    "prev_crux": th.crux,
+                    "prev_status": th.status,
+                    "note": note.strip(),
+                }
+            )
+            if claim is not None:
+                th.claim = claim.strip()
+            if confidence is not None:
+                th.confidence = confidence
+            if crux is not None:
+                th.crux = crux.strip()
+            if status is not None:
+                th.status = status
+            th.updated_at = now
+            return th
+    raise KeyError(f"Unknown thesis '{thesis_id}'.")

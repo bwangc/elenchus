@@ -430,7 +430,6 @@
             d: `M ${x1} ${y1} Q ${midX} ${arcY}, ${x2} ${y2}`,
             mx: midX,
             my: 0.25 * y1 + 0.5 * arcY + 0.25 * y2,
-            passesBehind: false,
           };
         }
 
@@ -456,19 +455,6 @@
           ];
         };
         const otherNodes = NODES.filter(m => m.id !== src.id && m.id !== target.id);
-        let passesBehind = false;
-        if (otherNodes.length) {
-          for (let i = 1; i < 20; i++) {
-            const [px, py] = cubicPt(i / 20);
-            if (otherNodes.some(m =>
-              px >= COL_X[m.col] - 3 && px <= COL_X[m.col] + NODE_W + 3 &&
-              py >= ROW_Y(m.row) - 3 && py <= ROW_Y(m.row) + NODE_H + 3
-            )) {
-              passesBehind = true;
-              break;
-            }
-          }
-        }
         const badgeOccluded = (px, py) => otherNodes.some(m =>
           px + 18 >= COL_X[m.col] && px - 18 <= COL_X[m.col] + NODE_W &&
           py + 9 >= ROW_Y(m.row) && py - 9 <= ROW_Y(m.row) + NODE_H
@@ -481,7 +467,7 @@
             if (!badgeOccluded(cx, cy)) { mx = cx; my = cy; break; }
           }
         }
-        return { d, mx, my, passesBehind };
+        return { d, mx, my };
       }
 
       NODES.forEach(target => {
@@ -489,7 +475,7 @@
           const src = byId[pid];
           if (!src) return;
           const isTransitive = target.prereqs.some(other => other !== pid && getAncestors(other).has(pid));
-          const { d, mx, my, passesBehind } = routeEdge(src, target);
+          const { d, mx, my } = routeEdge(src, target);
 
           const explicitW = target.encompasses[pid];
           const isNonDefaultFire = explicitW !== undefined && Math.abs(explicitW - 0.5) > 0.001;
@@ -516,7 +502,7 @@
             edgesGroup.appendChild(badge);
           }
 
-          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire, isZeroFire, isExtraFire: false, isTransitive, passesBehind });
+          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire, isZeroFire, isExtraFire: false, isTransitive });
         });
       });
 
@@ -529,7 +515,7 @@
           if (target.prereqs.includes(pid) || w <= 0) return;
           const src = byId[pid];
           if (!src) return;
-          const { d, mx: bx, my: by, passesBehind } = routeEdge(src, target);
+          const { d, mx: bx, my: by } = routeEdge(src, target);
 
           const path = el('path', {
             d, class: 'edge-path', stroke: 'var(--muted-foreground)', 'stroke-width': '1.5',
@@ -549,7 +535,7 @@
           }, label));
           extraEdgesGroup.appendChild(badge);
 
-          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire: w >= 0.7, isZeroFire: false, isExtraFire: true, passesBehind });
+          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire: w >= 0.7, isZeroFire: false, isExtraFire: true });
         });
       });
 
@@ -600,7 +586,6 @@
         const x = COL_X[n.col];
         const y = ROW_Y(n.row);
         const bColor = (BRANCH_MAP[n.branch] || DATA.branches[0]).color;
-        const fanout = getDescendants(n.id).size;
         const isLevelUp = Boolean(LEVEL_UP && LEVEL_UP.id === n.id);
         const isUnlockedNow = Boolean(LEVEL_UP && LEVEL_UP.unlocked.has(n.id));
         const g = el('g', { class: 'node-group', transform: `translate(${x}, ${y})` });
@@ -864,8 +849,14 @@
       const scoped = activeBranch === 'all' ? NODES : NODES.filter(n => n.branch === activeBranch);
       const pct = scoped.length ? Math.round(scoped.reduce((s, n) => s + n.level, 0) / (scoped.length * 5) * 100) : 0;
       const scopeLbl = activeBranch === 'all' ? 'Course' : (BRANCH_MAP[activeBranch]?.short.split(' ')[0] || 'Branch');
-      document.getElementById('overall-readout').innerHTML =
-        `<span class="text-[var(--muted-foreground)]">${scopeLbl}</span> <span class="font-bold text-[var(--foreground)]">${pct}%</span>`;
+      const readoutEl = document.getElementById('overall-readout');
+      const scopeSpan = document.createElement('span');
+      scopeSpan.className = 'text-[var(--muted-foreground)]';
+      scopeSpan.textContent = scopeLbl;
+      const pctSpan = document.createElement('span');
+      pctSpan.className = 'font-bold text-[var(--foreground)]';
+      pctSpan.textContent = ` ${pct}%`;
+      readoutEl.replaceChildren(scopeSpan, pctSpan);
 
       const advInd = document.getElementById('adv-indicator');
       if (advancedMode) advInd.classList.remove('hidden');
@@ -1059,7 +1050,7 @@
     }
 
     document.getElementById('insp-badge').addEventListener('click', () => {
-      if (LEVEL_UP) rebuildGraph();
+      if (LEVEL_UP && (hoverId || pinnedId) === LEVEL_UP.id) rebuildGraph();
     });
 
     const topBarEl = document.getElementById('top-bar');

@@ -55,6 +55,7 @@ from .rules import (
     remove_subskill,
     resolve_misconception,
     set_encompass,
+    set_focus,
     start_final_assessment,
     switch_branch,
     update_thesis,
@@ -124,7 +125,10 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         seen_ids.add(sid)
         subskills.append(Subskill(id=sid, name=name, short_name=short_name, branch=branch))
 
-    active_branch = args.active_branch
+    if branches and any(s.branch is None for s in subskills):
+        raise ValueError("Cannot mix branched ('branch/id:Name') and unbranched ('id:Name') subskills.")
+
+    active_branch = sanitize_slug(args.active_branch) if args.active_branch else None
     if branches and not active_branch:
         active_branch = next(iter(branches.keys()))
     if active_branch and not any(s.branch == active_branch for s in subskills):
@@ -200,14 +204,19 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
 
 
 def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
-    sessions = store.list_sessions()
-    if not sessions:
+    sessions, damaged = store.scan_sessions()
+    if not sessions and not damaged:
         print("No sessions yet. Run './tutor init <slug> ...' to start.")
         return 0
     for s in sessions:
         print(
             f"  {s.slug:<28} {s.overall_pct():>3}%  "
             f"[{s.phase:<16}]  mode={s.mode:<5}  target={s.target_level}/5  turns={s.turn:<3}  {s.topic}"
+        )
+    for slug, reason in damaged:
+        print(
+            f"Warning: damaged session '{slug}' ({reason}). Run './tutor recover {slug}' to restore.",
+            file=sys.stderr,
         )
     return 0
 
@@ -314,13 +323,15 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
         if session.last_promotion is not None:
             session.last_promotion = None
             store.save(session)
-        target = sync_graph_artifact(
-            session,
-            path=target,
-            create_if_missing=False,
-        )
-        if target is None:
-            raise FileNotFoundError(f"Graph artifact not found at '{raw_path}'. Create it first via write_file.")
+        linked = Path(session.graph_artifact).resolve() if session.graph_artifact else None
+        if linked != target:
+            synced = sync_graph_artifact(
+                session,
+                path=target,
+                create_if_missing=False,
+            )
+            if synced is None:
+                raise FileNotFoundError(f"Graph artifact not found at '{raw_path}'. Create it first via write_file.")
         print(f"Synced interactive knowledge graph -> {target}")
         return 0
     if args.html or snapshot_host:
@@ -506,8 +517,7 @@ def _cmd_explain(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_focus(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
-    session.get_subskill(args.subskill)
-    session.current_focus = args.subskill
+    set_focus(session, args.subskill)
     store.save(session)
     print(render_skill_map(session))
     print("")

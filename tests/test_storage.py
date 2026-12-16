@@ -143,3 +143,47 @@ class TestSessionStore(unittest.TestCase):
         self.assertEqual(graph.read_bytes(), before)
         self.cli("recover", "demo", "--replace")
         self.assertEqual(graph.read_bytes(), after)
+
+    def test_locks_live_under_dot_locks_not_top_level(self) -> None:
+        self.cli("check", "demo", "a", "--outcome", "pass")
+        self.assertEqual(list(self.root.glob("*.lock")), [])
+        self.assertTrue((self.root / ".locks" / "demo.lock").exists())
+
+    def test_failed_save_preserves_prior_backup(self) -> None:
+        v1 = self.path.read_bytes()
+        self.cli("check", "demo", "a", "--outcome", "pass")  # v2 live, v1 backup
+        backup_path = self.root / ".backups" / "demo.json"
+        self.assertEqual(backup_path.read_bytes(), v1)
+        session = self.store.load("demo")
+        session.turn += 1  # v3
+        replace = os.replace
+
+        def fail_live(source, target):
+            if target == self.path:
+                raise OSError("Simulated write failure")
+            replace(source, target)
+
+        with patch("tutor_engine.files.os.replace", side_effect=fail_live):
+            with self.assertRaisesRegex(OSError, "Simulated"):
+                self.store.save(session)
+        self.assertEqual(backup_path.read_bytes(), v1)
+        self.assertEqual(list((self.root / ".backups").glob("*.pending")), [])
+        self.assertEqual(list(self.root.rglob("*.tmp")), [])
+
+    def test_overwrite_damaged_live_session_quarantines_and_keeps_backup(self) -> None:
+        original = self.path.read_bytes()
+        self.path.write_bytes(b"{corrupt")
+        self.cli("init", "demo", "--overwrite", "--mode", "exact", "--topic", "Fresh", "--subskill", "b:B")
+        self.assertEqual(self.store.load("demo").topic, "Fresh")
+        self.assertEqual((self.root / ".backups" / "demo.damaged").read_bytes(), b"{corrupt")
+        self.assertEqual((self.root / ".backups" / "demo.json").read_bytes(), original)
+
+    def test_scan_sessions_and_cli_list_warn_on_damaged_session(self) -> None:
+        self.path.write_bytes(b"{corrupt")
+        sessions, damaged = self.store.scan_sessions()
+        self.assertEqual(sessions, [])
+        self.assertEqual(len(damaged), 1)
+        self.assertEqual(damaged[0][0], "demo")
+        result = self.cli("list")
+        self.assertIn("damaged session 'demo'", result.stderr)
+        self.assertIn("./tutor recover demo", result.stderr)
