@@ -7,9 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from .graph import (
-    descendants,
-    encompassing_flows,
-    reverse_encompassing_flows,
+    SkillGraph,
     suggest_diagnostic_node,
     validate_dag,
     weakest_ancestor_for_remediation,
@@ -244,27 +242,19 @@ def apply_diagnostic_placement(
 
 def unmet_prereqs(session: Session, subskill: Subskill, min_level: int = 3) -> list[Subskill]:
     """Return prerequisite subskills whose level is still below min(min_level, target_level)."""
-    threshold = min(min_level, session.target_level)
-    by_id = {s.id: s for s in session.subskills}
-    unmet: list[Subskill] = []
-    for pid in subskill.prereqs:
-        prereq = by_id.get(pid)
-        if prereq is not None and prereq.level < threshold:
-            unmet.append(prereq)
-    return unmet
+    return SkillGraph(session).unmet_prereqs(subskill, min_level)
 
 
-def _frontier_compression_score(session: Session, sub: Subskill) -> float:
+def _frontier_compression_score(graph: SkillGraph, sub: Subskill, turn: int) -> float:
     """Measure how much aging review burden on ancestors this frontier subskill implicitly fends off."""
-    by_id = {s.id: s for s in session.subskills}
     score = 0.0
-    for aid, w in encompassing_flows(session, sub.id).items():
-        anc = by_id.get(aid)
-        if anc is None or anc.level < 2:
+    for aid, w in graph.flows(sub.id).items():
+        anc = graph.by_id[aid]
+        if anc.level < 2:
             continue
         stage = min(anc.review_stage, len(TURN_INTERVALS) - 1)
         last_t = anc.last_reviewed_turn if anc.last_reviewed_turn is not None else (anc.last_checked_turn or 0)
-        turns_since = max(0, session.turn - last_t)
+        turns_since = max(0, turn - last_t)
         progress = min(1.5, turns_since / max(TURN_INTERVALS[stage], 1))
         score += w * (progress + 0.5 * anc.upward_penalty)
     return round(score, 4)
@@ -272,35 +262,34 @@ def _frontier_compression_score(session: Session, sub: Subskill) -> float:
 
 def select_default_focus(session: Session) -> Optional[str]:
     """Choose the next frontier subskill (prereqs solid first, lowest level, core fan-out, review compression)."""
-    candidates = [s for s in session.active_subskills() if s.level < session.target_level]
+    active = session.active_subskills()
+    candidates = [s for s in active if s.level < session.target_level]
     if not candidates:
         return None
 
-    active_ids = {s.id for s in session.active_subskills()}
+    graph = SkillGraph(session)
+    active_ids = {s.id for s in active}
+    frontier = []
+    branch_frontier = []
+    for sub in candidates:
+        unmet = graph.unmet_prereqs(sub)
+        if not unmet:
+            frontier.append(sub)
+        elif all(p.id not in active_ids for p in unmet):
+            branch_frontier.append(sub)
 
     def _frontier_key(s: Subskill) -> tuple[int, int, float]:
         # Lowest level first; among ties, prioritize core trunks (most downstream dependents)
         # then highest FIRe compression score (fends off aging ancestor reviews).
-        core_fanout = len(descendants(session, s.id))
-        return (s.level, -core_fanout, -_frontier_compression_score(session, s))
+        core_fanout = len(graph.descendants(s.id))
+        return (s.level, -core_fanout, -_frontier_compression_score(graph, s, session.turn))
 
-    # Prefer frontier nodes whose in-branch (and overall) prereqs are already solid (>= 3)
-    frontier = [s for s in candidates if not unmet_prereqs(session, s)]
-    if frontier:
-        frontier.sort(key=_frontier_key)
-        return frontier[0].id
-
-    # Next prefer nodes whose in-branch prereqs are solid (even if cross-branch prereqs are low)
-    branch_frontier = [
-        s for s in candidates if not any(p.id in active_ids for p in unmet_prereqs(session, s))
-    ]
-    if branch_frontier:
-        branch_frontier.sort(key=_frontier_key)
-        return branch_frontier[0].id
+    # Relax cross-branch prerequisites only when nothing is fully unlocked.
+    if frontier or branch_frontier:
+        return min(frontier or branch_frontier, key=_frontier_key).id
 
     # Fallback: lowest level in curriculum order
-    candidates.sort(key=lambda s: s.level)
-    return candidates[0].id
+    return min(candidates, key=lambda s: s.level).id
 
 
 def add_subskill(
@@ -330,7 +319,7 @@ def add_subskill(
         raise ValueError(f"Unknown branch '{resolved_branch}'. Available: {list(session.branches.keys())}")
 
     valid_ids = {s.id for s in session.subskills}
-    clean_prereqs = list(prereqs or [])
+    clean_prereqs = list(dict.fromkeys(prereqs or []))
     for pid in clean_prereqs:
         if pid not in valid_ids:
             raise ValueError(f"Unknown prerequisite subskill '{pid}'. Available: {sorted(valid_ids)}")
@@ -383,8 +372,8 @@ def remove_subskill(session: Session, subskill_id: str) -> Subskill:
 
     session.subskills = [s for s in session.subskills if s.id != subskill_id]
     for s in session.subskills:
-        if subskill_id in s.prereqs:
-            s.prereqs.remove(subskill_id)
+        s.prereqs = [pid for pid in s.prereqs if pid != subskill_id]
+        s.encompasses.pop(subskill_id, None)
     if session.current_focus == subskill_id:
         session.current_focus = select_default_focus(session)
     if subskill_id in session.final_assessment.passed_subskills:
@@ -415,7 +404,7 @@ def remove_prereq(session: Session, subskill_id: str, prereq_id: str) -> tuple[s
     sub = session.get_subskill(subskill_id)
     if prereq_id not in sub.prereqs:
         raise ValueError(f"'{prereq_id}' is not a prerequisite of '{sub.id}'.")
-    sub.prereqs.remove(prereq_id)
+    sub.prereqs = [pid for pid in sub.prereqs if pid != prereq_id]
     return sub.id, prereq_id
 
 
@@ -442,17 +431,17 @@ def remove_encompass(session: Session, subskill_id: str, target_id: str) -> tupl
 
 def _apply_fire_credit(session: Session, source: Subskill, now_iso: str) -> list[str]:
     """Propagate discounted fractional implicit repetition credit downward through encompassings (FIRe)."""
-    flows = encompassing_flows(session, source.id)
+    graph = SkillGraph(session)
+    flows = graph.flows(source.id)
     if not flows:
         return []
 
-    by_id = {s.id: s for s in session.subskills}
     now_dt = _parse_iso(now_iso) or datetime.now(timezone.utc)
     refreshed: list[str] = []
 
     for tid, weight in flows.items():
-        target = by_id.get(tid)
-        if target is None or target.level < 2:
+        target = graph.by_id[tid]
+        if target.level < 2:
             continue
         stage = min(target.review_stage, len(TURN_INTERVALS) - 1)
         last_t = target.last_reviewed_turn if target.last_reviewed_turn is not None else (target.last_checked_turn or 0)
@@ -488,15 +477,15 @@ def _apply_fire_credit(session: Session, source: Subskill, now_iso: str) -> list
 
 def _apply_fire_penalty(session: Session, source: Subskill) -> list[str]:
     """Propagate upward FIRe penalty from a failed component skill to dependent skills that encompass it."""
-    rev_flows = reverse_encompassing_flows(session, source.id)
+    graph = SkillGraph(session)
+    rev_flows = graph.flows(source.id, reverse=True)
     if not rev_flows:
         return []
 
-    by_id = {s.id: s for s in session.subskills}
     penalized: list[str] = []
     for dep_id, weight in rev_flows.items():
-        dep = by_id.get(dep_id)
-        if dep is None or dep.level < 2:
+        dep = graph.by_id[dep_id]
+        if dep.level < 2:
             continue
         dep.upward_penalty = round(min(2.0, dep.upward_penalty + weight), 4)
         dep.implicit_review_credit = round(max(0.0, dep.implicit_review_credit - weight), 4)
@@ -572,10 +561,11 @@ def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[st
             f"minimum floor not met ({'; '.join(missing)})."
         )
 
-    previously_locked = {
-        s.id for s in session.active_subskills()
-        if s.level < session.target_level and unmet_prereqs(session, s)
-    }
+    graph = SkillGraph(session)
+    previously_locked = [
+        s for s in session.active_subskills()
+        if s.level < session.target_level and graph.unmet_prereqs(s)
+    ]
 
     old_level = sub.level
     sub.level += 1
@@ -584,10 +574,7 @@ def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[st
     note_txt = reason.strip()
     sub.notes.append(f"[turn {session.turn} promoted {old_level}->{sub.level}]: {note_txt}")
 
-    newly_unlocked = [
-        s.id for s in session.active_subskills()
-        if s.id in previously_locked and not unmet_prereqs(session, s)
-    ]
+    newly_unlocked = [s.id for s in previously_locked if not graph.unmet_prereqs(s)]
     session.last_promotion = {
         "id": sub.id,
         "from": old_level,
@@ -1070,11 +1057,14 @@ def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[s
 
     # Spaced Repetition Compression (Math Academy Way Ch. 29):
     # Prefer overdue reviews whose encompassing flow knocks out other overdue ancestors.
+    if not due:
+        return []
+    graph = SkillGraph(session)
     due_ids = {item["subskill_id"] for item in due}
     for item in due:
-        flows = encompassing_flows(session, item["subskill_id"])
+        flows = graph.flows(item["subskill_id"])
         knockouts = [tid for tid, w in flows.items() if tid in due_ids and w >= 0.25]
-        ko_credit = sum(w for tid, w in flows.items() if tid in due_ids and w >= 0.25)
+        ko_credit = sum(flows[tid] for tid in knockouts)
         item["knockout_targets"] = knockouts
         item["knockout_score"] = round(item["urgency"] + ko_credit * 1.5, 2)
 

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections import deque
 import heapq
+from collections import deque
+from functools import cached_property
 from typing import Any, Optional
 
 from .models import Session, Subskill
@@ -46,137 +47,130 @@ def validate_dag(subskills: list[Subskill]) -> None:
             _dfs(sid)
 
 
-def ancestors(session: Session, subskill_id: str) -> dict[str, int]:
-    """Return {ancestor_id: min_hop_distance} traversing upstream prerequisites."""
-    by_id = {s.id: s for s in session.subskills}
-    if subskill_id not in by_id:
-        raise KeyError(f"Unknown subskill '{subskill_id}'.")
+class SkillGraph:
+    """Reuse topology within one calculation. Levels stay live on the subskills.
 
-    visited: dict[str, int] = {}
-    queue: deque[tuple[str, int]] = deque((pid, 1) for pid in by_id[subskill_id].prereqs if pid in by_id)
-    while queue:
-        nid, dist = queue.popleft()
-        if nid == subskill_id or nid in visited:
-            continue
-        visited[nid] = dist
-        for pid in by_id[nid].prereqs:
-            if pid in by_id and pid not in visited:
-                queue.append((pid, dist + 1))
-    return visited
+    Build a fresh index after adding or removing skills or changing links.
+    """
+
+    def __init__(self, session: Session) -> None:
+        self.by_id = {s.id: s for s in session.subskills}
+        self.target_level = session.target_level
+
+    def _require(self, sid: str) -> Subskill:
+        if sid not in self.by_id:
+            raise KeyError(f"Unknown subskill '{sid}'.")
+        return self.by_id[sid]
+
+    @cached_property
+    def _children(self) -> dict[str, list[str]]:
+        children: dict[str, list[str]] = {sid: [] for sid in self.by_id}
+        for sub in self.by_id.values():
+            for pid in sub.prereqs:
+                if pid in children:
+                    children[pid].append(sub.id)
+        return children
+
+    def _distances(self, source: str, *, downstream: bool) -> dict[str, int]:
+        self._require(source)
+        distances = {source: 0}
+        queue = deque([source])
+        while queue:
+            sid = queue.popleft()
+            neighbors = self._children[sid] if downstream else self.by_id[sid].prereqs
+            for neighbor in neighbors:
+                if neighbor in self.by_id and neighbor not in distances:
+                    distances[neighbor] = distances[sid] + 1
+                    queue.append(neighbor)
+        del distances[source]
+        return distances
+
+    def ancestors(self, sid: str) -> dict[str, int]:
+        return self._distances(sid, downstream=False)
+
+    def descendants(self, sid: str) -> dict[str, int]:
+        return self._distances(sid, downstream=True)
+
+    def unmet_prereqs(self, sub: Subskill, min_level: int = 3) -> list[Subskill]:
+        threshold = min(min_level, self.target_level)
+        return [
+            self.by_id[pid] for pid in sub.prereqs
+            if pid in self.by_id and self.by_id[pid].level < threshold
+        ]
+
+    def weights_for(self, sid: str) -> dict[str, float]:
+        """Direct FIRe links. Explicit zeros suppress default prerequisite credit."""
+        sub = self._require(sid)
+        weights = {
+            pid: DEFAULT_PREREQ_ENCOMPASS_WEIGHT
+            for pid in sub.prereqs if pid in self.by_id and pid != sid
+        }
+        for target, raw in sub.encompasses.items():
+            if target not in self.by_id or target == sid:
+                continue
+            weight = max(0.0, min(1.0, float(raw)))
+            if weight:
+                weights[target] = weight
+            else:
+                weights.pop(target, None)
+        return weights
+
+    @cached_property
+    def _reverse_weights(self) -> dict[str, dict[str, float]]:
+        reverse: dict[str, dict[str, float]] = {sid: {} for sid in self.by_id}
+        for sid in self.by_id:
+            for target, weight in self.weights_for(sid).items():
+                reverse[target][sid] = weight
+        return reverse
+
+    def flows(self, source: str, min_weight: float = 0.05, *, reverse: bool = False) -> dict[str, float]:
+        """Find the strongest path for review credit or, in reverse, penalties.
+
+        Every link weighs at most 1, so a cycle can never improve a path.
+        Keep the heap and best weights at the same precision until the search ends.
+        """
+        self._require(source)
+        best = {source: 1.0}
+        heap = [(-1.0, source)]
+        while heap:
+            neg_weight, sid = heapq.heappop(heap)
+            weight = -neg_weight
+            if weight < best[sid]:
+                continue
+            edges = self._reverse_weights[sid] if reverse else self.weights_for(sid)
+            for target, edge in edges.items():
+                candidate = weight * edge
+                if candidate >= min_weight and candidate > best.get(target, 0.0):
+                    best[target] = candidate
+                    heapq.heappush(heap, (-candidate, target))
+
+        del best[source]
+        return {sid: round(weight, 4) for sid, weight in best.items()}
+
+
+def ancestors(session: Session, subskill_id: str) -> dict[str, int]:
+    """Return minimum hop distances to upstream prerequisites."""
+    return SkillGraph(session).ancestors(subskill_id)
 
 
 def descendants(session: Session, subskill_id: str) -> dict[str, int]:
-    """Return {descendant_id: min_hop_distance} traversing downstream dependents."""
-    by_id = {s.id: s for s in session.subskills}
-    if subskill_id not in by_id:
-        raise KeyError(f"Unknown subskill '{subskill_id}'.")
-
-    children: dict[str, list[str]] = {sid: [] for sid in by_id}
-    for s in session.subskills:
-        for pid in s.prereqs:
-            if pid in children:
-                children[pid].append(s.id)
-
-    visited: dict[str, int] = {}
-    queue: deque[tuple[str, int]] = deque((cid, 1) for cid in children[subskill_id])
-    while queue:
-        nid, dist = queue.popleft()
-        if nid == subskill_id or nid in visited:
-            continue
-        visited[nid] = dist
-        for cid in children[nid]:
-            if cid not in visited:
-                queue.append((cid, dist + 1))
-    return visited
+    """Return minimum hop distances to downstream dependents."""
+    return SkillGraph(session).descendants(subskill_id)
 
 
 def encompassing_weights_for(session: Session, subskill_id: str) -> dict[str, float]:
-    """Return direct encompassing weights {target_id: weight} for subskill_id.
-
-    Explicit entries in `sub.encompasses` override default prereq weights (allowing 0.0 to
-    block implicit credit on conceptual-only prereqs, or non-ancestor encompassings).
-    Any direct prerequisite not explicitly listed defaults to DEFAULT_PREREQ_ENCOMPASS_WEIGHT.
-    """
-    by_id = {s.id: s for s in session.subskills}
-    if subskill_id not in by_id:
-        raise KeyError(f"Unknown subskill '{subskill_id}'.")
-    sub = by_id[subskill_id]
-    weights: dict[str, float] = {}
-    for pid in sub.prereqs:
-        if pid in by_id and pid != sub.id:
-            weights[pid] = DEFAULT_PREREQ_ENCOMPASS_WEIGHT
-    for tid, raw_w in sub.encompasses.items():
-        if tid in by_id and tid != sub.id:
-            w = max(0.0, min(1.0, float(raw_w)))
-            if w <= 0.0:
-                weights.pop(tid, None)
-            else:
-                weights[tid] = w
-    return weights
+    """Return direct FIRe links, including explicit overrides and non-prerequisites."""
+    return SkillGraph(session).weights_for(subskill_id)
 
 
-def encompassing_flows(
-    session: Session,
-    source_id: str,
-    min_weight: float = 0.05,
-) -> dict[str, float]:
-    """Compute downward FIRe encompassing flow weights {target_id: max_path_weight} from source_id.
-
-    Weights multiply along paths (w1 * w2) so credit flows unhindered along full encompassings
-    (weight=1.0) and fades off along partial encompassings.
-    """
-    by_id = {s.id: s for s in session.subskills}
-    if source_id not in by_id:
-        raise KeyError(f"Unknown subskill '{source_id}'.")
-
-    best: dict[str, float] = {}
-    # Max-heap using negative weights
-    heap: list[tuple[float, str]] = [(-1.0, source_id)]
-    while heap:
-        neg_w, cur = heapq.heappop(heap)
-        cur_w = -neg_w
-        if cur != source_id and cur_w < best.get(cur, 0.0) - 1e-12:
-            continue
-        for nxt, edge_w in encompassing_weights_for(session, cur).items():
-            if nxt == source_id:
-                continue
-            cand = cur_w * edge_w
-            if cand >= min_weight and cand > best.get(nxt, 0.0) + 1e-12:
-                best[nxt] = round(cand, 4)
-                heapq.heappush(heap, (-cand, nxt))
-    return best
+def encompassing_flows(session: Session, source_id: str, min_weight: float = 0.05) -> dict[str, float]:
+    """Return downward FIRe review credit weights."""
+    return SkillGraph(session).flows(source_id, min_weight)
 
 
-def reverse_encompassing_flows(
-    session: Session,
-    source_id: str,
-    min_weight: float = 0.05,
-) -> dict[str, float]:
-    """Compute upward FIRe penalty flow weights {dependent_id: max_path_weight} from failed source_id."""
-    by_id = {s.id: s for s in session.subskills}
-    if source_id not in by_id:
-        raise KeyError(f"Unknown subskill '{source_id}'.")
-
-    rev_adj: dict[str, list[tuple[str, float]]] = {sid: [] for sid in by_id}
-    for s in session.subskills:
-        for target_id, w in encompassing_weights_for(session, s.id).items():
-            rev_adj[target_id].append((s.id, w))
-
-    best: dict[str, float] = {}
-    heap: list[tuple[float, str]] = [(-1.0, source_id)]
-    while heap:
-        neg_w, cur = heapq.heappop(heap)
-        cur_w = -neg_w
-        if cur != source_id and cur_w < best.get(cur, 0.0) - 1e-12:
-            continue
-        for dep, edge_w in rev_adj.get(cur, []):
-            if dep == source_id:
-                continue
-            cand = cur_w * edge_w
-            if cand >= min_weight and cand > best.get(dep, 0.0) + 1e-12:
-                best[dep] = round(cand, 4)
-                heapq.heappush(heap, (-cand, dep))
-    return best
+def reverse_encompassing_flows(session: Session, source_id: str, min_weight: float = 0.05) -> dict[str, float]:
+    """Return upward FIRe failure penalty weights."""
+    return SkillGraph(session).flows(source_id, min_weight, reverse=True)
 
 
 def topological_layers(session: Session, scope: str = "active") -> list[list[Subskill]]:
@@ -226,18 +220,14 @@ def frontier_classification(
 ) -> dict[str, str]:
     """Classify each subskill as 'mastered', 'frontier' (unlocked), or 'locked' (unmet prereqs)."""
     items = session.active_subskills() if scope == "active" else list(session.subskills)
-    by_id = {s.id: s for s in session.subskills}
-    threshold = min(min_prereq_level, session.target_level)
+    graph = SkillGraph(session)
     statuses: dict[str, str] = {}
 
     for sub in items:
         if sub.level >= session.target_level:
             statuses[sub.id] = "mastered"
             continue
-        unmet = [
-            pid for pid in sub.prereqs
-            if pid in by_id and by_id[pid].level < threshold
-        ]
+        unmet = graph.unmet_prereqs(sub, min_prereq_level)
         statuses[sub.id] = "locked" if unmet else "frontier"
     return statuses
 
@@ -255,14 +245,11 @@ def suggest_diagnostic_node(session: Session) -> Optional[dict[str, Any]]:
     if not active:
         return None
 
-    active_ids = {s.id for s in active}
-    by_id = {s.id: s for s in active}
+    graph = SkillGraph(session)
     order_idx = {s.id: i for i, s in enumerate(active)}
+    active_ids = order_idx.keys()
     layers = topological_layers(session, scope="active")
-    layer_of: dict[str, int] = {}
-    for li, layer in enumerate(layers):
-        for s in layer:
-            layer_of[s.id] = li
+    layer_of = {s.id: i for i, layer in enumerate(layers) for s in layer}
 
     tested: set[str] = set()
     plus_counts: dict[str, int] = {s.id: 0 for s in active}
@@ -276,22 +263,19 @@ def suggest_diagnostic_node(session: Session) -> Optional[dict[str, Any]]:
         tested.add(sid)
         if outcome == "pass":
             plus_counts[sid] += 1
-            for aid in ancestors(session, sid):
+            for aid in graph.ancestors(sid):
                 if aid in active_ids:
                     plus_counts[aid] += 1
         elif outcome == "fail":
             minus_counts[sid] += 1
-            for did in descendants(session, sid):
+            for did in graph.descendants(sid):
                 if did in active_ids:
                     minus_counts[did] += 1
 
     balances = {sid: plus_counts[sid] - minus_counts[sid] for sid in active_ids}
-    conflicts = sorted(
-        [sid for sid in active_ids if plus_counts[sid] > 0 and minus_counts[sid] > 0],
-        key=lambda x: order_idx[x],
-    )
-    inferred_known = {sid for sid in active_ids if plus_counts[sid] > 0 and minus_counts[sid] == 0}
-    inferred_unknown = {sid for sid in active_ids if minus_counts[sid] > 0 and plus_counts[sid] == 0}
+    conflicts = [sid for sid in active_ids if plus_counts[sid] > 0 and minus_counts[sid] > 0]
+    inferred_known = [sid for sid in active_ids if plus_counts[sid] > 0 and minus_counts[sid] == 0]
+    inferred_unknown = [sid for sid in active_ids if minus_counts[sid] > 0 and plus_counts[sid] == 0]
 
     untested_conflicts = [sid for sid in conflicts if sid not in tested]
     uncertain = [
@@ -299,29 +283,27 @@ def suggest_diagnostic_node(session: Session) -> Optional[dict[str, Any]]:
         if s.id not in tested and plus_counts[s.id] == 0 and minus_counts[s.id] == 0
     ]
 
-    if untested_conflicts:
-        pool = untested_conflicts
-    elif uncertain:
-        pool = uncertain
-    else:
-        pool = [s.id for s in active if s.id not in tested]
-
+    pool = untested_conflicts or uncertain or [sid for sid in active_ids if sid not in tested]
     if not pool:
         return None
 
-    uncertain_set = set(pool) if untested_conflicts else (set(uncertain) if uncertain else set(pool))
+    candidates = set(pool)
+    gains = {
+        sid: (
+            1 + len(candidates.intersection(graph.ancestors(sid))),
+            1 + len(candidates.intersection(graph.descendants(sid))),
+        )
+        for sid in pool
+    }
+    mid_layer = (len(layers) - 1) / 2.0
 
     def _score(sid: str) -> tuple[int, int, int, int]:
-        anc = {aid for aid in ancestors(session, sid) if aid in uncertain_set}
-        desc = {did for did in descendants(session, sid) if did in uncertain_set}
-        gain_pass = 1 + len(anc)
-        gain_fail = 1 + len(desc)
-        mid_layer = (len(layers) - 1) / 2.0 if layers else 0.0
+        gain_pass, gain_fail = gains[sid]
         dist_from_mid = int(abs(layer_of.get(sid, 0) - mid_layer) * 10)
         return (min(gain_pass, gain_fail), gain_pass + gain_fail, -dist_from_mid, -order_idx[sid])
 
     best_id = max(pool, key=_score)
-    best_sub = by_id[best_id]
+    best_sub = graph.by_id[best_id]
     num_layers = max(1, len(layers))
     li = layer_of.get(best_id, 0)
     if num_layers == 1:
@@ -341,11 +323,10 @@ def suggest_diagnostic_node(session: Session) -> Optional[dict[str, Any]]:
     elif not tested:
         reason = "topological midpoint of active DAG (maximum initial frontier split)"
     elif best_id in uncertain:
-        anc_u = [aid for aid in ancestors(session, best_id) if aid in uncertain_set]
-        desc_u = [did for did in descendants(session, best_id) if did in uncertain_set]
+        gain_pass, gain_fail = gains[best_id]
         reason = (
             f"highest graph info-gain among {len(uncertain)} uncertain node(s) "
-            f"(pass covers {1 + len(anc_u)}, fail narrows {1 + len(desc_u)})"
+            f"(pass covers {gain_pass}, fail narrows {gain_fail})"
         )
     else:
         reason = "all nodes soft-inferred; verify boundary directly to catch Swiss-cheese gaps"
@@ -358,22 +339,20 @@ def suggest_diagnostic_node(session: Session) -> Optional[dict[str, Any]]:
         "balances": balances,
         "conflicts": conflicts,
         "uncertain_ids": uncertain,
-        "inferred_known_ids": sorted(inferred_known, key=lambda x: order_idx[x]),
-        "inferred_unknown_ids": sorted(inferred_unknown, key=lambda x: order_idx[x]),
+        "inferred_known_ids": inferred_known,
+        "inferred_unknown_ids": inferred_unknown,
         "reason": reason,
     }
 
 
 def weakest_ancestor_for_remediation(session: Session, subskill_id: str) -> Optional[dict[str, Any]]:
     """Identify the weakest/stalest upstream prerequisite for a targeted pinpoint check after repeated misses."""
-    anc_map = ancestors(session, subskill_id)
+    graph = SkillGraph(session)
+    anc_map = graph.ancestors(subskill_id)
     if not anc_map:
         return None
 
-    by_id = {s.id: s for s in session.subskills}
-    candidates = [by_id[aid] for aid in anc_map if aid in by_id]
-    if not candidates:
-        return None
+    candidates = [graph.by_id[aid] for aid in anc_map]
 
     def _priority(s: Subskill) -> tuple[int, int, int, int, int]:
         # Prefer below-target prereqs first, then lowest level, direct hop, most lapses, stalest turn
