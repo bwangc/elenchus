@@ -163,6 +163,40 @@ def missing_promotion_requirements(
     return missing
 
 
+def _active_skill(session: Session, sid: str) -> Subskill:
+    sub = session.get_subskill(sid)
+    if session.active_branch and sub.branch != session.active_branch:
+        raise ValueError(f"'{sid}' is outside the active branch '{session.active_branch}'. Switch branches first.")
+    return sub
+
+
+def switch_branch(session: Session, branch: str) -> None:
+    """Move the current assessment with its branch, including interrupted attempts."""
+    if branch not in session.branches:
+        raise ValueError(f"Unknown branch '{branch}'. Available: {list(session.branches)}")
+    if branch == session.active_branch:
+        return
+    active = [s for s in session.subskills if s.branch == branch]
+    if not active:
+        raise ValueError(f"Branch '{branch}' has no subskills.")
+
+    if session.active_branch and session.final_assessment.attempt_number:
+        session.branch_assessments[session.active_branch] = session.final_assessment
+    session.active_branch = branch
+    session.final_assessment = session.branch_assessments.pop(branch, FinalAssessmentState())
+    session.last_promotion = None
+    session.current_focus = None
+    if branch in session.completed_branches:
+        session.phase = "completed"
+    elif session.final_assessment.active:
+        session.phase = "final_assessment"
+    elif any(s.diagnostic_level is not None for s in active):
+        session.phase = "teaching"
+        session.current_focus = select_default_focus(session)
+    else:
+        session.phase = "diagnostic"
+
+
 def record_diagnostic_question(
     session: Session,
     subskill_id: str,
@@ -174,8 +208,7 @@ def record_diagnostic_question(
         raise ValueError(f"Session is in phase '{session.phase}', not 'diagnostic'.")
     if outcome not in VALID_OUTCOMES:
         raise ValueError(f"Invalid outcome '{outcome}'. Must be one of {VALID_OUTCOMES}.")
-    # Validate subskill exists
-    session.get_subskill(subskill_id)
+    _active_skill(session, subskill_id)
 
     session.turn += 1
     entry = {
@@ -196,40 +229,38 @@ def apply_diagnostic_placement(
     focus_id: Optional[str] = None,
 ) -> list[str]:
     """Place initial levels 0-5 from diagnostic and move to teaching phase."""
+    if session.phase != "diagnostic":
+        raise ValueError("Placement is only available during the initial diagnostic for this branch.")
+    active = session.active_subskills()
+    if not active or any(s.diagnostic_level is not None for s in active):
+        raise ValueError("Placement requires an unplaced, nonempty branch.")
+    # Validate the entire batch before changing any evidence or timestamps.
+    if focus_id is not None:
+        _active_skill(session, focus_id)
+    for sid, level in placements.items():
+        _active_skill(session, sid)
+        if not 0 <= level <= 5:
+            raise ValueError(f"Level for '{sid}' must be 0..5, got {level}.")
+
     now = utc_now_iso()
     notes: list[str] = []
 
-    for subskill_id, level in placements.items():
-        if not (0 <= level <= 5):
-            raise ValueError(f"Level for '{subskill_id}' must be 0..5, got {level}.")
-        sub = session.get_subskill(subskill_id)
-        sub.level = level
-        sub.diagnostic_level = level
-        sub.evidence_since_level = []
-        sub.consecutive_failures = 0
+    for sub in active:
+        if sub.id in placements:
+            sub.level = placements[sub.id]
+            sub.evidence_since_level = []
+            sub.consecutive_failures = 0
+            sub.review_stage = 1 if sub.level >= 3 else 0
+        sub.diagnostic_level = sub.level
         sub.last_checked_turn = session.turn
         sub.last_checked_at = now
         sub.last_reviewed_turn = session.turn
         sub.last_reviewed_at = now
-        sub.review_stage = 1 if level >= 3 else 0
-
-    for sub in session.active_subskills():
-        if sub.diagnostic_level is None:
-            sub.diagnostic_level = sub.level
-            sub.last_checked_turn = session.turn
-            sub.last_checked_at = now
-            sub.last_reviewed_turn = session.turn
-            sub.last_reviewed_at = now
 
     session.phase = "teaching"
+    session.current_focus = focus_id if focus_id is not None else select_default_focus(session)
 
-    if focus_id is not None:
-        session.get_subskill(focus_id)
-        session.current_focus = focus_id
-    else:
-        session.current_focus = select_default_focus(session)
-
-    active_ids = {s.id for s in session.active_subskills()}
+    active_ids = {s.id for s in active}
     branch_diag_count = sum(1 for d in session.diagnostic_log if d.get("subskill_id") in active_ids)
     if branch_diag_count < 3:
         notes.append(
@@ -376,8 +407,9 @@ def remove_subskill(session: Session, subskill_id: str) -> Subskill:
         s.encompasses.pop(subskill_id, None)
     if session.current_focus == subskill_id:
         session.current_focus = select_default_focus(session)
-    if subskill_id in session.final_assessment.passed_subskills:
-        session.final_assessment.passed_subskills.remove(subskill_id)
+    for assessment in [session.final_assessment, *session.branch_assessments.values()]:
+        if subskill_id in assessment.passed_subskills:
+            assessment.passed_subskills.remove(subskill_id)
     return target
 
 
@@ -654,7 +686,12 @@ def record_check(
     if flaw is not None and flaw not in VALID_OPEN_FLAWS:
         raise ValueError(f"Invalid flaw '{flaw}'. Must be one of {VALID_OPEN_FLAWS}.")
 
-    sub = session.get_subskill(subskill_id)
+    # Teaching can revisit a prerequisite in another branch. Final grades and
+    # review lapses must belong to the branch whose status they can change.
+    if session.phase == "final_assessment" or is_review:
+        sub = _active_skill(session, subskill_id)
+    else:
+        sub = session.get_subskill(subskill_id)
     if facet is not None and sub.facets and facet not in sub.facets:
         raise ValueError(f"Unknown facet '{facet}' for '{sub.id}'. Available: {list(sub.facets.keys())}")
 
@@ -764,15 +801,24 @@ def record_check(
             sub.consecutive_failures = 0
             sub.last_reviewed_turn = session.turn
             sub.last_reviewed_at = now
-            if sub.id not in fa.passed_subskills:
-                fa.passed_subskills.append(sub.id)
             if kind == "integrative":
                 fa.integrative_passed = True
+            elif sub.id not in fa.passed_subskills:
+                fa.passed_subskills.append(sub.id)
 
             # Check if final assessment is complete
-            active_ids = {s.id for s in session.active_subskills()}
+            active = session.active_subskills()
+            active_ids = {s.id for s in active}
             remaining = sorted(active_ids - set(fa.passed_subskills))
-            if not remaining and fa.integrative_passed:
+            finished = not remaining and fa.integrative_passed
+            if finished and any(s.level < session.target_level for s in active):
+                # --force permits an early attempt. It does not award missing levels.
+                fa.active = False
+                session.phase = "teaching"
+                session.current_focus = select_default_focus(session)
+                phase_changed = True
+                guidance.append("Assessment passed below target. Return to teaching before the final assessment.")
+            elif finished:
                 fa.active = False
                 session.phase = "completed"
                 if session.active_branch and session.active_branch not in session.completed_branches:
@@ -855,6 +901,11 @@ def record_check(
                 sub.last_reviewed_turn = session.turn
                 sub.last_reviewed_at = now
                 session.current_focus = sub.id
+                if session.phase == "completed" and sub.level < session.target_level:
+                    session.phase = "teaching"
+                    phase_changed = True
+                    if session.active_branch in session.completed_branches:
+                        session.completed_branches.remove(session.active_branch)
                 guidance.append(
                     f"SPACED REVIEW LAPSE on '{sub.id}' ({outcome}). "
                     f"Level lowered {old_level} -> {sub.level} and focus switched to '{sub.id}' to revisit."
@@ -1074,7 +1125,13 @@ def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[s
 
 
 def start_final_assessment(session: Session, force: bool = False) -> FinalAssessmentState:
+    if session.phase == "final_assessment" and session.final_assessment.active:
+        return session.final_assessment
+    if session.phase != "teaching":
+        raise ValueError("Start a final assessment from the teaching phase.")
     active = session.active_subskills()
+    if not active:
+        raise ValueError("A final assessment requires at least one active subskill.")
     below = [s for s in active if s.level < session.target_level]
     if below and not force:
         details = ", ".join(f"{s.id}={s.level}/{session.target_level}" for s in below)

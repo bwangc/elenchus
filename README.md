@@ -53,6 +53,23 @@ Each Codex or Claude graph is a snapshot of the shared local session. New graphs
 
 For optional read-only previews, `./tutor resume <slug>` shows the latest five diagnostic probes or four checks in the active branch plus the next action. `./tutor profile --brief` lists courses, skills at 3+/5, active theses and open misconceptions. Both omit detail. The tutor continues to use `map --verbose` and the full `profile` for lessons.
 
+### 3. Protect and recover a course
+
+Each course keeps one previous JSON save in `state/.backups/<slug>.json`. The first save creates the recovery copy. Later saves rotate it automatically, including an explicit `init --overwrite`. The course, backup and lock files stay local and are ignored by Git. Notes and exercises are separate files outside this backup.
+
+```bash
+./tutor recover <slug>            # Restore a missing or damaged session
+./tutor recover <slug> --replace  # Swap a readable session with its previous save
+```
+
+Recovery validates the backup and refreshes the restored course’s linked graph. A damaged original is preserved in `state/.backups/<slug>.damaged`. To undo a swap, repeat `--replace` before the next save.
+
+Commands that edit the same course run one at a time. Python callers saving an outdated copy get a conflict error and must reload before applying their change. Use an HTML file for graphs. Graph writes reject session files and aliases pointing to them.
+
+### 4. Resume a diagnostic or assessment
+
+During a diagnostic, `map --verbose` includes all probe summaries from the active branch. Placement runs once per branch. Switching branches preserves each final assessment, and repeating `final-start` continues an active attempt. Each skill needs its own passing check plus a separate integrative problem for the branch. Starting early with `--force` still requires reaching the target to complete. A later review that drops a skill below target reopens that branch for teaching.
+
 ## Key Engine Invariants
 
 1. **Strict anti-inflation floor + deliberate promotion**: Leveling up requires `>= 2` independent passing checks since the last level change (`>= 1` unprompted for L1–L3; `>= 2` unprompted first-try for L4–L5), no caving under devil's advocate, and a separate `./tutor promote --reason "..."` call guided by internal `facets`.

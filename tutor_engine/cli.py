@@ -8,7 +8,9 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
+from .files import atomic_write
 from .graph_widget import (
+    graph_output_path,
     render_interactive_graph_html,
     sync_graph_artifact,
 )
@@ -52,9 +54,9 @@ from .rules import (
     remove_prereq,
     remove_subskill,
     resolve_misconception,
-    select_default_focus,
     set_encompass,
     start_final_assessment,
+    switch_branch,
     update_thesis,
 )
 from .storage import SessionStore, sanitize_slug
@@ -125,6 +127,8 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     active_branch = args.active_branch
     if branches and not active_branch:
         active_branch = next(iter(branches.keys()))
+    if active_branch and not any(s.branch == active_branch for s in subskills):
+        raise ValueError(f"Active branch '{active_branch}' has no subskills.")
 
     now = utc_now_iso()
     session = Session(
@@ -167,9 +171,9 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         facet_count += 1
 
     if args.link:
-        session.graph_artifact = str(Path(args.link).expanduser().resolve())
+        session.graph_artifact = str(graph_output_path(args.link))
 
-    path = store.save(session)
+    path = store.save(session, overwrite=args.overwrite)
     print(f"Initialized session '{session.slug}' ({session.topic}) -> {path}")
     extras = []
     if prereq_count:
@@ -252,6 +256,12 @@ def _cmd_media(args: argparse.Namespace, store: SessionStore) -> int:
     return 0
 
 
+def _cmd_recover(args: argparse.Namespace, store: SessionStore) -> int:
+    path = store.recover(args.slug, replace=args.replace)
+    print(f"Restored session from its local recovery copy -> {path}")
+    return 0
+
+
 def _cmd_resume(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     print(render_resume(session))
@@ -281,7 +291,7 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
         print(f"Unlinked interactive knowledge graph artifact for '{session.slug}'.")
         return 0
     if args.link:
-        target = Path(args.link).expanduser().resolve()
+        target = graph_output_path(args.link)
         session.graph_artifact = str(target)
         store.save(session)
         if target.exists():
@@ -298,12 +308,15 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
             raise ValueError(
                 "No graph artifact linked yet. Pass '--sync <path>' or link one first via '--link <path>'."
             )
+        target = graph_output_path(raw_path)
+        if not target.exists():
+            raise FileNotFoundError(f"Graph artifact not found at '{raw_path}'. Create it first via write_file.")
         if session.last_promotion is not None:
             session.last_promotion = None
             store.save(session)
         target = sync_graph_artifact(
             session,
-            path=raw_path,
+            path=target,
             create_if_missing=False,
         )
         if target is None:
@@ -320,14 +333,10 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
         if path == "-":
             print(html_doc)
         else:
-            out = Path(path).expanduser()
-            if snapshot_host:
-                if out.suffix.lower() != ".html":
-                    raise ValueError(f"Use an .html file for a {snapshot_host.title()} graph snapshot.")
-                if session.graph_artifact and out.resolve() == Path(session.graph_artifact).resolve():
-                    raise ValueError("Use a separate snapshot path to preserve the linked graph.")
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(html_doc, encoding="utf-8")
+            out = graph_output_path(path, snapshot=bool(snapshot_host))
+            if snapshot_host and session.graph_artifact and out == Path(session.graph_artifact).resolve():
+                raise ValueError("Use a separate snapshot path to preserve the linked graph.")
+            atomic_write(out, html_doc.encode("utf-8"))
             print(f"Generated interactive knowledge graph -> {out}")
         return 0
     raise ValueError("Specify --html, --codex, --claude, --link, --sync, or --unlink.")
@@ -407,7 +416,7 @@ def _cmd_place(args: argparse.Namespace, store: SessionStore) -> int:
 
     notes = apply_diagnostic_placement(session, placements=placements, focus_id=args.focus)
     if args.link:
-        session.graph_artifact = str(Path(args.link).expanduser().resolve())
+        session.graph_artifact = str(graph_output_path(args.link))
     store.save(session)
     for n in notes:
         print(n)
@@ -508,21 +517,7 @@ def _cmd_focus(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_branch(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
-    if args.branch not in session.branches:
-        raise ValueError(f"Unknown branch '{args.branch}'. Available: {list(session.branches.keys())}")
-    session.active_branch = args.branch
-    session.last_promotion = None
-    active = session.active_subskills()
-    already_diagnosed = any(s.diagnostic_level is not None for s in active)
-    if args.branch in session.completed_branches:
-        session.phase = "completed"
-        session.current_focus = None
-    elif already_diagnosed:
-        session.phase = "teaching"
-        session.current_focus = select_default_focus(session)
-    else:
-        session.phase = "diagnostic"
-        session.current_focus = None
+    switch_branch(session, args.branch)
     store.save(session)
     print(f"Switched active branch to '{args.branch}' ({session.branches[args.branch]}), phase={session.phase}.")
     print(render_skill_map(session))
@@ -726,9 +721,11 @@ def _cmd_misconception(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_final_start(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
+    resuming = session.phase == "final_assessment" and session.final_assessment.active
     fa = start_final_assessment(session, force=args.force)
-    store.save(session)
-    print(f"Started final mixed assessment (attempt #{fa.attempt_number}).")
+    if not resuming:
+        store.save(session)
+    print(f"{'Continuing' if resuming else 'Started'} final mixed assessment (attempt #{fa.attempt_number}).")
     print(render_skill_map(session))
     plan = next_action(session)
     print(f"NEXT: {plan['recommendation']}")
@@ -840,6 +837,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--index", type=int, default=1, help="1-based result index for --download (default 1)")
     sp.add_argument("--json", action="store_true", help="Output structured JSON")
     sp.set_defaults(func=_cmd_media)
+
+    sp = sub.add_parser("recover", help="Restore a missing or damaged course from its prior save")
+    sp.add_argument("slug")
+    sp.add_argument("--replace", action="store_true", help="Swap a readable course with its previous save")
+    sp.set_defaults(func=_cmd_recover)
 
     sp = sub.add_parser("resume", help="Show recent active-branch context and next action (mentor only, read-only)")
     sp.add_argument("slug")
@@ -993,6 +995,7 @@ def build_parser() -> argparse.ArgumentParser:
     fa_add.add_argument("id", help="Facet id (e.g. multi-hypothesis)")
     fa_add.add_argument("description", help="Short description of what this facet tests")
     fa_ls = fa_sub.add_parser("list", help="List facets and coverage for a subskill")
+    fa_ls.set_defaults(read_only=True)
     fa_ls.add_argument("slug")
     fa_ls.add_argument("subskill")
     sp.set_defaults(func=_cmd_facet)
@@ -1049,6 +1052,7 @@ def build_parser() -> argparse.ArgumentParser:
     th_upd.add_argument("--status", default=None, choices=VALID_THESIS_STATUSES)
     th_upd.add_argument("--note", default="", help="Reason for update")
     th_ls = th_sub.add_parser("list", help="List recorded theses")
+    th_ls.set_defaults(read_only=True)
     th_ls.add_argument("slug")
     th_ls.add_argument("--only-active", action="store_true")
     sp.set_defaults(func=_cmd_thesis)
@@ -1095,6 +1099,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_override_flags(ovr_rule)
 
     ovr_ls = ovr_sub.add_parser("list", help="List logged overrides")
+    ovr_ls.set_defaults(read_only=True)
     ovr_ls.add_argument("slug")
     sp.set_defaults(func=_cmd_override)
 
@@ -1109,13 +1114,14 @@ def build_parser() -> argparse.ArgumentParser:
     mc_res.add_argument("id")
     mc_res.add_argument("--note", default="")
     mc_ls = mc_sub.add_parser("list", help="List misconceptions")
+    mc_ls.set_defaults(read_only=True)
     mc_ls.add_argument("slug")
     mc_ls.add_argument("--only-open", action="store_true")
     sp.set_defaults(func=_cmd_misconception)
 
     sp = sub.add_parser("final-start", help="Launch final mixed assessment once all subskills reach target")
     sp.add_argument("slug")
-    sp.add_argument("--force", action="store_true", help="Override target-level gate (not recommended)")
+    sp.add_argument("--force", action="store_true", help="Start early, still requiring target levels to complete")
     sp.set_defaults(func=_cmd_final_start)
 
     sp = sub.add_parser("summary", help="Show weakest areas, misconceptions, and calibration summary")
@@ -1130,13 +1136,25 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _writes_session(args: argparse.Namespace) -> bool:
+    if not hasattr(args, "slug") or getattr(args, "read_only", False):
+        return False
+    if args.command == "graph":
+        return bool(args.link or args.unlink or args.sync is not None)
+    return args.command not in {"resume", "map", "next", "summary", "history"}
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    store = SessionStore(state_dir=args.state_dir)
     try:
+        store = SessionStore(state_dir=args.state_dir)
+        # Atomic replacement makes ordinary reads safe without a writer lock.
+        if _writes_session(args):
+            with store.transaction(args.slug):
+                return args.func(args, store)
         return args.func(args, store)
-    except (FileNotFoundError, KeyError, ValueError) as exc:
+    except (OSError, KeyError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

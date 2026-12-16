@@ -281,6 +281,40 @@ class TestSocraticRules(unittest.TestCase):
         self.assertTrue(r_int.phase_changed)
         self.assertEqual(s.phase, "completed")
 
+    def test_failed_maintenance_reopens_only_below_target(self) -> None:
+        session = make_session()
+        apply_diagnostic_placement(session, {"s1": 5, "s2": 4, "s3": 4})
+        start_final_assessment(session)
+        for sid in ("s1", "s2", "s3"):
+            record_check(session, sid, "pass")
+        record_check(session, "s1", "pass", kind="integrative")
+        self.assertEqual(session.phase, "completed")
+        record_check(session, "s1", "fail", is_review=True)
+        self.assertEqual(session.phase, "completed")
+        result = record_check(session, "s1", "fail", is_review=True)
+        self.assertTrue(result.phase_changed)
+        self.assertEqual(session.phase, "teaching")
+        self.assertEqual(session.current_focus, "s1")
+        self.assertEqual(next_action(session)["action"], "TEACH_FOCUS")
+
+    def test_early_assessment_cannot_complete_below_target(self) -> None:
+        session = make_session()
+        apply_diagnostic_placement(session, {"s1": 4, "s2": 4, "s3": 3})
+        start_final_assessment(session, force=True)
+        for sid in ("s1", "s2", "s3"):
+            record_check(session, sid, "pass")
+        record_check(session, "s1", "pass", kind="integrative")
+        self.assertEqual(session.phase, "teaching")
+        self.assertFalse(session.final_assessment.active)
+        self.assertEqual(session.current_focus, "s3")
+
+    def test_invalid_placement_batch_leaves_session_unchanged(self) -> None:
+        session = make_session()
+        original = session.to_dict()
+        with self.assertRaises(ValueError):
+            apply_diagnostic_placement(session, {"s1": 3, "s2": 8})
+        self.assertEqual(session.to_dict(), original)
+
     def test_calibration_and_misconceptions_and_skill_map(self) -> None:
         s = make_session()
         apply_diagnostic_placement(s, {"s1": 4, "s2": 3, "s3": 1}, focus_id="s2")

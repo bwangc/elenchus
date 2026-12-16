@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .files import atomic_write
 from .graph import (
     frontier_classification,
     topological_layers,
@@ -427,6 +428,18 @@ def render_graph_state_json(session: Session) -> str:
     return _script_json(build_graph_state(session))
 
 
+def graph_output_path(path: str | Path, *, snapshot: bool = False) -> Path:
+    """Validate both the requested file and the destination of any symlink."""
+    requested = Path(path).expanduser()
+    target = requested.resolve()
+    extensions = {".html"} if snapshot else {".html", ".htm"}
+    if any(p.suffix.lower() not in extensions for p in (requested, target)):
+        raise ValueError("Use an .html file for the graph output.")
+    if target.exists() and (not target.is_file() or target.stat().st_nlink > 1):
+        raise ValueError("Graph output must be a regular file without hard links.")
+    return target
+
+
 def sync_graph_artifact(
     session: Session,
     path: str | Path | None = None,
@@ -436,15 +449,11 @@ def sync_graph_artifact(
     raw_target = path if path is not None else session.graph_artifact
     if not raw_target:
         return None
-    target = Path(raw_target)
+    target = graph_output_path(raw_target)
     if not target.exists():
         if not create_if_missing:
             return None
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(
-            render_interactive_graph_html(session),
-            encoding="utf-8",
-        )
+        atomic_write(target, render_interactive_graph_html(session).encode("utf-8"))
         return target
 
     existing = target.read_text(encoding="utf-8")
@@ -460,7 +469,7 @@ def sync_graph_artifact(
         updated = render_interactive_graph_html(session)
 
     if updated != existing:
-        target.write_text(updated, encoding="utf-8")
+        atomic_write(target, updated.encode("utf-8"))
     return target
 
 

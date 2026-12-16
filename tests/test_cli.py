@@ -725,6 +725,95 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("current probe", out)
         self.assertNotIn("old branch", out)
         self.assertIn("ACTION: DIAGNOSTIC_QUESTION", out)
+        code, verbose, err = self.run_cli("map", "course", "--verbose")
+        self.assertEqual(code, 0, err)
+        self.assertIn("current probe", verbose)
+        self.assertNotIn("old branch", verbose)
+        self.assertNotIn("current probe", self.run_cli("map", "course")[1])
+
+    def test_placement_cannot_reset_teaching_or_another_branch(self) -> None:
+        self.run_cli("init", "demo", "--topic", "Demo", "--mode", "exact",
+                     "--subskill", "left/a:A", "--subskill", "right/b:B")
+        self.run_cli("place", "demo", "a=1")
+        self.run_cli("check", "demo", "a", "--outcome", "pass")
+        path = self.state_dir / "demo.json"
+        before = path.read_bytes()
+        self.assertEqual(self.run_cli("place", "demo", "a=5")[0], 1)
+        self.assertEqual(path.read_bytes(), before)
+        self.run_cli("branch", "demo", "right")
+        before = path.read_bytes()
+        self.assertEqual(self.run_cli("place", "demo", "b=2", "a=5")[0], 1)
+        self.assertEqual(self.run_cli("place", "demo", "b=2", "--focus", "a")[0], 1)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.run_cli("place", "demo", "b=2")[0], 0)
+
+    def test_final_attempts_survive_branch_switches_and_require_separate_integrative(self) -> None:
+        def run(command, *args):
+            code, out, err = self.run_cli(command, "demo", *args)
+            self.assertEqual(code, 0, err)
+            return out
+
+        def state():
+            return json.loads((self.state_dir / "demo.json").read_text())
+
+        run("init", "--topic", "Demo", "--mode", "exact",
+            "--subskill", "left/a:A", "--subskill", "left/b:B", "--subskill", "right/c:C")
+        run("place", "a=4", "b=4")
+        run("final-start")
+        run("check", "a", "--outcome", "pass")
+        self.assertEqual(self.run_cli("check", "demo", "c", "--outcome", "pass", "--kind", "integrative")[0], 1)
+        run("check", "b", "--outcome", "pass", "--kind", "integrative")
+        left = state()["final_assessment"]
+        self.assertEqual(left["passed_subskills"], ["a"])
+        self.assertTrue(left["integrative_passed"])
+        self.assertEqual(state()["phase"], "final_assessment")
+
+        run("branch", "right")
+        self.assertFalse(state()["final_assessment"]["active"])
+        run("place", "c=4")
+        run("final-start")
+        run("check", "c", "--outcome", "pass")
+        right = state()["final_assessment"]
+        run("branch", "left")
+        self.assertEqual(state()["phase"], "final_assessment")
+        self.assertEqual(state()["final_assessment"], left)
+        run("final-start")
+        self.assertEqual(state()["final_assessment"], left)
+        run("check", "b", "--outcome", "pass")
+        self.assertEqual(state()["phase"], "completed")
+        run("branch", "right")
+        self.assertEqual(state()["final_assessment"], right)
+        run("check", "c", "--outcome", "pass", "--kind", "integrative")
+        self.assertEqual(state()["completed_branches"], ["left", "right"])
+
+        run("check", "c", "--outcome", "partial", "--review")
+        self.assertEqual(state()["phase"], "teaching")
+        self.assertEqual(state()["completed_branches"], ["left"])
+        self.assertEqual(state()["current_focus"], "c")
+        run("branch", "left")
+        self.assertEqual(state()["phase"], "completed")
+        run("branch", "right")
+        self.assertEqual(state()["phase"], "teaching")
+
+    def test_graph_writes_cannot_replace_sessions_or_aliases(self) -> None:
+        self.run_cli("init", "safe", "--topic", "Demo", "--mode", "exact", "--subskill", "a:A")
+        session = self.state_dir / "safe.json"
+        original = session.read_bytes()
+        alias = self.state_dir / "alias.html"
+        alias.symlink_to(session)
+        hardlink = self.state_dir / "hardlink.html"
+        hardlink.hardlink_to(session)
+        for target in (session, alias, hardlink):
+            for action in ("--html", "--sync", "--link", "--codex", "--claude"):
+                with self.subTest(action=action, target=target):
+                    code, _, _ = self.run_cli("graph", "safe", action, str(target))
+                    self.assertEqual(code, 1)
+                    self.assertEqual(session.read_bytes(), original)
+        self.assertEqual(self.run_cli("place", "safe", "a=2", "--link", str(session))[0], 1)
+        self.assertEqual(self.run_cli("init", "new", "--topic", "Demo", "--mode", "exact",
+                                     "--subskill", "b:B", "--link", str(session))[0], 1)
+        self.assertFalse((self.state_dir / "new.json").exists())
+        self.assertEqual(session.read_bytes(), original)
 
     def test_resume_is_read_only_and_includes_the_full_current_action(self) -> None:
         self.run_cli(

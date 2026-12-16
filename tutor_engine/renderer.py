@@ -93,6 +93,14 @@ def _check_line(check: CheckRecord) -> str:
     )
 
 
+def _diagnostic_lines(session: Session) -> list[str]:
+    active_ids = {s.id for s in session.active_subskills()}
+    return [
+        f"  - {q['subskill_id']} {q['outcome']} {q.get('difficulty_band', '')} — {q.get('summary', '')}"
+        for q in session.diagnostic_log if q.get("subskill_id") in active_ids
+    ]
+
+
 def render_resume(session: Session) -> str:
     """Return recent context for the active branch, to accompany the next action."""
     active = session.active_subskills()
@@ -103,9 +111,7 @@ def render_resume(session: Session) -> str:
     ]
     if session.phase == "diagnostic":
         lines.append("Skills: " + ", ".join(f"{s.id} ({s.name})" for s in active))
-        probes = [q for q in session.diagnostic_log if q.get("subskill_id") in ids]
-        for q in probes[-5:]:
-            lines.append(f"  - {q['subskill_id']} {q['outcome']} {q.get('difficulty_band', '')} — {q.get('summary', '')}")
+        lines.extend(_diagnostic_lines(session)[-5:])
     else:
         lines.append("Levels: " + ", ".join(f"{s.id}={s.level}" for s in active))
         if session.phase == "teaching" and session.current_focus in ids:
@@ -132,6 +138,12 @@ def render_verbose_status(session: Session) -> str:
     )
     if session.external_prereqs:
         lines.append(f"External prereqs: {', '.join(session.external_prereqs)}")
+
+    if session.phase == "diagnostic":
+        probes = _diagnostic_lines(session)
+        if probes:
+            lines.append("\nDiagnostic probes in this branch:")
+            lines.extend(probes)
 
     lines.append("\nSubskill Evidence & Next-Level Requirements:")
     for sub in session.active_subskills():

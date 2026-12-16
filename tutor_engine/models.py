@@ -239,6 +239,9 @@ class Session:
     theses: list[Thesis] = field(default_factory=list)
     overrides: list[dict[str, Any]] = field(default_factory=list)
     final_assessment: FinalAssessmentState = field(default_factory=FinalAssessmentState)
+    # The current branch keeps its original on-disk field. Park other attempts here.
+    branch_assessments: dict[str, FinalAssessmentState] = field(default_factory=dict)
+    _loaded_digest: Optional[bytes] = field(default=None, init=False, repr=False, compare=False)
 
     def get_subskill(self, subskill_id: str) -> Subskill:
         for s in self.subskills:
@@ -284,6 +287,7 @@ class Session:
             "theses": [t.to_dict() for t in self.theses],
             "overrides": self.overrides,
             "final_assessment": self.final_assessment.to_dict(),
+            "branch_assessments": {bid: fa.to_dict() for bid, fa in self.branch_assessments.items()},
         }
 
     @classmethod
@@ -314,4 +318,7 @@ class Session:
             theses=[Thesis.from_dict(t) for t in data.get("theses", [])],
             overrides=data.get("overrides", []),
             final_assessment=FinalAssessmentState.from_dict(data.get("final_assessment", {})),
+            branch_assessments={
+                bid: FinalAssessmentState.from_dict(fa) for bid, fa in data.get("branch_assessments", {}).items()
+            },
         )
