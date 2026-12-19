@@ -343,7 +343,7 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
         html_doc = render_interactive_graph_html(
             session,
             host=snapshot_host,
-            theme=args.theme or "dark",
+            theme=args.theme,
         )
         if path == "-":
             print(html_doc)
@@ -921,7 +921,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--theme",
         choices=("dark", "light"),
         default=None,
-        help="Color theme for a --claude snapshot (default: dark; the Claude app preview cannot detect the app theme)",
+        help="Initial color theme for a --claude snapshot (default: dark; toggleable via right-click menu)",
     )
     sp.set_defaults(func=_cmd_graph)
 

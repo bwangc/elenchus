@@ -489,7 +489,7 @@ def _compact_html(doc: str) -> str:
 
 
 # The Claude app's file preview supplies no theme tokens and always reports a light
-# color scheme, so a Claude snapshot pins its own theme instead of following the media query.
+# color scheme, so a Claude snapshot bundles both themes with an in-page toggle.
 _CLAUDE_THEMES = {
     "dark": "--background: #0f1117; --foreground: #f1f5f9; --muted-foreground: #94a3b8; "
     "--card: #161b26; --border: #2e3a50; --secondary: #1e2636; --popover: #161b26;",
@@ -498,9 +498,10 @@ _CLAUDE_THEMES = {
 }
 
 
-def _claude_page_head(theme: str) -> str:
+def _claude_page_head(theme: str, *, explicit_theme: bool = False) -> str:
     if theme not in _CLAUDE_THEMES:
         raise ValueError(f"Unknown graph theme '{theme}'. Use one of: {', '.join(_CLAUDE_THEMES)}.")
+    explicit_js = "true" if explicit_theme else "false"
     return f"""<!DOCTYPE html>
 <html lang="en" class="{theme}">
 <head>
@@ -508,9 +509,53 @@ def _claude_page_head(theme: str) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Knowledge Graph — __TOPIC__</title>
 <style>
-:root {{ color-scheme: {theme}; {_CLAUDE_THEMES[theme]} --primary-foreground: #ffffff; }}
-body {{ margin: 0; padding: 0 16px; background: var(--background); -webkit-font-smoothing: antialiased; }}
+html.dark, html.dark body {{ color-scheme: dark; {_CLAUDE_THEMES["dark"]} --primary-foreground: #ffffff; }}
+html.light, html.light body {{ color-scheme: light; {_CLAUDE_THEMES["light"]} --primary-foreground: #ffffff; }}
+body {{ margin: 0; padding: 0 16px; background: var(--background); -webkit-font-smoothing: antialiased; transition: background 180ms ease; }}
+#ctx-theme-val {{ color: var(--muted-foreground); }}
 </style>
+<script>
+(() => {{
+  const KEY = 'elenchus-graph-theme';
+  const root = document.documentElement;
+  const current = () => root.classList.contains('light') ? 'light' : 'dark';
+  const apply = (next, save) => {{
+    root.classList.remove('dark', 'light');
+    root.classList.add(next);
+    if (save) {{ try {{ localStorage.setItem(KEY, next); }} catch {{}} }}
+    const val = document.getElementById('ctx-theme-val');
+    if (val) val.textContent = next.toUpperCase();
+  }};
+  if ({explicit_js}) {{
+    try {{ localStorage.setItem(KEY, current()); }} catch {{}}
+  }} else {{
+    try {{
+      const saved = localStorage.getItem(KEY);
+      if (saved === 'dark' || saved === 'light') apply(saved, false);
+    }} catch {{}}
+  }}
+  const mount = () => {{
+    const menu = document.getElementById('ctx-menu');
+    if (!menu || document.getElementById('ctx-toggle-theme')) return;
+    const btn = document.createElement('button');
+    btn.id = 'ctx-toggle-theme';
+    btn.type = 'button';
+    const lbl = document.createElement('span');
+    lbl.textContent = 'Theme';
+    const val = document.createElement('span');
+    val.id = 'ctx-theme-val';
+    btn.append(lbl, val);
+    btn.addEventListener('click', () => {{
+      apply(current() === 'dark' ? 'light' : 'dark', true);
+      menu.classList.add('hidden');
+    }});
+    menu.insertBefore(btn, document.getElementById('ctx-reset-pin'));
+    apply(current(), false);
+  }};
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
+  else mount();
+}})();
+</script>
 </head>
 <body>
 """
@@ -520,13 +565,14 @@ def render_interactive_graph_html(
     session: Session,
     *,
     host: str | None = None,
-    theme: str = "dark",
+    theme: str | None = None,
 ) -> str:
     """Use the same SVG widget for a standalone document and for Codex/Claude snapshots.
 
     host=None: Antigravity/browser document. host="codex": inline fragment themed by the
     Codex host. host="claude": the same fragment wrapped in a self-contained page for the
-    Claude app's file preview (no CDN, no host tokens), pinned to `theme`.
+    Claude app's file preview (no CDN, no host tokens), starting in `theme` (default dark)
+    with an in-page light/dark toggle.
     """
     template = Path(__file__).with_name("graph_template.html").read_text(encoding="utf-8")
     if host in ("codex", "claude"):
@@ -535,7 +581,9 @@ def render_interactive_graph_html(
         styles = Path(__file__).with_name("graph_codex.css").read_text(encoding="utf-8")
         template = f"<style>{styles}</style>\n{widget}"
         if host == "claude":
-            template = f"{_claude_page_head(theme)}{template}\n</body>\n</html>\n"
+            resolved = theme if theme is not None else "dark"
+            head = _claude_page_head(resolved, explicit_theme=theme is not None)
+            template = f"{head}{template}\n</body>\n</html>\n"
     elif host is not None:
         raise ValueError(f"Unknown graph host '{host}'.")
 

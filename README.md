@@ -37,6 +37,8 @@ Commands during a session:
 
 Note: Antigravity and Codex can display the skill graph inline; Claude Code cannot. CC opens a side panel instead.
 
+Right-click anywhere on the skill graph to toggle Advanced display (FIRe credits, encompassing weights, facets), reset selection, or switch light/dark theme in Claude Code.
+
 ### 2. Inspect from the Terminal
 
 ```bash

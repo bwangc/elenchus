@@ -490,16 +490,23 @@ class TestTutorCLI(unittest.TestCase):
             self.assertNotIn(token, page.lower())
         for token in ("--foreground:", "--popover:", "--primary-foreground:"):
             self.assertIn(token, page)
-        # The app preview always reports a light scheme, so the page pins dark unless asked.
+        # The app preview always reports a light scheme, so the page bundles both themes
+        # with an in-page toggle, starting dark unless --theme is passed.
         self.assertIn('<html lang="en" class="dark">', page)
-        self.assertIn("color-scheme:dark;--background:#0f1117;", page)
+        self.assertIn("html.dark,html.dark body{color-scheme:dark;--background:#0f1117;", page)
+        self.assertIn("html.light,html.light body{color-scheme:light;--background:#f8fafc;", page)
+        self.assertIn("ctx-toggle-theme", page)
+        self.assertIn("if (false) {", page)
         self.assertNotIn("prefers-color-scheme", page.split("</head>", 1)[0])
         light = self.run_cli("graph", "claude", "--claude", "-", "--theme", "light")[1]
         self.assertIn('<html lang="en" class="light">', light)
-        self.assertIn("color-scheme:light;--background:#f8fafc;", light)
+        self.assertIn("html.dark,html.dark body{color-scheme:dark;--background:#0f1117;", light)
+        self.assertIn("html.light,html.light body{color-scheme:light;--background:#f8fafc;", light)
+        self.assertIn("if (true) {", light)
         self.assertEqual(self.run_cli("graph", "claude", "--codex", "-", "--theme", "light")[0], 1)
         # The body is exactly the Codex fragment, so both hosts share one widget.
         fragment = self.run_cli("graph", "claude", "--codex", "-")[1].strip()
+        self.assertNotIn("ctx-toggle-theme", fragment)
         self.assertEqual(page.split("<body>\n", 1)[1].split("\n</body>", 1)[0].strip(), fragment)
         self.assertEqual(self.run_cli("graph", "claude", "--claude", str(linked))[0], 1)
         self.assertEqual(self.run_cli("graph", "claude", "--claude", str(self.state_dir / "x.htm"))[0], 1)
