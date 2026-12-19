@@ -1,88 +1,88 @@
-# Elenchus — The Socratic learning engine
+# Elenchus — the Socratic learning engine
 
-A rigorous, state-backed implementation of Jane Street's [`SKILL.md`](./.agents/skills/socratic-tutor/SKILL.md) with a zero-dependency Python engine (`./tutor`) that enforces mastery floors, spaced reviews, knowledge graphs, and cross-session memory programmatically.
+A local, state-backed extension of [Jane Street's Socratic Tutor skill](https://github.com/janestreet/agent_skills/blob/master/socratic-tutor/SKILL.md) paired with a zero-dependency Python engine (`./tutor`) for mastery tracking, prerequisite graphs, spaced repetition, and cross-session memory. Also adds upfront curriculum research, open-ended & embodied modes, and anti-drift guardrails.
 
 ![Interactive prerequisite skill graph for How Electricity Works](./docs/electricity-skill-graph.jpg)
 
-*Interactive prerequisite DAG with branch filters, mastery progress, and skill inspector.*
-
 ![Music theory skill graph paired with an interactive ear-training fretboard drill](./docs/music-theory-ear-drill.jpg)
 
-*Live tutoring session pairing the skill graph with an interactive ear-training drill.*
 
-## What's Inside
+## Why this exists when Jane Street’s skill is already really good
 
-| Path | Purpose |
-| :--- | :--- |
-| [`.agents/skills/socratic-tutor/SKILL.md`](./.agents/skills/socratic-tutor/SKILL.md) | Jane Street Socratic Tutor skill wired to `./tutor` extensions |
-| [`.agents/skills/socratic-tutor/references/`](./.agents/skills/socratic-tutor/references/) | Local tutor extensions (`tutor-extensions.md`) and CLI reference (`cli-reference.md`) |
-| [`AGENTS.md`](./AGENTS.md) | Cross-agent workspace rules (Antigravity, Claude Code, Codex, etc.) |
-| [`tutor`](./tutor) + [`tutor_engine/`](./tutor_engine/) | Pure Python 3 CLI, rule engine, prerequisite DAG (FIRe/compression), interactive SVG/HTML skill graph widget, cross-session profile, and Wikimedia media lookup |
-| `state/` | Local per-topic JSON state and `state/<slug>-notes.md` notepads (gitignored) |
-| `personal/` | Standalone personal docs and notes outside specific courses (gitignored) |
-| [`tests/`](./tests/) | Automated unit test suite verifying every rule and CLI flow |
+Raw LLMs just freestyle stuff with no long-term vision and weak theory of mind.
+
+Example when I tried to learn how electricity worked: the original skill would keep introducing tons of terms all at once, and then it’d give textbook-style practice problems about current when I had no intuition for what current really was. This version looks up curricula and then does a lot of [Math Academy](https://www.justinmath.com/files/the-math-academy-way.pdf) type prerequisite graph stuff, so it began by building everything up from first principles starting with charge, and everything made way more sense to me.
+
+LLMs are also sycophantic and prone to persona drift even though the skill says to be tough. After a while even the best model will forget the level-up rules and tell you you’re right even when your answer was garbage.
+
+Solution: model calls `./tutor` every turn and the engine tracks what was logged, does anti-drift stuff every few turns, and gives dynamic guidance on the next step (especially important for spaced repetition).
+
+Overall, I think the original skill gives 80% of the results for 20% of the internal complexity. But since knowledge compounds, any improvement in efficiency may be worth a lot.
+
 
 ## Quickstart
 
-### 1. Learn with an AI Agent
-Open this folder in Antigravity, Claude Code, or Codex and say:
+Just give your coding agent this GitHub URL and ask it to install this.
+
+Open this folder in Antigravity, Codex, or Claude Code and start a course:
 - `"Tutor me on how electricity works"`
 - `"Let's build a music theory course augmented by some kind of audio tool"`
 - `"Teach me how the world really works through the lenses of both Vaclav Smil and Robert Caro"`
 
-Commands during a session:
-- `"show progress"` / `"show graph"` — render the auto-synced interactive skill graph
-- `"harder"` / `"easier"` — adjust difficulty
-- `"just tell me"` — explain the current question directly, then re-test from a fresh angle
+As of Dec 2026 I find this tool to work best with Gemini Neon. Codex users: disable message predictions in Settings -> General -> Composer -> Show predictions.
 
-Note: Antigravity and Codex can display the skill graph inline; Claude Code cannot. CC opens a side panel instead.
+To pick up where you left off in a fresh chat, say `"let's continue electricity"` (or whichever course you started). Regular one-off questions (`"what is X?"`) still get direct answers without starting a quiz.
 
-Right-click anywhere on the skill graph to toggle Advanced display (FIRe credits, encompassing weights, facets), reset selection, or switch light/dark theme in Claude Code.
+**Commands during a session:**
+- `"show progress"` / `"show graph"` to render the interactive skill graph
+- `"harder"` / `"easier"` to adjust difficulty
+- `"just tell me"` to explain the current question directly, then re-test from a fresh angle
 
-### 2. Inspect from the Terminal
+**Skill graph notes:**
+- Antigravity and Codex display the skill graph inline; Claude Code opens it in a side panel. Right-click the graph to switch light/dark theme in Claude Code.
 
-```bash
-./tutor list                              # Active & completed sessions
-./tutor map <slug> --verbose              # Standard mentor view for resuming a lesson
-./tutor profile                           # Cross-session learner memory digest
-./tutor map <slug>                        # ASCII skill map
-./tutor graph <slug> --codex <path.html>  # Inline fragment for Codex with Visualize
-./tutor graph <slug> --claude <path.html> # Self-contained page for the Claude app side panel
-./tutor graph <slug> --html <path.html>   # Standalone document for a browser
-./tutor summary <slug>                    # Weakest areas, misconceptions & calibration
-./tutor history <slug>                    # Audit log of checks & level changes
-./tutor media "<query>"                   # Verified Wikimedia Commons image URLs
-```
+## How it works
 
-For optional read-only previews, `./tutor resume <slug>` shows the latest five diagnostic probes or four checks in the active branch plus the next action. `./tutor profile --brief` lists courses, skills at 3+/5, active theses and open misconceptions. Both omit detail. The tutor continues to use `map --verbose` and the full `profile` for lessons.
+From Jane Street:
+- **Diagnostic placement first**: New courses begin with 3-5 probing questions to place each skill from `0/5` (unaware) to `5/5` (can teach it and handle edge cases), instead of starting from zero.
+- **One question at a time**: Teaches through targeted questions rather than lectures, using narrower follow-ups to expose contradictions instead of handing over answers.
+- **No illusion of competence**: Levels are earned across multiple independent, unprompted checks, with occasional devil's advocate challenges and a final mixed assessment before finishing.
 
-### 3. Protect and recover a course
+Additions:
+- **Upfront curriculum research**: Looks up canonical syllabi online before starting a course so the prerequisite DAG and granular facets mirror how the subject is actually taught, rather than improvising subskills on the fly.
+- **Prerequisite graph, FIRe & knockout reviews**: Every course is mapped as a prerequisite DAG inspired by Math Academy's knowledge graph. Practicing advanced skills implicitly credits the fundamentals underneath them (FIRe), weak fundamentals get pulled forward for remediation, learning-speed scaling adapts review intervals per skill, and knockout reviews pick higher-level skills that refresh multiple prerequisites at once. Reaching `3/5` unlocks downstream skills so you layer and interleave instead of grinding one topic to death.
+- **Programmatic anti-drift & anti-parroting guards**: Enforces the mastery bar in code instead of relying on prompt willpower. Checks right after an explanation or after a hint auto-downgrade so parroting never counts, L0-L1 scaffolding steps don't inflate progress, promotions require an explicit second step after the floor is met, and periodic anti-drift pulses fire every few turns.
+- **Interactive skill graph**: Auto-syncs with branch filters, level-up animations, and visible prereqs.
+- **Three domain styles**:
+  - **Exact subjects** (physics, math, programming, music theory): testable predictions, derivations, and practical coding or interactive drills.
+  - **Open-ended subjects** (history, policy, strategy): tracks your evolving theses and probes reasoning and counterevidence without penalizing non-consensus views.
+  - **Embodied skills** (guitar, training, habits): requires real-world practice reps rather than letting you level up on theory alone.
+- **Cross-session memory**: Reads your mastered skills, active theses, and open misconceptions across separate courses so a new topic bridges directly from mental models you already know.
+- **Verified visuals & vetted resources**: Pulls real Wikimedia Commons diagrams and maps inline (`./tutor media`), and links online resources when text falls short.
+- **Local & private**: All sessions, automatic backups, and per-course notepads (`state/<slug>-notes.md`) stay on your machine in `state/` (gitignored).
 
-Each course keeps one previous JSON save in `state/.backups/<slug>.json`. The first save creates the recovery copy. Later saves rotate it automatically, including an explicit `init --overwrite`. The course, backup and lock files stay local and are ignored by Git. Notes and exercises are separate files outside this backup.
+## Checking progress from the terminal
 
-```bash
-./tutor recover <slug>            # Restore a missing or damaged session
-./tutor recover <slug> --replace  # Swap a readable session with its previous save
-```
-
-Recovery validates the backup and refreshes the restored course’s linked graph. A damaged original is preserved in `state/.backups/<slug>.damaged`. To undo a swap, repeat `--replace` before the next save.
-
-Commands that edit the same course run one at a time. Python callers saving an outdated copy get a conflict error and must reload before applying their change. Use an HTML file for graphs. Graph writes reject session files and aliases pointing to them.
-
-### 4. Resume a diagnostic or assessment
-
-During a diagnostic, `map --verbose` includes all probe summaries from the active branch. Placement runs once per branch. Switching branches preserves each final assessment, and repeating `final-start` continues an active attempt. Each skill needs its own passing check plus a separate integrative problem for the branch. Starting early with `--force` still requires reaching the target to complete. A later review that drops a skill below target reopens that branch for teaching.
-
-## Key Engine Invariants
-
-1. **Strict anti-inflation floor + deliberate promotion**: Leveling up requires `>= 2` independent passing checks since the last level change (`>= 1` unprompted for L1–L3; `>= 2` unprompted first-try for L4–L5), no caving under devil's advocate, and a separate `./tutor promote --reason "..."` call guided by internal `facets`.
-2. **Anti-parroting & scaffolding guards**: Immediate checks after `./tutor explain` auto-downgrade to `post_explanation`; retries after nudges auto-downgrade to `prompted`; L0–L1 discovery steps (`--recall scaffold`) never inflate the mastery floor.
-3. **Prerequisite DAG, FIRe & Knockout Reviews**: Cycle-checked prerequisite DAG with FIRe implicit review credit, upward failure penalties, learning-speed interval scaling, knockout review selection, minimax diagnostic probing, and `3/5` downstream layering unlocks.
-4. **Interactive Auto-Syncing Skill Graph**: `./tutor graph <slug> --html` + `--link <path>` auto-syncs live mastery state, focus glow, and level-up pulses on every session save (a level-up animates only within 10 minutes of the promotion, so reopening an old graph never replays it). Renders inline in Antigravity (`<agent-embed>`), and works standalone in any browser (`open state/<slug>-graph.html`, refreshing as it auto-syncs) alongside ASCII `./tutor map <slug>` in terminal agents like Claude Code and Codex CLI.
-5. **Model-chosen `exact` vs. `open` mode**: Supports both verifiable STEM/CS (`exact`) and contested/interpretive domains (`open`) with level-gated skepticism, `--flaw` anti-orthodoxy tags, and `./tutor thesis` claim/crux tracking.
-
-## Running Tests
+The agent runs `./tutor` behind the scenes during lessons, so you never have to use the CLI yourself. If you want to inspect your courses directly:
 
 ```bash
-python3 -m unittest discover -s tests -v
+./tutor list                                         # Active and completed courses
+./tutor map <slug>                                   # ASCII skill map
+./tutor summary <slug>                               # Weakest areas, misconceptions & calibration
+./tutor profile                                      # Cross-session learner memory
+./tutor history <slug>                               # Audit log of checks and level changes
+./tutor graph <slug> --html state/<slug>-graph.html  # Standalone graph for any browser
+./tutor recover <slug>                               # Restore a session from its automatic backup
 ```
+
+## Repo layout & tests
+
+| Path | Purpose |
+| :--- | :--- |
+| [`.agents/skills/socratic-tutor/SKILL.md`](./.agents/skills/socratic-tutor/SKILL.md) | [Jane Street's Socratic Tutor](https://github.com/janestreet/agent_skills/blob/master/socratic-tutor/SKILL.md) skill wired to `./tutor` |
+| [`.agents/skills/socratic-tutor/references/`](./.agents/skills/socratic-tutor/references/) | Local tutor rules (`tutor-extensions.md`) and CLI reference (`cli-reference.md`) |
+| [`AGENTS.md`](./AGENTS.md) | Cross-agent workspace instructions |
+| [`tutor`](./tutor) + [`tutor_engine/`](./tutor_engine/) | Zero-dependency Python CLI, mastery rule engine, prerequisite DAG (FIRe), interactive SVG graph widget, and Wikimedia media lookup |
+| `state/` | Local session JSON, automatic `.backups/`, and `state/<slug>-notes.md` notepads (gitignored) |
+| `exercises/` | Local folder for coding/math exercises (gitignored) |
+| [`tests/`](./tests/) | Automated test suite (`python3 -m unittest discover -s tests -v`) |
