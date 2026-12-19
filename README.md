@@ -1,14 +1,14 @@
-# Elenchus — Local Mastery Workspace
+# Elenchus — The Socratic learning engine
 
 A rigorous, state-backed implementation of Jane Street's [`SKILL.md`](./.agents/skills/socratic-tutor/SKILL.md) with a zero-dependency Python engine (`./tutor`) that enforces mastery floors, spaced reviews, knowledge graphs, and cross-session memory programmatically.
 
 ![Interactive prerequisite skill graph for How Electricity Works](./docs/electricity-skill-graph.jpg)
 
-*Interactive prerequisite DAG with branch filters, mastery progress, focus glow, and skill inspector.*
+*Interactive prerequisite DAG with branch filters, mastery progress, and skill inspector.*
 
 ![Music theory skill graph paired with an interactive ear-training fretboard drill](./docs/music-theory-ear-drill.jpg)
 
-*Live tutoring session pairing the skill graph with an inline interactive audio ear-training drill.*
+*Live tutoring session pairing the skill graph with an interactive ear-training drill.*
 
 ## What's Inside
 
@@ -25,7 +25,7 @@ A rigorous, state-backed implementation of Jane Street's [`SKILL.md`](./.agents/
 ## Quickstart
 
 ### 1. Learn with an AI Agent
-Open this folder in Antigravity (or Claude Code / Codex) and say:
+Open this folder in Antigravity, Claude Code, or Codex and say:
 - `"Tutor me on how electricity works"`
 - `"Let's build a music theory course augmented by some kind of audio tool"`
 - `"Teach me how the world really works through the lenses of both Vaclav Smil and Robert Caro"`
@@ -35,13 +35,7 @@ Commands during a session:
 - `"harder"` / `"easier"` — adjust difficulty
 - `"just tell me"` — explain the current question directly, then re-test from a fresh angle
 
-In Codex desktop with Visualize available, try `"Show my guitar graph"` with a saved guitar course. The tutor renders the same interactive SVG as Antigravity, including the branch filters, focus glow, prerequisite highlighting, and skill inspector. Click a card to pin it. Selecting a card only changes the view.
-
-Fresh Codex progress views open on **All** so you can see earned glows across branches. Select a branch to highlight it. The tutor keeps your teaching focus, and level-up animations still open on the active branch.
-
-In the Claude desktop app (Code tab), the tutor writes the same widget as a self-contained page with `./tutor graph <slug> --claude state/<slug>-skills.html` and opens it in the side panel. The file loads from disk, so showing the graph costs no tokens. The side panel can't detect the app theme, so the page is dark by default; pass `--theme light` if you use the app in light mode.
-
-Each Codex or Claude graph is a snapshot of the shared local session. New graphs appear after placement, level changes, completion, and progress requests. Earlier Codex messages keep their snapshots; the Claude file is rewritten in place. The Antigravity link stays in the session, and text-only clients use `./tutor map`.
+Note: Antigravity and Codex can display the skill graph inline; Claude Code cannot. CC opens a side panel instead.
 
 ### 2. Inspect from the Terminal
 
