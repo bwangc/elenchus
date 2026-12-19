@@ -2,6 +2,14 @@
 
 A rigorous, state-backed implementation of Jane Street's [`SKILL.md`](./.agents/skills/socratic-tutor/SKILL.md) with a zero-dependency Python engine (`./tutor`) that enforces mastery floors, spaced reviews, knowledge graphs, and cross-session memory programmatically.
 
+![Interactive prerequisite skill graph for How Electricity Works](./docs/electricity-skill-graph.jpg)
+
+*Interactive prerequisite DAG with branch filters, mastery progress, focus glow, and skill inspector.*
+
+![Music theory skill graph paired with an interactive ear-training fretboard drill](./docs/music-theory-ear-drill.jpg)
+
+*Live tutoring session pairing the skill graph with an inline interactive audio ear-training drill.*
+
 ## What's Inside
 
 | Path | Purpose |
@@ -18,10 +26,9 @@ A rigorous, state-backed implementation of Jane Street's [`SKILL.md`](./.agents/
 
 ### 1. Learn with an AI Agent
 Open this folder in Antigravity (or Claude Code / Codex) and say:
-- `"Teach me the OCaml type system to full mastery"`
-- `"Teach me how electricity works"`
-- `"Tutor me on the Israeli-Palestinian conflict"`
-- `"Teach me physics & power (Smil + Caro)"`
+- `"Tutor me on how electricity works"`
+- `"Let's build a music theory course augmented by some kind of audio tool"`
+- `"Teach me how the world really works through the lenses of both Vaclav Smil and Robert Caro"`
 
 Commands during a session:
 - `"show progress"` / `"show graph"` — render the auto-synced interactive skill graph
