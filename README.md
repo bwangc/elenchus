@@ -84,5 +84,5 @@ The agent runs `./tutor` behind the scenes during lessons, so you never have to 
 | [`AGENTS.md`](./AGENTS.md) | Cross-agent workspace instructions |
 | [`tutor`](./tutor) + [`tutor_engine/`](./tutor_engine/) | Zero-dependency Python CLI, mastery rule engine, prerequisite DAG (FIRe), interactive SVG graph widget, and Wikimedia media lookup |
 | `state/` | Local session JSON, automatic `.backups/`, and `state/<slug>-notes.md` notepads (gitignored) |
-| `exercises/` | Local folder for coding/math exercises (gitignored) |
+| `exercises/` | Local folder for saved exercises (gitignored) |
 | [`tests/`](./tests/) | Automated test suite (`python3 -m unittest discover -s tests -v`) |
