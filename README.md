@@ -53,10 +53,12 @@ Additions:
 - **Prerequisite graph, FIRe & knockout reviews**: Every course is mapped as a prerequisite DAG inspired by Math Academy's knowledge graph. Practicing advanced skills implicitly credits the fundamentals underneath them (FIRe), weak fundamentals get pulled forward for remediation, learning-speed scaling adapts review intervals per skill, and knockout reviews pick higher-level skills that refresh multiple prerequisites at once. Reaching `3/5` unlocks downstream skills so you layer and interleave instead of grinding one topic to death.
 - **Programmatic anti-drift & anti-parroting guards**: Enforces the mastery bar in code instead of relying on prompt willpower. Checks right after an explanation or after a hint auto-downgrade so parroting never counts, L0-L1 scaffolding steps don't inflate progress, promotions require an explicit second step after the floor is met, and periodic anti-drift pulses fire every few turns.
 - **Interactive skill graph**: Auto-syncs with branch filters, level-up animations, and visible prereqs.
-- **Three domain styles**:
+- **Three domain styles + natural languages**:
   - **Exact subjects** (physics, math, programming, music theory): testable predictions, derivations, and practical coding or interactive drills.
   - **Open-ended subjects** (history, policy, strategy): tracks your evolving theses and probes reasoning and counterevidence without penalizing non-consensus views.
   - **Embodied skills** (guitar, training, habits): requires real-world practice reps rather than letting you level up on theory alone.
+  - **Natural languages** (`--strategy language`): dedicated spoken-first playbook with stage-gated audio drills, multi-voice blind listening clips, tone-pair training, and a known-chunk inventory.
+- **Dynamic FSRS-6 flashcards & The Listening Room (`./tutor cards` / `./tutor review`)**: Any course can mint flashcards on the fly from misses and misconceptions (basic, cloze, contrast pairs, blind audio, tone pairs) without ever inflating mastery levels. Includes a calm zero-dependency local web reviewer with 2-button (`Again` / `Good`) grading, natural conversational neural audio (**ElevenLabs `eleven_v4_turbo`** recommended default with each user's own free-tier/paid key kept locally in gitignored `state/audio/tts.json`, plus **`edge-tts`** free zero-key or custom OpenAI-compatible/local TTS setups, and no robotic stock OS fallback), live Mandarin pinyin tone diffing, browser self-recording with relative pitch-contour overlay, and an automated `CARD_TRIAGE` loop so your tutor diagnoses leeches, rewrites/splits weak cards in place, and retires mastered ones.
 - **Cross-session memory**: Reads your mastered skills, active theses, and open misconceptions across separate courses so a new topic bridges directly from mental models you already know.
 - **Verified visuals & vetted resources**: Pulls real Wikimedia Commons diagrams and maps inline (`./tutor media`), and links online resources when text falls short.
 - **Local & private**: All sessions, automatic backups, and per-course notepads (`state/<slug>-notes.md`) stay on your machine in `state/` (gitignored).
@@ -69,6 +71,8 @@ The agent runs `./tutor` behind the scenes during lessons, so you never have to 
 ./tutor list                                         # Active and completed courses
 ./tutor map <slug>                                   # ASCII skill map
 ./tutor summary <slug>                               # Weakest areas, misconceptions & calibration
+./tutor review [slug]                                # Launch The Listening Room flashcard & audio reviewer
+./tutor cards inbox [slug]                           # Flagged cards, leeches, and retirement candidates
 ./tutor profile                                      # Cross-session learner memory
 ./tutor history <slug>                               # Audit log of checks and level changes
 ./tutor graph <slug> --html state/<slug>-graph.html  # Standalone graph for any browser

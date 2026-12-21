@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
+from .cards.cli import register_card_subcommands
 from .files import atomic_write
 from .graph_widget import (
     graph_output_path,
@@ -16,6 +17,7 @@ from .graph_widget import (
 )
 from .media import download_image, search_wikimedia
 from .models import (
+    STRATEGY_PLAYBOOKS,
     VALID_DEVIL_ADVOCATE,
     VALID_DIFFICULTIES,
     VALID_KINDS,
@@ -23,6 +25,7 @@ from .models import (
     VALID_OPEN_FLAWS,
     VALID_OUTCOMES,
     VALID_RECALL_MODES,
+    VALID_STRATEGIES,
     VALID_THESIS_STATUSES,
     Session,
     Subskill,
@@ -142,6 +145,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         updated_at=now,
         mode=args.mode,
         embodied=bool(args.embodied),
+        strategy=args.strategy,
         target_level=args.target,
         phase="diagnostic",
         difficulty="normal",
@@ -183,6 +187,8 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     extras = []
     if session.embodied:
         extras.append("Embodied: on")
+    if session.strategy:
+        extras.append(f"Strategy: {session.strategy}")
     if prereq_count:
         extras.append(f"Prereqs: {prereq_count}")
     if encompass_count:
@@ -194,6 +200,8 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         f"Phase: diagnostic | Mode: {session.mode} | "
         f"Target: {session.target_level}/5 | Subskills: {len(session.active_subskills())}{extra_txt}"
     )
+    if session.strategy and session.strategy in STRATEGY_PLAYBOOKS:
+        print(f"Playbook: read {STRATEGY_PLAYBOOKS[session.strategy]}")
     if args.link:
         print(f"Linked graph artifact -> {session.graph_artifact}")
     if not session.branches and len(session.subskills) >= 10:
@@ -202,7 +210,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
             "or splitting into a 2-level --branch tree if the topic genuinely spans broad domains/tiers."
         )
     print("")
-    _print_next_action(session)
+    _print_next_action(session, state_dir=store.state_dir)
     return 0
 
 
@@ -212,10 +220,15 @@ def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
         print("No sessions yet. Run './tutor init <slug> ...' to start.")
         return 0
     for s in sessions:
-        emb = " [embodied]" if s.embodied else ""
+        tags = []
+        if s.embodied:
+            tags.append("embodied")
+        if s.strategy:
+            tags.append(s.strategy)
+        tag_txt = f" [{' '.join(tags)}]" if tags else ""
         print(
             f"  {s.slug:<28} {s.overall_pct():>3}%  "
-            f"[{s.phase:<16}]  mode={s.mode:<5}  target={s.target_level}/5  turns={s.turn:<3}  {s.topic}{emb}"
+            f"[{s.phase:<16}]  mode={s.mode:<5}  target={s.target_level}/5  turns={s.turn:<3}  {s.topic}{tag_txt}"
         )
     for slug, reason in damaged:
         print(
@@ -277,17 +290,17 @@ def _cmd_recover(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_resume(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
-    print(render_resume(session))
-    _print_next_action(session)
+    print(render_resume(session, state_dir=store.state_dir))
+    _print_next_action(session, state_dir=store.state_dir)
     return 0
 
 
 def _cmd_map(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     if args.verbose:
-        print(render_verbose_status(session))
+        print(render_verbose_status(session, state_dir=store.state_dir))
         print("")
-        _print_next_action(session)
+        _print_next_action(session, state_dir=store.state_dir)
     else:
         print(render_skill_map(session, all_branches=args.all_branches))
     return 0
@@ -357,12 +370,18 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
     raise ValueError("Specify --html, --codex, --claude, --link, --sync, or --unlink.")
 
 
-def _print_next_action(session: Session, plan: Optional[dict[str, Any]] = None) -> None:
+def _print_next_action(
+    session: Session,
+    plan: Optional[dict[str, Any]] = None,
+    *,
+    state_dir: Optional[Path | str] = None,
+) -> None:
     if plan is None:
-        plan = next_action(session)
+        plan = next_action(session, state_dir=state_dir)
     tier = f", skepticism={plan['skepticism_tier']}" if plan.get("skepticism_tier") else ""
     emb = ", embodied=on" if session.embodied else ""
-    print(f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{emb}{tier})")
+    strat = f", strategy={session.strategy}" if session.strategy else ""
+    print(f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{emb}{strat}{tier})")
     print(f"GUIDANCE: {plan['recommendation']}")
     if plan.get("missing_for_next_level"):
         print("MISSING FOR NEXT LEVEL:")
@@ -382,6 +401,13 @@ def _print_next_action(session: Session, plan: Optional[dict[str, Any]] = None) 
         for th in plan["active_theses"]:
             conf = f" ({int(th['confidence'] * 100)}%)" if th.get("confidence") is not None else ""
             print(f"  - [{th['id']}]{conf} {th['claim']}")
+    cards_sig = plan.get("cards")
+    if cards_sig and session.phase == "teaching":
+        if cards_sig.get("context_seeds"):
+            seeds = ", ".join(f"{c['id']}:{c['front'][:32]}" for c in cards_sig["context_seeds"][:3])
+            print(f"CARD SEEDS (weave into drills): {seeds}")
+        if session.strategy == "language" and cards_sig.get("known_chunks"):
+            print("KNOWN CHUNKS: " + ", ".join(cards_sig["known_chunks"][:15]))
     if plan.get("discipline_pulse"):
         print("DISCIPLINE PULSE (anti-drift):")
         for line in plan["discipline_pulse"]:
@@ -391,9 +417,9 @@ def _print_next_action(session: Session, plan: Optional[dict[str, Any]] = None) 
 def _cmd_next(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     if args.json:
-        print(json.dumps(next_action(session), indent=2))
+        print(json.dumps(next_action(session, state_dir=store.state_dir), indent=2))
     else:
-        _print_next_action(session)
+        _print_next_action(session, state_dir=store.state_dir)
     return 0
 
 
@@ -441,7 +467,7 @@ def _cmd_place(args: argparse.Namespace, store: SessionStore) -> int:
     print(render_skill_map(session))
     print(f"Proposed starting focus: {session.current_focus} (let the user override).")
     print("")
-    _print_next_action(session)
+    _print_next_action(session, state_dir=store.state_dir)
     return 0
 
 
@@ -480,7 +506,7 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
         print(f"  - resolved {mc.id}: {mc.description}")
     for g in res.guidance:
         print(f"  * {g}")
-    plan = next_action(session)
+    plan = next_action(session, state_dir=store.state_dir)
     # A review or focus change can make the next action about a different skill.
     repeated = (
         plan.get("subskill_id") == res.check.subskill_id
@@ -505,7 +531,7 @@ def _cmd_promote(args: argparse.Namespace, store: SessionStore) -> int:
     print("")
     print(render_skill_map(session))
     print("")
-    _print_next_action(session)
+    _print_next_action(session, state_dir=store.state_dir)
     return 0
 
 
@@ -516,7 +542,7 @@ def _cmd_explain(args: argparse.Namespace, store: SessionStore) -> int:
     print(f"Logged explanation on '{args.subskill}' (turn {info['turn']}, reason={args.reason}).")
     print(f"GUIDANCE: {info['guidance']}")
     print("")
-    _print_next_action(session)
+    _print_next_action(session, state_dir=store.state_dir)
     return 0
 
 
@@ -526,7 +552,7 @@ def _cmd_focus(args: argparse.Namespace, store: SessionStore) -> int:
     store.save(session)
     print(render_skill_map(session))
     print("")
-    _print_next_action(session)
+    _print_next_action(session, state_dir=store.state_dir)
     return 0
 
 
@@ -537,7 +563,7 @@ def _cmd_branch(args: argparse.Namespace, store: SessionStore) -> int:
     print(f"Switched active branch to '{args.branch}' ({session.branches[args.branch]}), phase={session.phase}.")
     print(render_skill_map(session))
     print("")
-    _print_next_action(session)
+    _print_next_action(session, state_dir=store.state_dir)
     return 0
 
 
@@ -639,6 +665,15 @@ def _cmd_embodied(args: argparse.Namespace, store: SessionStore) -> int:
     store.save(session)
     status = "on" if session.embodied else "off"
     print(f"Embodied practice gating set to '{status}' for '{session.slug}'.")
+    return 0
+
+
+def _cmd_strategy(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    session.strategy = None if args.strategy == "none" else args.strategy
+    store.save(session)
+    label = session.strategy or "none"
+    print(f"Domain strategy set to '{label}' for '{session.slug}'.")
     return 0
 
 
@@ -807,6 +842,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--embodied",
         action="store_true",
         help="Require real-world --kind exercise field reps for L3+ and multi-day spread for L4+",
+    )
+    sp.add_argument(
+        "--strategy",
+        choices=list(VALID_STRATEGIES),
+        default=None,
+        help="Optional domain playbook strategy (e.g. language)",
     )
     sp.add_argument(
         "--branch",
@@ -1069,6 +1110,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("state", choices=["on", "off"])
     sp.set_defaults(func=_cmd_embodied)
 
+    sp = sub.add_parser("strategy", help="Set or clear a domain playbook strategy")
+    sp.add_argument("slug")
+    sp.add_argument("strategy", choices=[*VALID_STRATEGIES, "none"])
+    sp.set_defaults(func=_cmd_strategy)
+
     sp = sub.add_parser("thesis", help="Track learner theses, confidence, and falsifying cruxes (open mode)")
     th_sub = sp.add_subparsers(dest="th_action", required=True)
     th_add = th_sub.add_parser("add", help="Record a learner thesis/position")
@@ -1167,6 +1213,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--limit", type=int, default=20)
     sp.set_defaults(func=_cmd_history)
 
+    register_card_subcommands(sub)
+
     return p
 
 
@@ -1175,7 +1223,7 @@ def _writes_session(args: argparse.Namespace) -> bool:
         return False
     if args.command == "graph":
         return bool(args.link or args.unlink or args.sync is not None)
-    return args.command not in {"resume", "map", "next", "summary", "history"}
+    return args.command not in {"resume", "map", "next", "summary", "history", "cards", "review"}
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -1188,7 +1236,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             with store.transaction(args.slug):
                 return args.func(args, store)
         return args.func(args, store)
-    except (OSError, KeyError, ValueError) as exc:
+    except (OSError, KeyError, ValueError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

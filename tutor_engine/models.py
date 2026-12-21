@@ -17,6 +17,10 @@ LEVEL_LABELS: dict[int, str] = {
 
 VALID_OUTCOMES = ("pass", "partial", "fail")
 VALID_MODES = ("exact", "open")
+VALID_STRATEGIES = ("language",)
+STRATEGY_PLAYBOOKS: dict[str, str] = {
+    "language": ".agents/skills/socratic-tutor/references/language-learning.md",
+}
 VALID_OPEN_FLAWS = (
     "factual_error",
     "handwavy_mechanism",
@@ -223,6 +227,7 @@ class Session:
     updated_at: str
     mode: str = "exact"  # exact | open
     embodied: bool = False  # require real-world --kind exercise reps for L3+ and multi-day spread for L4+
+    strategy: Optional[str] = None  # optional domain playbook (e.g. 'language')
     target_level: int = 4  # 4 = independent (default), 5 = full mastery
     phase: str = "diagnostic"  # diagnostic | teaching | final_assessment | completed
     difficulty: str = "normal"  # easier | normal | harder
@@ -272,6 +277,7 @@ class Session:
             "updated_at": self.updated_at,
             "mode": self.mode,
             "embodied": self.embodied,
+            "strategy": self.strategy,
             "target_level": self.target_level,
             "phase": self.phase,
             "difficulty": self.difficulty,
@@ -304,6 +310,7 @@ class Session:
             updated_at=data["updated_at"],
             mode=data.get("mode", "exact"),
             embodied=data.get("embodied", False),
+            strategy=data.get("strategy"),
             target_level=data.get("target_level", 4),
             phase=data.get("phase", "diagnostic"),
             difficulty=data.get("difficulty", "normal"),

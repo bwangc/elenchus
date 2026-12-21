@@ -1,0 +1,1983 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>The Listening Room · Elenchus</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: dark;
+    --canvas: #0F1117;
+    --surface: #161B26;
+    --line: #263042;
+    --ink: #F1F5F9;
+    --muted: #94A3B8;
+    --sky: #38BDF8;
+    --violet: #A78BFA;
+    --teal: #2DD4BF;
+    --amber: #FBBF24;
+    --coral: #FB7185;
+    --gutter: 32px;
+    --hanzi: 72px;
+    --pinyin: 28px;
+    --pair: 220px;
+    --pair-gap: 20px;
+    --prompt: 36px;
+    --prose: 18px;
+    scrollbar-gutter: stable both-edges;
+    background: var(--canvas);
+    color: var(--ink);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --canvas: #F8FAFC;
+    --surface: #FFFFFF;
+    --line: #DBE3EE;
+    --ink: #0F172A;
+    --muted: #475569;
+    --sky: #0369A1;
+    --violet: #6D28D9;
+    --teal: #0F766E;
+    --amber: #92400E;
+    --coral: #BE123C;
+  }
+  * { box-sizing: border-box; }
+  body, h1, h2, h3, p, figure, dl, dd { margin: 0; }
+  button, input, select {
+    color: inherit;
+    font: inherit;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    border-radius: 0;
+  }
+  button, select { cursor: pointer; touch-action: manipulation; }
+  button:disabled, select:disabled { cursor: default; opacity: .55; }
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+  :focus-visible { outline: 2px solid var(--sky); outline-offset: 4px; }
+  :where(p, h1, h2, h3, div, li, dd) { overflow-wrap: anywhere; }
+  svg { display: block; flex-shrink: 0; }
+  kbd {
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1.5;
+    font-weight: 500;
+    padding: 0 5px;
+    min-width: 20px;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    text-align: center;
+    white-space: nowrap;
+  }
+  small { color: var(--muted); }
+  .tool {
+    font-size: 14px;
+    min-height: 40px;
+    color: var(--muted);
+    padding: 0 8px;
+    border-radius: 8px;
+  }
+  .tool[aria-pressed="true"], .tool[aria-expanded="true"] { color: var(--sky); }
+  .surface {
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    min-height: 44px;
+    padding: 8px 16px;
+    font-size: 15px;
+    font-weight: 500;
+  }
+  @media (hover: hover) {
+    .tool:enabled:hover, select:enabled:hover { color: var(--ink); }
+    .surface:enabled:hover { border-color: var(--muted); }
+  }
+
+  /* Keep the stage's top edge independent of the answer and action heights. */
+  #reviewer {
+    width: min(100%, 1024px);
+    margin: 0 auto;
+    position: relative;
+    /* Reserve room for the toast while keeping rich reveals comfortable above the fold. */
+    padding: env(safe-area-inset-top) var(--gutter) calc(34px + max(10px, env(safe-area-inset-bottom)));
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    min-height: 100svh;
+  }
+  #header {
+    min-height: 78px;
+    display: grid;
+    align-items: center;
+    grid-template-columns: 1fr minmax(0, auto) 1fr;
+    gap: 12px;
+  }
+  #wordmark { font: 24px/1.2 Georgia, "Times New Roman", serif; letter-spacing: -.04em; }
+  .course { position: relative; min-width: 0; max-width: 42vw; justify-self: center; }
+  #course-select {
+    display: block;
+    appearance: none;
+    field-sizing: content;
+    max-width: 100%;
+    font-size: 14px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    padding: 10px 22px 10px 4px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  option { color: var(--ink); background: var(--surface); }
+  .course svg { pointer-events: none; position: absolute; top: calc(50% - 7px); right: 2px; color: var(--muted); }
+  .settings { justify-self: end; display: flex; margin-right: -8px; }
+  .settings button { width: 40px; }
+  #sound-toggle[aria-pressed="true"] .off, #sound-toggle[aria-pressed="false"] .on,
+  [data-theme="light"] .sun, [data-theme="dark"] .moon { display: none; }
+  #progress-strip {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 10px 16px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+  #progress-track { grid-column: 1 / -1; background: var(--line); }
+  #progress-fill { height: 2px; background: var(--teal); width: 0; }
+  #progress-count { font-weight: 500; color: var(--ink); }
+  #room { flex: 1; display: flex; flex-direction: column; text-align: center; min-width: 0; }
+  #card-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: clamp(24px, 5.5svh, 64px);
+    margin-bottom: 18px;
+    min-width: 0;
+    overflow-anchor: none;
+  }
+  #card-stage > * { max-width: 100%; }
+  #card-eyebrow, .side h3 {
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 600;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  #card-prompt, #completion-title {
+    font-size: var(--prompt);
+    line-height: 1.28;
+    font-weight: 500;
+    letter-spacing: -.027em;
+  }
+  #card-prompt { margin-top: 14px; width: min(100%, 660px); white-space: pre-wrap; text-wrap: balance; }
+  #card-prompt.prose, .prose {
+    text-align: left;
+    text-wrap: wrap;
+    white-space: pre-wrap;
+    line-height: 1.55;
+    letter-spacing: normal;
+    width: min(100%, 660px);
+    max-width: 660px;
+  }
+  .hint { margin-top: 12px; white-space: pre-wrap; color: var(--muted); }
+  .blank {
+    display: inline-block;
+    width: 4.25em;
+    vertical-align: baseline;
+    border-bottom: 2px solid var(--sky);
+    text-align: center;
+  }
+  .blank > span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: .5em;
+    color: var(--muted);
+    font-weight: 400;
+    white-space: nowrap;
+  }
+  .contrast {
+    display: grid;
+    width: min(100%, 760px);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 28px;
+  }
+  .side { padding: 8px 34px; white-space: pre-wrap; font-size: 22px; }
+  .side + .side { border-left: 1px solid var(--line); }
+  .side h3 { margin-bottom: 10px; color: var(--sky); }
+  #contrast-reveal .side { font-size: var(--prose); }
+  #contrast-reveal { margin-top: 4px; }
+
+  /* Audio slots never change dimensions when decoding, playing or revealing. */
+  #audio-stage { margin-top: 32px; }
+  .slots, #tone-pair-reveal {
+    display: flex;
+    justify-content: center;
+    gap: var(--pair-gap);
+  }
+  .slot {
+    --height: 72px;
+    --inset: 68px;
+    position: relative;
+    width: 256px;
+    height: var(--height);
+    background: var(--surface);
+    border-radius: 999px;
+    outline: 1px solid var(--line);
+    outline-offset: -1px;
+  }
+  .paired .slot, .pair-answer { width: var(--pair); flex: 0 0 auto; }
+  .paired .slot { --height: 68px; --inset: 80px; }
+  .slot.selected { outline-color: var(--sky); }
+  .slot button {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    justify-content: flex-start;
+    padding-left: 14px;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .play-icon {
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    color: var(--sky);
+    background: color-mix(in srgb, var(--sky) 12%, transparent);
+  }
+  .play-icon::before {
+    content: "";
+    margin-left: 3px;
+    border-left: 12px solid;
+    border-block: 8px solid transparent;
+  }
+  .playing .play-icon::before {
+    width: 11px;
+    height: 12px;
+    margin: 0;
+    border: 0;
+    border-radius: 2px;
+    background: currentColor;
+  }
+  .waveform {
+    pointer-events: none;
+    width: 100%;
+    height: 100%;
+    padding: calc((var(--height) - 36px) / 2) 20px calc((var(--height) - 36px) / 2) var(--inset);
+    color: var(--muted);
+    fill: currentColor;
+    opacity: 1;
+  }
+  .waveform rect { opacity: .4; }
+  .waveform .played { fill: var(--sky); opacity: 1; }
+  .audio-tools, .record-tools, .record-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+    justify-content: center;
+    align-items: center;
+  }
+  .audio-tools { margin-top: 8px; }
+  #slow-toggle { font-variant-numeric: tabular-nums; min-width: 84px; }
+  #audio-unavailable { font-size: 14px; color: var(--muted); padding: 6px 0; }
+  #typed-response { margin-top: 22px; width: min(320px, 100%); }
+  #typed-input {
+    width: 100%;
+    line-height: 1.5;
+    font-size: 18px;
+    text-align: center;
+    padding: 8px 2px;
+    border-bottom: 1px solid var(--line);
+  }
+  #typed-input:focus { border-color: var(--sky); outline: none; }
+  #typed-input::placeholder { font-size: 16px; color: var(--muted); opacity: 1; }
+  #typed-input:read-only { color: var(--muted); border-bottom: 0; padding-block: 0; font-size: 16px; }
+  #typed-preview { margin-top: 7px; min-height: 26px; color: var(--muted); font-size: 17px; }
+
+  #reveal-content {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    margin-top: 22px;
+    animation: reveal 180ms cubic-bezier(.2,.75,.25,1) both;
+  }
+  #card-stage[data-kind="audio_listen"] #reveal-content,
+  #card-stage[data-kind="audio_produce"] #reveal-content,
+  #card-stage[data-kind="tone_pair"] #reveal-content {
+    gap: 6px;
+    margin-top: 14px;
+  }
+  @keyframes reveal {
+    from { transform: translateY(6px); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+  .reading { max-width: 100%; }
+  .hanzi {
+    font: 500 var(--hanzi)/1.2 "PingFang SC", "Microsoft YaHei", sans-serif;
+    white-space: pre-wrap;
+  }
+  .pinyin { font-size: var(--pinyin); line-height: 1.4; }
+  .pinyin span { white-space: nowrap; }
+  /* Identical wrapping cells allow each character to sit on its syllable. */
+  .aligned {
+    --zh-row: calc(var(--hanzi) * 1.2);
+    --py-row: calc(var(--pinyin) * 1.4);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .aligned .hanzi, .aligned .pinyin {
+    grid-area: 1 / 1;
+    align-self: start;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .aligned .hanzi { row-gap: calc(var(--py-row) + 8px); }
+  .aligned .pinyin {
+    margin-top: var(--zh-row);
+    row-gap: calc(var(--zh-row) + 8px);
+    pointer-events: none;
+  }
+  .aligned span { width: var(--cell); max-width: 100%; pointer-events: auto; }
+  [data-tone="1"] { color: var(--sky); }
+  [data-tone="2"] { color: var(--teal); }
+  [data-tone="3"] { color: var(--violet); }
+  [data-tone="4"] { color: var(--amber); }
+  [data-tone="5"] { color: var(--muted); }
+  #sandhi-pinyin { color: var(--muted); font-size: 17px; }
+  #typed-diff {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: baseline;
+    gap: 6px 18px;
+    font-size: 18px;
+  }
+  #typed-diff small { font-size: 14px; }
+  #typed-diff [data-result="mismatch"] {
+    color: var(--ink);
+    text-decoration: underline var(--coral) 2px;
+    text-underline-offset: 4px;
+  }
+  #typed-diff .correction { display: inline-block; color: var(--coral); margin-left: 8px; }
+  .accepted { flex-basis: 100%; }
+  #english, #answer, #cloze-filled { font-size: 24px; white-space: pre-wrap; }
+  #answer, #cloze-filled { width: min(100%, 660px); max-width: 660px; }
+  #cloze-filled mark { color: var(--sky); background: transparent; font-weight: 600; }
+  #literal { color: var(--muted); font-style: italic; }
+  .pair-answer { min-width: 0; }
+  @media (min-width: 640px) {
+    .pair-answer { --hanzi: 56px; --pinyin: 22px; }
+  }
+  @media (max-width: 639px) {
+    .pair-answer { --hanzi: 40px; --pinyin: 18px; }
+  }
+  .pair-answer > small { display: block; font-weight: 600; margin-bottom: 4px; }
+  .pair-answer p { margin-top: 4px; font-size: var(--prose); }
+  #explanation { font-size: var(--prose); color: var(--muted); margin-top: 2px; }
+  #recording-strip {
+    width: min(100%, 560px);
+    margin-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px 14px;
+  }
+  #pitch-contour { flex-basis: 100%; margin: 8px auto 0; width: min(320px, 100%); }
+  #record-toggle { font-size: 15px; color: var(--ink); }
+  #record-toggle .dot, #record-toggle[aria-pressed="true"] { color: var(--coral); }
+  #recording-status { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+  #recording-status:empty { display: none; }
+  #pitch-contour svg { width: 100%; }
+  #pitch-contour figcaption { font-size: 12px; color: var(--muted); }
+  #play-model { color: var(--sky); }
+  #play-self:enabled { color: var(--violet); }
+
+  #actions { margin-top: auto; }
+  #reveal-button {
+    width: 224px;
+    height: 52px;
+    gap: 14px;
+    font-weight: 600;
+    background: var(--ink);
+    color: var(--canvas);
+    border-radius: 12px;
+  }
+  #reveal-button kbd {
+    color: inherit;
+    border-color: currentColor;
+    opacity: .7;
+    padding: 0 6px;
+  }
+  #rating-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    width: min(100%, 380px);
+    margin: auto;
+  }
+  #rating-bar button { display: flex; flex-direction: column; gap: 3px; min-height: 74px; padding: 8px 4px; }
+  #rating-bar button:enabled:hover { border-color: currentColor; }
+  #rate-1 { color: var(--coral); }
+  #rate-2 { color: var(--teal); }
+  #rating-bar small { font-size: 13px; font-weight: 400; }
+  #card-footer {
+    position: relative;
+    margin: 12px auto 0;
+    min-height: 48px;
+    width: min(100%, 620px);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    column-gap: 8px;
+  }
+  #context-toggle::after {
+    content: "";
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-2px) rotate(45deg);
+    width: 5px;
+    height: 5px;
+  }
+  #context-toggle[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+  #flag-toggle.flagged { color: var(--amber); }
+  .help { min-width: 40px; font-size: 16px; }
+  #flag-composer {
+    display: flex;
+    gap: 6px;
+    flex: 1 1 260px;
+    max-width: min(100%, 400px);
+    align-items: center;
+    padding: 4px 0;
+  }
+  #flag-composer .tool { padding: 0 6px; }
+  #flag-input {
+    min-width: 0;
+    flex: 1;
+    padding: 8px 6px;
+    border-bottom: 1px solid var(--line);
+    font-size: 16px;
+  }
+  #flag-input:focus { border-color: var(--sky); outline: none; }
+  #flag-save { color: var(--teal); }
+  #lineage {
+    flex-basis: 100%;
+    text-align: left;
+    font-size: 14px;
+    padding: 16px 0;
+    margin-top: 4px;
+    border-top: 1px solid var(--line);
+  }
+  #lineage p + p, #lineage details { margin-top: 10px; }
+  #lineage p { white-space: pre-wrap; }
+  #lineage summary { color: var(--muted); cursor: pointer; }
+  #lineage li { margin-top: 8px; }
+  #revised-badge { display: inline-block; color: var(--violet); font-size: 13px; margin-left: 12px; }
+
+  #completion, .notice {
+    margin: auto;
+    display: grid;
+    justify-items: center;
+    gap: 14px;
+    padding: 40px 0;
+  }
+  #completion-title { font-size: 36px; }
+  #completion-summary { color: var(--muted); }
+  #tutor-cta {
+    display: grid;
+    justify-items: center;
+    margin-top: 16px;
+    gap: 12px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  #tutor-cta button { color: var(--ink); }
+  #overflow-button { margin-top: 8px; color: var(--sky); }
+  #undo-toast, #status-message:not(:empty) {
+    z-index: 2;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 24px);
+    width: max-content;
+    padding: 6px 16px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    font-size: 14px;
+  }
+  #undo-toast {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    padding-block: 2px;
+  }
+  #undo-button { color: var(--sky); padding-inline: 4px; }
+  #status-message:not(:empty) {
+    position: fixed;
+    top: max(14px, env(safe-area-inset-top));
+    pointer-events: none;
+  }
+  #shortcuts-dialog {
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 22px 26px 28px;
+    width: min(420px, 92vw);
+    max-height: 90svh;
+    overflow-y: auto;
+  }
+  #shortcuts-dialog::backdrop { background: rgb(0 0 0 / .5); }
+  #shortcuts-dialog h2 { font-size: 19px; line-height: 40px; margin-bottom: 14px; font-weight: 500; }
+  #shortcuts-close { float: right; font-size: 24px; width: 40px; margin-right: -8px; }
+  #shortcuts-dialog dl { display: grid; grid-template-columns: 1fr auto; gap: 12px; font-size: 14px; }
+  #shortcuts-dialog dd { text-align: right; }
+  #shortcuts-dialog kbd { display: inline-block; border-color: var(--muted); }
+  @media (max-height: 780px) {
+    #card-stage { padding-top: 44px; }
+    #header { min-height: 64px; }
+    #audio-stage { margin-top: 24px; }
+    #typed-response { margin-top: 14px; }
+  }
+  @media (max-width: 639px) {
+    :root {
+      --hanzi: 52px;
+      --pinyin: 22px;
+      --prompt: 26px;
+      --prose: 16px;
+      --gutter: 20px;
+      --pair: 173px;
+      --pair-gap: 10px;
+      scrollbar-gutter: auto;
+    }
+    #header { min-height: 64px; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
+    #wordmark { font-size: 20px; }
+    .course { max-width: 100%; }
+    #course-select { font-size: 13px; }
+    .settings button { width: 36px; }
+    #progress-strip { font-size: 12px; gap: 8px 12px; }
+    #card-stage { padding-top: clamp(32px, 7svh, 72px); }
+    #card-prompt { margin-top: 12px; }
+    .contrast { grid-template-columns: minmax(0, 1fr); margin-top: 12px; }
+    .side { font-size: 19px; padding: 18px 4px; }
+    .side + .side { border-left: 0; border-top: 1px solid var(--line); }
+    #audio-stage { margin-top: 24px; }
+    .slot { --height: 68px; width: 244px; }
+    .paired .slot { --height: 64px; --inset: 67px; }
+    .paired .slot button { padding-left: 11px; gap: 6px; }
+    .paired .play-icon { width: 34px; height: 34px; }
+    .paired .waveform { padding-right: 13px; }
+    #card-stage > .paired, #tone-pair-reveal { width: calc(var(--pair) * 2 + var(--pair-gap)); max-width: 100vw; }
+    #typed-response { margin-top: 14px; }
+    #reveal-content { gap: 10px; margin-top: 18px; }
+    #english, #answer, #cloze-filled { font-size: 20px; }
+    #reveal-button { width: 100%; }
+    #rating-bar { gap: 6px; }
+    #rating-bar button { font-size: 14px; min-height: 68px; border-radius: 10px; }
+    #rating-bar small { font-size: 12px; }
+    #card-footer { column-gap: 2px; }
+    #card-footer:has(#flag-composer) #flag-composer { order: 1; }
+    #lineage { order: 2; }
+    .record-actions { gap: 0 2px; }
+    .record-actions .tool { font-size: 13px; }
+  }
+  @media (max-width: 359px) {
+    :root { --gutter: 14px; }
+    .slots, #tone-pair-reveal { align-items: center; flex-direction: column; }
+    .settings button { width: 32px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #reveal-content { animation: none; }
+  }
+</style>
+</head>
+<body>
+<div id="reviewer" data-testid="reviewer" data-phase="loading">
+  <header id="header" data-testid="header">
+    <span id="wordmark" data-testid="wordmark">Elenchus</span>
+    <div class="course">
+      <select id="course-select" data-testid="course-select" aria-label="Review course" disabled>
+        <option value="all">All courses</option>
+      </select>
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+        <path d="M3 5 7 9 11 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div class="settings">
+      <button class="tool" id="sound-toggle" data-testid="sound-toggle" aria-label="Feedback sounds" title="Feedback sounds" aria-pressed="false">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 9h4l5-4v14l-5-4H3Z"/>
+          <path class="off" d="m16 10 5 5m0-5-5 5"/>
+          <path class="on" d="M16 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/>
+        </svg>
+      </button>
+      <button class="tool" id="theme-toggle" data-testid="theme-toggle" aria-label="Switch to light mode" title="Switch theme">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <g class="sun">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+          </g>
+          <path class="moon" d="M20.5 14.6A9 9 0 0 1 9.4 3.5a9 9 0 1 0 11.1 11.1Z"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+  <div id="progress-strip" data-testid="progress-strip">
+    <div id="progress-track" data-testid="progress-track" role="progressbar" aria-label="Today's reviews">
+      <div id="progress-fill" data-testid="progress-fill"></div>
+    </div>
+    <span id="progress-count" data-testid="progress-count"></span>
+    <span id="progress-estimate" data-testid="progress-estimate"></span>
+  </div>
+  <main id="room" aria-label="The Listening Room" aria-busy="true"></main>
+  <div id="status-message" data-testid="status-message" role="status" aria-live="polite"></div>
+</div>
+<script>
+"use strict";
+
+const byId = id => document.getElementById(id);
+const root = byId("reviewer");
+const room = byId("room");
+const courses = byId("course-select");
+const sound = byId("sound-toggle");
+const theme = byId("theme-toggle");
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const slotNames = ["a", "b"];
+const kinds = {
+  basic: "Recall", cloze: "Fill in the blank", contrast: "Contrast",
+  audio_listen: "Listen", audio_produce: "Speak", tone_pair: "Tone pair"
+};
+
+// Every dynamic, addressable control uses the same DOM id and test handle.
+function element(tag, id, text) {
+  const node = document.createElement(tag);
+  if (id) {
+    node.id = id;
+    node.dataset.testid = id;
+  }
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function button(id, label, action, className = "tool") {
+  const node = element("button", id, label);
+  node.type = "button";
+  node.className = className;
+  node.addEventListener("click", action);
+  return node;
+}
+
+function keycap(key) {
+  const node = element("kbd", null, key);
+  node.setAttribute("aria-hidden", "true");
+  return node;
+}
+
+function pressed(node, on) {
+  node.setAttribute("aria-pressed", String(on));
+}
+
+function setTheme(mode) {
+  document.documentElement.dataset.theme = mode;
+  theme.setAttribute("aria-label", mode === "light" ? "Switch to dark mode" : "Switch to light mode");
+}
+
+try {
+  if (localStorage.getItem("elenchus.theme") === "light") setTheme("light");
+} catch { /* Some private browsing contexts disable storage. */ }
+
+theme.addEventListener("click", () => {
+  const mode = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+  setTheme(mode);
+  try { localStorage.setItem("elenchus.theme", mode); } catch { /* Use this tab's theme. */ }
+});
+
+sound.addEventListener("click", () => {
+  pressed(sound, sound.getAttribute("aria-pressed") !== "true");
+  feedback();
+});
+
+let messageTimer;
+function status(message) {
+  clearTimeout(messageTimer);
+  const output = byId("status-message");
+  output.textContent = message;
+  if (message) messageTimer = setTimeout(() => { output.textContent = ""; }, 3500);
+}
+
+// A generation owns one state request and all the card work it starts.
+let generation = 0;
+let controller;
+let state;
+let overflow = 0;
+let view = null;
+
+function phase() {
+  return root.dataset.phase;
+}
+
+function setPhase(next) {
+  root.dataset.phase = next;
+  const busy = ["loading", "revealing", "rating"].includes(next);
+  room.inert = busy;
+  room.setAttribute("aria-busy", String(busy));
+  courses.disabled = !state || next === "rating";
+  const undo = byId("undo-button");
+  if (undo) undo.disabled = busy;
+}
+
+function resetView() {
+  generation++;
+  controller?.abort();
+  controller = new AbortController();
+  stopPlayback();
+  discardRecording();
+  if (view) {
+    for (const clip of view.clips.values()) {
+      if (clip.url) URL.revokeObjectURL(clip.url);
+    }
+  }
+  view = null;
+  room.replaceChildren();
+  status("");
+  return generation;
+}
+
+async function api(path, body) {
+  const options = { signal: controller.signal };
+  if (body !== undefined) {
+    options.method = "POST";
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  if (!response.ok) throw new Error("Request failed (" + response.status + ")");
+  return response.json();
+}
+
+function cardPath(card, action) {
+  return "/api/cards/" + encodeURIComponent(card.slug) + "/" + encodeURIComponent(card.id) + "/" + action;
+}
+
+function retention(queue) {
+  return queue.retention_30d !== null && queue.retention_samples >= 10
+    ? Math.round(queue.retention_30d * 100) + "% retention" : "";
+}
+
+function updateHeader() {
+  const { queue, selected_course } = state;
+  const allDue = selected_course === "all" ? queue.total_due :
+    state.courses.reduce((sum, course) => sum + course.due_count, 0);
+  function option(slug, name, count) {
+    const item = element("option", null, name + " · " + count + " due");
+    item.value = slug;
+    return item;
+  }
+  courses.replaceChildren(option("all", "All courses", allDue));
+  for (const course of state.courses) {
+    courses.append(option(course.slug, course.topic, course.due_count));
+  }
+  courses.value = selected_course;
+
+  const done = queue.completed_today;
+  const total = done + queue.capped_count;
+  const progress = done + " of " + total;
+  byId("progress-count").textContent = progress;
+  byId("progress-track").setAttribute("aria-valuetext", progress);
+  byId("progress-track").setAttribute("aria-valuemax", String(total));
+  byId("progress-track").setAttribute("aria-valuenow", String(done));
+  byId("progress-fill").style.width = (total ? done / total * 100 : 0) + "%";
+  byId("progress-estimate").textContent = queue.capped_count > 0 && queue.est_minutes > 0 ? "~" + queue.est_minutes + " min" : "";
+  byId("retention")?.remove();
+}
+
+function showError(message, course) {
+  resetView();
+  hideUndo();
+  setPhase("error");
+  const notice = element("div");
+  notice.className = "notice";
+  notice.setAttribute("role", "alert");
+  notice.append(element("p", null, message),
+    button(null, "Reload queue", () => load(course, overflow), "surface"));
+  room.append(notice);
+}
+
+async function load(course, includeOverflow, fromGesture = false) {
+  const id = resetView();
+  overflow = includeOverflow;
+  setPhase("loading");
+  const query = new URLSearchParams({ course, overflow });
+  try {
+    const data = await api("/api/state?" + query);
+    if (id === generation) displayState(data, fromGesture);
+  } catch {
+    if (id === generation) showError("Couldn’t load your reviews.", course);
+  }
+}
+
+courses.addEventListener("change", () => {
+  const course = courses.value;
+  courses.blur();
+  load(course, 0, true);
+});
+
+function displayState(data, fromGesture) {
+  state = data;
+  updateHeader();
+  if (!state.queue.can_undo) hideUndo();
+  if (state.current === null) {
+    renderCompletion();
+    setPhase("complete");
+  } else {
+    view = {
+      card: state.current, generation, started: performance.now(), typed: "", reveal: null,
+      clips: new Map(), selected: "a", slow: false, replays: 0, savingFlag: false
+    };
+    renderFront(view);
+    setPhase("front");
+    const audio = view.card.front.audio;
+    if (fromGesture && audio?.autoplay && audio.available && !document.hidden) {
+      playModel("a", { autoplay: true });
+    }
+  }
+  window.scrollTo(0, 0);
+}
+
+async function reveal() {
+  if (phase() !== "front" || view.savingFlag) return;
+  const active = view;
+  const input = byId("typed-input");
+  active.typed = input?.value || "";
+  if (input) {
+    input.readOnly = true;
+    input.blur();
+  }
+  setPhase("revealing");
+  stopPlayback();
+  let result;
+  try {
+    result = await api(cardPath(active.card, "reveal"), { typed: active.typed });
+  } catch {
+    if (generation !== active.generation) return;
+    if (input) input.readOnly = false;
+    setPhase("front");
+    status("Couldn’t show the answer. Try again.");
+    return;
+  }
+  if (generation !== active.generation) return;
+  active.reveal = result;
+  renderBack(active);
+  setPhase("back");
+  feedback();
+}
+
+async function rate(rating) {
+  if (phase() !== "back" || view.savingFlag) return;
+  const active = view;
+  const course = state.selected_course;
+  setPhase("rating");
+  hideUndo();
+  stopPlayback();
+  discardRecording();
+  const body = {
+    rating, typed: active.typed, ms: Math.round(performance.now() - active.started),
+    audio_replays: active.replays, course, overflow
+  };
+  let data;
+  try {
+    data = await api(cardPath(active.card, "rate"), body);
+  } catch {
+    // A lost response might already have committed. Re-read before another rating.
+    if (generation === active.generation) showError("Couldn’t confirm the rating. Refresh to check your queue.", course);
+    return;
+  }
+  if (generation !== active.generation) return;
+  resetView();
+  displayState(data, true);
+  showUndo(data.last_action.rated_label);
+  feedback();
+}
+
+async function undo() {
+  if (!["front", "back", "complete"].includes(phase()) || !state.queue.can_undo || view?.savingFlag) return;
+  const course = state.selected_course;
+  hideUndo();
+  const id = resetView();
+  setPhase("loading");
+  courses.disabled = true;
+  try {
+    const data = await api("/api/undo", { course, overflow });
+    if (id !== generation) return;
+    displayState(data, true);
+    status("Rating undone");
+  } catch {
+    if (id === generation) showError("Couldn’t confirm undo. Refresh to check your queue.", course);
+  }
+}
+
+let undoTimer;
+function hideUndo() {
+  clearTimeout(undoTimer);
+  byId("undo-toast")?.remove();
+}
+
+function showUndo(label) {
+  hideUndo();
+  if (!state.queue.can_undo) return;
+  const toast = element("div", "undo-toast");
+  const note = element("span", null, "Rated " + label + " · ");
+  note.setAttribute("role", "status");
+  const action = button("undo-button", "Undo ", undo);
+  action.append(keycap("⌘Z"));
+  toast.append(note, action);
+  root.append(toast);
+  undoTimer = setTimeout(hideUndo, 5000);
+}
+
+// Fronts are built only from the public projection of the current card.
+function isBlind(card) {
+  return card.kind === "audio_listen" || card.kind === "tone_pair";
+}
+
+function alignProse(node) {
+  if (node.textContent.length > 62 || node.textContent.includes("\n")) node.classList.add("prose");
+}
+
+function cloze(segments, filled) {
+  const node = element(filled ? "p" : "span", filled ? "cloze-filled" : "cloze-front");
+  for (const segment of segments) {
+    if (segment.type === "blank") {
+      const gap = element("span");
+      gap.className = "blank";
+      gap.append(element("span", null, segment.hint || "\u00a0"));
+      if (!segment.hint) gap.setAttribute("aria-label", "Blank");
+      node.append(gap);
+    } else {
+      node.append(element(segment.type === "fill" ? "mark" : "span", null, segment.value));
+    }
+  }
+  if (filled) alignProse(node);
+  return node;
+}
+
+function contrast(data, revealed) {
+  const node = element("div", revealed ? "contrast-reveal" : "contrast-front");
+  node.className = "contrast";
+  for (const side of ["left", "right"]) {
+    const id = side === "left" ? "contrast-a" : "contrast-b";
+    const column = element("section", revealed ? null : id);
+    column.className = "side";
+    const text = element("p", null, data[side + (revealed ? "_note" : "_body")]);
+    alignProse(text);
+    column.append(element("h3", null, data[side + "_label"]), text);
+    node.append(column);
+  }
+  return node;
+}
+
+const eyebrowTags = new Set(["cue", "crux", "formula", "boundary", "timeline", "repair"]);
+
+function renderFront(active) {
+  const { card } = active;
+  const { front, kind } = card;
+  const stage = element("section", "card-stage");
+  stage.dataset.kind = kind;
+  const roleTag = !isBlind(card) && Array.isArray(card.tags)
+    ? card.tags.find(t => eyebrowTags.has(String(t).toLowerCase()))
+    : null;
+  const label = roleTag || kinds[kind];
+  stage.append(element("p", "card-eyebrow", (card.course_topic + " · " + label).toUpperCase()));
+  // The raw prompt for a cloze can contain the literal {{c1::answer}}.
+  if (kind === "cloze" || front.prompt) {
+    const prompt = element("h1", "card-prompt");
+    if (kind === "cloze") prompt.append(cloze(front.cloze_segments, false));
+    else prompt.textContent = front.prompt;
+    alignProse(prompt);
+    stage.append(prompt);
+  }
+  if (kind === "contrast" && front.contrast) stage.append(contrast(front.contrast, false));
+  if (front.hint && !isBlind(card)) {
+    const hint = element("p", null, front.hint);
+    hint.className = "hint";
+    stage.append(hint);
+  }
+  if (front.audio) {
+    // Cold audio_produce prompts intentionally withhold model audio until reveal.
+    if (kind !== "audio_produce" || (front.audio.available && front.audio.slots.length)) {
+      stage.append(audioStage(active));
+    }
+    if (front.audio.allow_typed) stage.append(typedResponse(front.audio.input_mode));
+  }
+  const actions = element("section", "actions");
+  const show = button("reveal-button", "Show answer ", reveal, "");
+  show.append(keycap("Space"));
+  actions.append(show);
+  room.append(stage, actions, element("footer", "card-footer"));
+  renderFooter(active);
+}
+
+// A preview only transliterates the learner's input. It has no answer data.
+const accents = ["", "\u0304", "\u0301", "\u030c", "\u0300", ""];
+
+function markPinyin(text) {
+  return text.normalize("NFC")
+    .replace(/([0-5])(?=[a-zü])/gi, "$1 ")
+    .replace(/(?:u:|[a-zü])+[0-5]?/gi, token => {
+      const base = token.replace(/u:|v/gi, ch => ch === ch.toUpperCase() ? "Ü" : "ü")
+        .replace(/[0-5]$/, "");
+      const mark = accents[Number(token.at(-1))];
+      if (!mark) return base;
+      // a and e take priority, then the o in ou, then the last vowel.
+      const lower = base.toLowerCase();
+      let index = lower.indexOf("a");
+      if (index < 0) index = lower.indexOf("e");
+      if (index < 0) index = lower.indexOf("ou");
+      if (index < 0) index = lower.search(/[iouü](?!.*[iouü])/);
+      if (index < 0) return base;
+      return (base.slice(0, index + 1) + mark + base.slice(index + 1)).normalize("NFC");
+    });
+}
+
+function typedResponse(mode) {
+  const field = element("div", "typed-response");
+  const input = element("input", "typed-input");
+  input.type = "text";
+  input.placeholder = mode === "pinyin" ? "Type pinyin (optional)" : "Type your answer (optional)";
+  input.setAttribute("aria-label", input.placeholder);
+  input.setAttribute("autocomplete", "off");
+  input.setAttribute("autocorrect", "off");
+  input.setAttribute("autocapitalize", "off");
+  input.setAttribute("spellcheck", "false");
+  input.enterKeyHint = "done";
+  field.append(input);
+  if (mode === "pinyin") {
+    const preview = element("p", "typed-preview");
+    input.addEventListener("input", () => {
+      if (!input.readOnly) preview.textContent = markPinyin(input.value);
+    });
+    field.append(preview);
+  }
+  return field;
+}
+
+function toneNumber(syllable) {
+  const normalized = syllable.normalize("NFD");
+  for (let tone = 1; tone <= 4; tone++) {
+    if (normalized.includes(accents[tone])) return tone;
+  }
+  return 5;
+}
+
+function reading(data, pair = false) {
+  const node = element("div");
+  node.className = "reading";
+  const characters = Array.from(data.hanzi.replace(/\s/g, ""));
+  const syllables = markPinyin(data.pinyin).split(/[\s'’]+/).filter(Boolean);
+  const aligned = characters.length > 0 && characters.length === syllables.length;
+  if (aligned) node.classList.add("aligned");
+  const hanzi = element("div", pair ? null : "hanzi");
+  const pinyin = element("div", pair ? null : "pinyin");
+  hanzi.className = "hanzi";
+  hanzi.lang = "zh";
+  pinyin.className = "pinyin";
+  pinyin.lang = "zh-Latn";
+  if (data.hanzi) {
+    if (!aligned) hanzi.textContent = data.hanzi;
+    node.append(hanzi);
+  }
+  syllables.forEach((word, i) => {
+    const syllable = element("span", null, word);
+    syllable.dataset.index = i;
+    syllable.dataset.tone = toneNumber(word);
+    if (aligned) {
+      const character = element("span", null, characters[i]);
+      const width = "max(calc(var(--hanzi) * 1.2), calc(var(--pinyin) * " + (word.length * .65 + .5) + "))";
+      for (const cell of [character, syllable]) cell.style.setProperty("--cell", width);
+      hanzi.append(character);
+    }
+    if (i) pinyin.append(" ");
+    pinyin.append(syllable);
+  });
+  if (syllables.length) node.append(pinyin);
+  return node;
+}
+
+function typedDiff(items) {
+  const diff = element("div", "typed-diff");
+  let accepted = false;
+  items.forEach((item, i) => {
+    const part = element("span", null, item.actual_mark || "Missing");
+    const result = item.sandhi_match ? "sandhi" : item.match ? "match" : "mismatch";
+    part.dataset.index = i;
+    part.dataset.tone = item.actual_tone || 5;
+    part.dataset.result = result;
+    if (item.sandhi_match) accepted = true;
+    if (result === "mismatch") {
+      const correction = element("small");
+      correction.className = "correction";
+      const changes = [];
+      if (item.spelling_mismatch) changes.push(item.expected_mark ? "→ " + item.expected_mark : "Extra syllable");
+      if (item.tone_mismatch || (item.actual_base && item.expected_base && item.actual_tone !== item.expected_tone)) {
+        changes.push("T" + item.actual_tone + " → T" + item.expected_tone);
+      }
+      correction.textContent = changes.join(" · ");
+      part.append(correction);
+    }
+    diff.append(part);
+  });
+  if (accepted) {
+    const note = element("small", null, "Spoken form accepted");
+    note.className = "accepted";
+    diff.append(note);
+  }
+  return diff;
+}
+
+function revealPair(pair) {
+  const node = element("div", "tone-pair-reveal");
+  for (const slot of slotNames) {
+    const word = pair[slot];
+    const part = element("div");
+    part.className = "pair-answer";
+    part.append(element("small", null, slot.toUpperCase()), reading(word, true));
+    if (word.english) part.append(element("p", null, word.english));
+    node.append(part);
+  }
+  return node;
+}
+
+function renderBack(active) {
+  const { back, intervals, can_record } = active.reveal;
+  const hasDiff = !!(back.typed_diff?.items?.length);
+  const diffShowsSandhi = hasDiff && back.typed_diff.items.some(item => item.sandhi_match);
+  // Remove redundant raw typed input when empty or already represented by the colored typed diff.
+  if (!active.typed.trim() || hasDiff) byId("typed-response")?.remove();
+  else byId("typed-preview")?.remove();
+  const content = element("div", "reveal-content");
+  content.setAttribute("aria-live", "polite");
+  if (back.hanzi || back.pinyin) content.append(reading(back));
+  if (back.sandhi_pinyin && back.sandhi_pinyin !== back.pinyin && !diffShowsSandhi) {
+    content.append(element("p", "sandhi-pinyin", back.sandhi_pinyin));
+  }
+  if (hasDiff) content.append(typedDiff(back.typed_diff.items));
+  if (back.english) content.append(element("p", "english", back.english));
+  if (back.literal) content.append(element("p", "literal", back.literal));
+  const audio = active.card.front.audio;
+  const mandarin = audio?.lang.toLowerCase().startsWith("zh");
+  const hasSpecialized = !!(back.tone_pair || back.cloze_filled || back.contrast_reveal);
+  if (back.answer && !hasSpecialized && (!mandarin || active.card.kind === "basic" || (!back.hanzi && !back.english))) {
+    const answer = element("p", "answer", back.answer);
+    alignProse(answer);
+    content.append(answer);
+  }
+  if (back.cloze_filled) content.append(cloze(back.cloze_filled, true));
+  if (back.contrast_reveal) content.append(contrast(back.contrast_reveal, true));
+  if (back.tone_pair) content.append(revealPair(back.tone_pair));
+  if (back.explanation) {
+    const explanation = element("p", "explanation", back.explanation);
+    alignProse(explanation);
+    content.append(explanation);
+  }
+  if (can_record === true && navigator.mediaDevices && window.MediaRecorder) {
+    for (const slot of slotNames) {
+      const url = back["audio_url_" + slot];
+      if (url && !active.clips.has(slot)) prepareClip(active, slot, url);
+    }
+    content.append(recordingStrip());
+  }
+  byId("card-stage").append(content);
+  updateRecordingControls();
+
+  const bar = element("div", "rating-bar");
+  // Clean 2-button grading (1 = Again -> FSRS 1, 2 = Good -> FSRS 3) eliminates Hard-button abuse.
+  [
+    { key: 1, fsrsRating: 1, label: "Again" },
+    { key: 2, fsrsRating: 3, label: "Good" },
+  ].forEach(({ key, fsrsRating, label }) => {
+    const action = button("rate-" + key, null, () => rate(fsrsRating), "surface");
+    action.setAttribute("aria-keyshortcuts", String(key));
+    action.append(element("span", null, label), element("small", "interval-" + key, intervals[fsrsRating]));
+    bar.append(action);
+  });
+  byId("actions").replaceChildren(bar);
+  renderFooter(active);
+}
+
+// Context and flag notes stay out of blind fronts, including reopened composers.
+function lineage(active) {
+  const { card } = active;
+  const data = active.reveal?.back.lineage;
+  const section = element("div", "lineage");
+  const path = data ? [data.course, data.subskill, data.facet] : [card.course_topic, card.subskill_name];
+  const trail = element("p", null, path.filter(Boolean).join(" › "));
+  const revised = data ? data.revised_label : card.revised_label;
+  if (revised) trail.append(element("span", "revised-badge", revised));
+  section.append(trail);
+  if (!data) return section;
+  if (data.misconception) section.append(element("p", null, "Misconception · " + data.misconception));
+  if (data.origin_wrong) section.append(element("p", null, "Original answer · " + data.origin_wrong));
+  if (data.revisions.length) {
+    const history = element("details");
+    history.append(element("summary", null, "Revision history"));
+    const list = element("ol");
+    for (const revision of data.revisions) {
+      const item = element("li");
+      const at = new Date(revision.at);
+      const date = Number.isNaN(at.getTime()) ? revision.at : at.toLocaleDateString(undefined, { dateStyle: "medium" });
+      item.append(element("small", null, date), element("p", null, revision.reason));
+      if (revision.prev_front) item.append(element("p", null, "Prompt · " + revision.prev_front));
+      if (revision.prev_back) item.append(element("p", null, "Answer · " + revision.prev_back));
+      list.append(item);
+    }
+    history.append(list);
+    section.append(history);
+  }
+  return section;
+}
+
+function toggleContext() {
+  const control = byId("context-toggle");
+  if (!control) return;
+  const panel = byId("lineage");
+  control.setAttribute("aria-expanded", String(!panel));
+  if (panel) panel.remove();
+  else {
+    const details = lineage(view);
+    byId("card-footer").append(details);
+    details.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function renderFooter(active) {
+  const footer = byId("card-footer");
+  const expanded = !!byId("lineage");
+  const draft = byId("flag-input")?.value;
+  footer.replaceChildren();
+  const { card } = active;
+  if (active.reveal || (!isBlind(card) && card.front.allow_context_before_reveal)) {
+    const control = button("context-toggle", "Context", toggleContext);
+    control.setAttribute("aria-expanded", String(expanded));
+    footer.append(control);
+  }
+  const flag = button("flag-toggle", card.flagged ? "⚑ Flagged" : "⚑ Flag", toggleFlag);
+  flag.classList.toggle("flagged", card.flagged);
+  flag.setAttribute("aria-expanded", "false");
+  const help = button(null, "?", openShortcuts, "tool help");
+  help.setAttribute("aria-label", "Keyboard shortcuts");
+  footer.append(flag, help);
+  if (expanded) footer.append(lineage(active));
+  if (draft !== undefined) openFlag(draft);
+}
+
+function openFlag(draft) {
+  const editor = element("div", "flag-composer");
+  const input = element("input", "flag-input");
+  input.type = "text";
+  input.placeholder = "Note for your tutor (optional)";
+  input.setAttribute("aria-label", "Flag note");
+  input.autocomplete = "off";
+  input.value = draft || view.reveal?.back.flag_note || "";
+  editor.append(input, button("flag-save", "Save", saveFlag), button("flag-cancel", "Cancel", closeFlag));
+  const toggle = byId("flag-toggle");
+  toggle.setAttribute("aria-expanded", "true");
+  toggle.after(editor);
+  input.focus();
+}
+
+function closeFlag() {
+  if (view?.savingFlag) return;
+  byId("flag-composer")?.remove();
+  const toggle = byId("flag-toggle");
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.focus({ preventScroll: true });
+}
+
+function toggleFlag() {
+  if (byId("flag-composer")) closeFlag();
+  else if (byId("flag-toggle")) openFlag();
+}
+
+async function saveFlag() {
+  const input = byId("flag-input");
+  if (!input || view.savingFlag) return;
+  const active = view;
+  active.savingFlag = true;
+  byId("flag-composer").inert = true;
+  try {
+    const result = await api(cardPath(active.card, "flag"), { note: input.value });
+    if (active.generation !== generation) return;
+    active.card.flagged = result.flagged;
+    if (active.reveal) active.reveal.back.flag_note = result.note;
+    const toggle = byId("flag-toggle");
+    toggle.classList.add("flagged");
+    toggle.textContent = "⚑ Flagged";
+    active.savingFlag = false;
+    closeFlag();
+    status("Flag saved");
+  } catch {
+    if (active.generation !== generation) return;
+    active.savingFlag = false;
+    byId("flag-composer").inert = false;
+    input.focus();
+    status("Couldn’t save the flag. Try again.");
+  }
+}
+
+async function copyRequest() {
+  const text = "fix my cards";
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      // Local HTTP on another device may lack the secure-context clipboard API.
+      const field = element("textarea", null, text);
+      field.style.position = "fixed";
+      field.style.opacity = "0";
+      root.append(field);
+      try {
+        field.select();
+        if (!document.execCommand("copy")) throw new Error("Copy failed");
+      } finally { field.remove(); }
+    }
+    status("Copied “fix my cards”");
+  } catch { status("Copy this message for your tutor: fix my cards"); }
+}
+
+function renderCompletion() {
+  const { queue, courses } = state;
+  const panel = element("section", "completion");
+  const summary = [queue.completed_today + " completed today"];
+  panel.append(element("h1", "completion-title", "All caught up."),
+    element("p", "completion-summary", summary.join(" · ")));
+  // The session counts can include the same cards as the course totals.
+  const flagged = Math.max(queue.flagged_in_session, courses.reduce((n, c) => n + c.flagged_count, 0));
+  const leeches = Math.max(queue.leeches_in_session, courses.reduce((n, c) => n + c.leech_count, 0));
+  if (flagged || leeches) {
+    const cta = element("div", "tutor-cta");
+    const counts = flagged + " flagged · " + leeches + (leeches === 1 ? " leech" : " leeches");
+    cta.append(element("p", null, counts), button(null, "Tell your tutor: fix my cards", copyRequest, "surface"));
+    panel.append(cta);
+  }
+  if (queue.overflow_available > 0) {
+    const mins = queue.overflow_minutes || 1;
+    const more = "+ ~" + mins + " min more";
+    panel.append(button("overflow-button", more, () => load(state.selected_course, 1, true)));
+  }
+  room.append(panel);
+}
+
+function openShortcuts() {
+  if (byId("shortcuts-dialog")) return;
+  const previous = document.activeElement;
+  const dialog = element("dialog", "shortcuts-dialog");
+  const title = element("h2", null, "Keyboard shortcuts");
+  title.id = "shortcuts-title";
+  dialog.setAttribute("aria-labelledby", title.id);
+  const close = button("shortcuts-close", "×", () => dialog.close());
+  close.setAttribute("aria-label", "Close shortcuts");
+  const keys = element("dl");
+  for (const [key, action] of [
+    ["Space", "Show answer"], ["Enter", "Submit typed answer or save flag"],
+    ["1 / 2", "Again / Good"], ["R", "Replay audio"],
+    ["A / B", "Play a tone pair slot"], ["S", "Change playback speed"],
+    ["V", "Start or stop recording"], ["C", "Toggle context"], ["F", "Flag this card"],
+    ["⌘Z / Ctrl Z", "Undo last rating"], ["?", "Keyboard shortcuts"], ["Esc", "Close or cancel"]
+  ]) {
+    const shortcut = element("dd");
+    shortcut.append(element("kbd", null, key));
+    keys.append(element("dt", null, action), shortcut);
+  }
+  dialog.append(close, title, keys);
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (previous.isConnected) previous.focus({ preventScroll: true });
+  }, { once: true });
+  root.append(dialog);
+  dialog.showModal();
+}
+
+// Model audio is fetched once. Playback and analysis share the same WAV bytes.
+let audioContext;
+let chime;
+let playback = null;
+let comparisonTimer;
+
+function context() {
+  if (!audioContext) audioContext = new AudioContext();
+  return audioContext;
+}
+
+async function decode(blob) {
+  try {
+    return await context().decodeAudioData(await blob.arrayBuffer());
+  } catch {
+    return null; // The media element may still be able to play this recording.
+  }
+}
+
+function silenceFeedback() {
+  if (chime) chime.disconnect();
+  chime = null;
+}
+
+function feedback() {
+  silenceFeedback();
+  if (sound.getAttribute("aria-pressed") !== "true" || reducedMotion.matches ||
+      playback || comparisonTimer || capture) return;
+  try {
+    playChime();
+  } catch {
+    pressed(sound, false);
+    status("Feedback sounds are unavailable.");
+  }
+}
+
+function playChime() {
+  const ctx = context();
+  if (ctx.state === "suspended") ctx.resume().catch(() => {});
+  const oscillator = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const now = ctx.currentTime;
+  oscillator.frequency.value = 660;
+  gain.gain.setValueAtTime(0, now);
+  gain.gain.linearRampToValueAtTime(.025, now + .009);
+  gain.gain.exponentialRampToValueAtTime(.0001, now + .11);
+  oscillator.connect(gain);
+  gain.connect(ctx.destination);
+  oscillator.start(now);
+  oscillator.stop(now + .12);
+  chime = gain;
+}
+
+function svgNode(name, attributes) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [attr, value] of Object.entries(attributes)) node.setAttribute(attr, value);
+  return node;
+}
+
+function waveform(slot) {
+  const svg = svgNode("svg", {
+    "data-testid": "waveform-" + slot, id: "waveform-" + slot,
+    class: "waveform", viewBox: "0 0 180 36", preserveAspectRatio: "none", "aria-hidden": "true"
+  });
+  for (let i = 0; i < 36; i++) {
+    svg.append(svgNode("rect", { x: i * 5 + 1, y: 16.5, width: 3, height: 3, rx: 1.5 }));
+  }
+  return svg;
+}
+
+function drawWaveform(svg, buffer) {
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
+  const bins = [];
+  for (let bin = 0; bin < 36; bin++) {
+    const start = Math.floor(bin * buffer.length / 36);
+    const end = Math.floor((bin + 1) * buffer.length / 36);
+    let energy = 0;
+    for (const channel of channels) {
+      for (let i = start; i < end; i++) energy += channel[i] * channel[i];
+    }
+    bins.push(Math.sqrt(energy / Math.max(1, (end - start) * channels.length)));
+  }
+  const peak = Math.max(...bins) || 1;
+  bins.forEach((rms, i) => {
+    const height = 3 + 29 * rms / peak;
+    svg.children[i].setAttribute("height", height);
+    svg.children[i].setAttribute("y", (36 - height) / 2);
+  });
+}
+
+function audioStage(active) {
+  const spec = active.card.front.audio;
+  const pair = active.card.kind === "tone_pair";
+  const stage = element("div", "audio-stage");
+  if (!spec.available || !spec.slots.length) {
+    stage.append(element("p", "audio-unavailable", "Audio unavailable"));
+    return stage;
+  }
+  if (pair) stage.className = "paired";
+  const slots = element("div");
+  slots.className = "slots";
+  for (const slot of spec.slots) {
+    const capsule = element("div", "audio-" + slot);
+    capsule.className = "slot";
+    const name = slot.toUpperCase();
+    const play = button("play-" + slot, pair ? name : "", () => {
+      if (playback?.clip?.slot === slot) stopPlayback();
+      else playModel(slot);
+    }, "");
+    play.setAttribute("aria-label", pair ? "Play audio " + name : "Play audio");
+    const icon = element("span");
+    icon.className = "play-icon";
+    play.append(icon);
+    const svg = waveform(slot);
+    capsule.append(play, svg);
+    slots.append(capsule);
+    prepareClip(active, slot, spec["url_" + slot], svg);
+  }
+  const tools = element("div");
+  tools.className = "audio-tools";
+  const replay = button("replay", " Replay", () => playModel(view.selected));
+  replay.prepend(keycap("R"));
+  const slow = button("slow-toggle", " 0.75×", toggleSpeed);
+  slow.prepend(keycap("S"));
+  pressed(slow, false);
+  tools.append(replay, slow);
+  stage.append(slots, tools);
+  return stage;
+}
+
+function prepareClip(active, slot, endpoint, svg) {
+  const clip = { slot, svg, url: null, played: false, failed: false, buffer: null };
+  active.clips.set(slot, clip);
+  clip.ready = fetchClip(active, clip, endpoint);
+}
+
+async function fetchClip(active, clip, endpoint) {
+  try {
+    const response = await fetch(endpoint, { signal: controller.signal, mode: "same-origin" });
+    if (!response.ok) throw new Error("Audio unavailable");
+    const blob = await response.blob();
+    if (active.generation !== generation) return;
+    clip.url = URL.createObjectURL(blob);
+    decode(blob).then(buffer => {
+      if (!buffer || generation !== active.generation) return;
+      clip.buffer = buffer;
+      if (clip.svg) drawWaveform(clip.svg, buffer);
+      if (clip.slot === active.selected) updateContour();
+    });
+  } catch {
+    if (active.generation === generation) markUnavailable(clip);
+  }
+}
+
+function markUnavailable(clip) {
+  clip.failed = true;
+  const play = byId("play-" + clip.slot);
+  if (play) play.disabled = true;
+  const available = [...view.clips.values()].find(item => !item.failed);
+  if (view.selected === clip.slot && available) view.selected = available.slot;
+  const stage = byId("audio-stage");
+  if (stage) {
+    const note = byId("audio-unavailable") || element("p", "audio-unavailable");
+    note.textContent = available ? "Audio " + clip.slot.toUpperCase() + " unavailable" : "Audio unavailable";
+    stage.append(note);
+    if (!available) {
+      byId("replay").disabled = true;
+      byId("slow-toggle").disabled = true;
+    }
+  }
+  updateRecordingControls();
+}
+
+function toggleSpeed() {
+  if (!byId("slow-toggle") || byId("slow-toggle").disabled) return;
+  view.slow = !view.slow;
+  const toggle = byId("slow-toggle");
+  toggle.replaceChildren(keycap("S"), view.slow ? " 1×" : " 0.75×");
+  pressed(toggle, view.slow);
+  if (playback?.clip && playback.audio) playback.audio.playbackRate = view.slow ? .75 : 1;
+}
+
+// Only the owner of the current turn may advance the sweep or start a comparison.
+function stopPlayback() {
+  clearTimeout(comparisonTimer);
+  comparisonTimer = null;
+  const turn = playback;
+  if (!turn) return;
+  playback = null;
+  cancelAnimationFrame(turn.frame);
+  if (turn.audio) turn.audio.pause();
+  if (turn.clip?.svg) {
+    const capsule = turn.clip.svg.parentElement;
+    capsule.classList.remove("playing");
+    for (const bar of turn.clip.svg.children) bar.classList.remove("played");
+  }
+}
+
+function sweep(turn) {
+  if (turn !== playback) return;
+  const { audio, clip } = turn;
+  const progress = audio.duration ? audio.currentTime / audio.duration : 0;
+  const bars = clip.svg.children;
+  for (let i = 0; i < bars.length; i++) bars[i].classList.toggle("played", i < progress * bars.length);
+  turn.frame = requestAnimationFrame(() => sweep(turn));
+}
+
+async function startPlayback(turn, url) {
+  const audio = new Audio(url);
+  turn.audio = audio;
+  audio.preservesPitch = true;
+  audio.playbackRate = turn.clip && view.slow ? .75 : 1;
+  audio.addEventListener("ended", () => {
+    if (turn !== playback) return;
+    stopPlayback();
+    if (turn.compare) comparisonTimer = setTimeout(playSelf, 350);
+  }, { once: true });
+  audio.addEventListener("error", () => {
+    if (turn !== playback) return;
+    stopPlayback();
+    if (turn.clip) markUnavailable(turn.clip);
+    else status("Couldn’t play your recording.");
+  }, { once: true });
+  try {
+    await audio.play();
+  } catch (error) {
+    if (turn !== playback) return;
+    stopPlayback();
+    if (!turn.autoplay && error.name !== "AbortError") status("Couldn’t play audio. Try again.");
+    return;
+  }
+  if (turn !== playback || !turn.clip) return;
+  const { clip } = turn;
+  if (clip.played) view.replays++;
+  clip.played = true;
+  if (clip.svg) {
+    clip.svg.parentElement.classList.add("playing");
+    sweep(turn);
+  }
+}
+
+async function playModel(slot, { autoplay = false, compare = false } = {}) {
+  const clip = view?.clips.get(slot);
+  if (!clip || clip.failed || capture || (compare && !recording)) return;
+  stopPlayback();
+  silenceFeedback();
+  view.selected = slot;
+  for (const item of view.clips.values()) {
+    item.svg?.parentElement.classList.toggle("selected", view.clips.size > 1 && item.slot === slot);
+  }
+  updateRecordingControls();
+  const turn = { clip, autoplay, compare };
+  playback = turn;
+  await clip.ready;
+  if (turn !== playback) return;
+  if (!clip.url || (autoplay && document.hidden)) {
+    stopPlayback();
+    return;
+  }
+  startPlayback(turn, clip.url);
+}
+
+function playSelf() {
+  if (!recording || capture) return;
+  stopPlayback();
+  silenceFeedback();
+  playback = {};
+  startPlayback(playback, recording.url);
+}
+
+// Neither a microphone stream nor a learner recording leaves the current card.
+let capture = null;
+let recording = null;
+
+function recordingStrip() {
+  const strip = element("section", "recording-strip");
+  strip.setAttribute("aria-label", "Pronunciation practice");
+  const tools = element("div");
+  tools.className = "record-tools";
+  const toggle = button("record-toggle", null, toggleRecording);
+  const note = element("span", "recording-status");
+  note.setAttribute("role", "status");
+  tools.append(toggle, note);
+  const actions = element("div");
+  actions.className = "record-actions";
+  const model = button("play-model", "Model", () => playModel(view.selected));
+  const self = button("play-self", "You", playSelf);
+  const comparison = button("play-comparison", "A → B", () => playModel(view.selected, { compare: true }));
+  comparison.setAttribute("aria-label", "Play the model, then your recording");
+  actions.append(model, self, comparison);
+  strip.append(tools, actions);
+  return strip;
+}
+
+function updateRecordingControls() {
+  const toggle = byId("record-toggle");
+  if (!toggle) return;
+  const dot = element("span", null, "●");
+  dot.className = "dot";
+  dot.setAttribute("aria-hidden", "true");
+  toggle.replaceChildren(dot, capture ? " Stop " : " Record yourself ", keycap("V"));
+  pressed(toggle, !!capture);
+  const model = byId("play-model");
+  const selected = view.clips.get(view.selected);
+  model.textContent = view.clips.size > 1 ? "Model " + view.selected.toUpperCase() : "Model";
+  model.disabled = !!capture || !selected || selected.failed;
+  byId("play-self").disabled = !!capture || !recording;
+  byId("play-comparison").disabled = model.disabled || !recording;
+  for (const clip of view.clips.values()) {
+    const play = byId("play-" + clip.slot);
+    if (play) play.disabled = !!capture || clip.failed;
+  }
+  if (byId("replay")) byId("replay").disabled = model.disabled;
+  updateContour();
+}
+
+function releaseMic(take) {
+  clearInterval(take.clock);
+  clearTimeout(take.limit);
+  take.stream?.getTracks().forEach(track => track.stop());
+  take.stream = null;
+}
+
+function stopCapture(cancel = false) {
+  const take = capture;
+  if (!take) return;
+  if (cancel || !take.recorder) capture = null;
+  if (take.recorder?.state === "recording") take.recorder.stop();
+  releaseMic(take);
+  if (!capture && byId("record-toggle")) {
+    byId("recording-status").textContent = "";
+    updateRecordingControls();
+  }
+}
+
+function discardRecording() {
+  stopCapture(true);
+  if (recording) URL.revokeObjectURL(recording.url);
+  recording = null;
+  byId("pitch-contour")?.remove();
+}
+
+function finishCapture(take) {
+  if (take !== capture) return;
+  releaseMic(take);
+  capture = null;
+  const blob = new Blob(take.chunks, { type: take.recorder.mimeType });
+  if (!blob.size) {
+    byId("recording-status").textContent = "No audio captured. Try again.";
+    updateRecordingControls();
+    return;
+  }
+  discardRecording();
+  const saved = { url: URL.createObjectURL(blob), buffer: null };
+  recording = saved;
+  const seconds = Math.min(30, Math.ceil((performance.now() - take.started) / 1000));
+  byId("recording-status").textContent = "Recorded · " + seconds + "s";
+  updateRecordingControls();
+  decode(blob).then(buffer => {
+    if (!buffer || saved !== recording) return;
+    saved.buffer = buffer;
+    updateContour();
+  });
+}
+
+async function toggleRecording() {
+  if (phase() !== "back" || !byId("record-toggle")) return;
+  if (capture) {
+    stopCapture();
+    return;
+  }
+  stopPlayback();
+  silenceFeedback();
+  const take = { chunks: [] };
+  capture = take;
+  const note = byId("recording-status");
+  note.textContent = "Waiting for microphone…";
+  updateRecordingControls();
+  try {
+    take.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (take !== capture) {
+      releaseMic(take);
+      return;
+    }
+    const recorder = new MediaRecorder(take.stream);
+    take.recorder = recorder;
+    recorder.ondataavailable = event => {
+      if (take === capture && event.data.size) take.chunks.push(event.data);
+    };
+    recorder.onstop = () => finishCapture(take);
+    recorder.onerror = () => {
+      if (take !== capture) return;
+      stopCapture(true);
+      note.textContent = "Couldn’t record. Try again.";
+    };
+    recorder.start();
+    take.started = performance.now();
+    note.textContent = "0s";
+    take.clock = setInterval(() => {
+      note.textContent = Math.floor((performance.now() - take.started) / 1000) + "s";
+    }, 1000);
+    take.limit = setTimeout(() => stopCapture(), 30000);
+  } catch {
+    if (take !== capture) return;
+    stopCapture(true);
+    note.textContent = "Microphone unavailable. Check your permissions.";
+  }
+}
+
+function median(values) {
+  const ordered = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(ordered.length / 2);
+  return ordered.length % 2 ? ordered[mid] : (ordered[mid - 1] + ordered[mid]) / 2;
+}
+
+function extractPitch(buffer) {
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
+  const ratio = buffer.sampleRate / 8000;
+  const mono = new Float32Array(Math.floor(buffer.length / ratio));
+  // Average channels and the source samples falling in each 8 kHz bin.
+  for (let i = 0; i < mono.length; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.max(start + 1, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    for (const channel of channels) {
+      for (let j = start; j < end; j++) sum += channel[j];
+    }
+    mono[i] = sum / ((end - start) * channels.length);
+  }
+
+  const frames = [];
+  const frame = new Float32Array(320); // 40 ms windows, 10 ms hop
+  const minLag = Math.ceil(8000 / 450);
+  const maxLag = Math.floor(8000 / 70);
+  const corr = new Float64Array(maxLag + 2);
+  for (let start = 0; start + frame.length <= mono.length; start += 80) {
+    let sum = 0, energy = 0;
+    for (let i = 0; i < frame.length; i++) sum += mono[start + i];
+    const mean = sum / frame.length;
+    for (let i = 0; i < frame.length; i++) {
+      frame[i] = mono[start + i] - mean;
+      energy += frame[i] ** 2;
+    }
+    if (Math.sqrt(energy / frame.length) < .01) {
+      frames.push(null);
+      continue;
+    }
+    let peak = 0;
+    for (let lag = minLag - 1; lag <= maxLag + 1; lag++) {
+      let dot = 0, left = 0, right = 0;
+      for (let i = lag; i < frame.length; i++) {
+        const a = frame[i - lag], b = frame[i];
+        dot += a * b;
+        left += a * a;
+        right += b * b;
+      }
+      corr[lag] = left && right ? dot / Math.sqrt(left * right) : 0;
+      if (lag >= minLag && lag <= maxLag) peak = Math.max(peak, corr[lag]);
+    }
+    let f0 = null;
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      const value = corr[lag];
+      if (value > .70 && value >= .9 * peak && value > corr[lag - 1] && value >= corr[lag + 1]) {
+        f0 = 8000 / lag;
+        break;
+      }
+    }
+    frames.push(f0);
+  }
+  const filtered = frames.map((v, i) => v && frames[i - 1] && frames[i + 1]
+    ? median([frames[i - 1], v, frames[i + 1]]) : v);
+  const voiced = filtered.filter(Boolean);
+  if (voiced.length < 10) return null;
+  const center = median(voiced);
+  const active = filtered.slice(filtered.indexOf(voiced[0]), filtered.lastIndexOf(voiced.at(-1)) + 1);
+  return active.map(f0 => f0 ? Math.max(-12, Math.min(12, 12 * Math.log2(f0 / center))) : null);
+}
+
+function pitchPath(values, color) {
+  let d = "", move = true;
+  values.forEach((value, i) => {
+    if (value === null) {
+      move = true;
+      return;
+    }
+    const x = 2 + i * 316 / (values.length - 1);
+    const y = 42 - value * 3.25;
+    d += (move ? "M" : "L") + x.toFixed(2) + " " + y.toFixed(2);
+    move = false;
+  });
+  return svgNode("path", {
+    d, stroke: color, fill: "none", "stroke-width": 2,
+    "stroke-linecap": "round", "stroke-linejoin": "round"
+  });
+}
+
+function updateContour() {
+  byId("pitch-contour")?.remove();
+  const model = view?.clips.get(view.selected);
+  if (!model?.buffer || !recording?.buffer || capture) return;
+  for (const source of [model, recording]) {
+    if (source.pitch === undefined) source.pitch = extractPitch(source.buffer);
+    if (!source.pitch) return;
+  }
+  const figure = element("figure", "pitch-contour");
+  const svg = svgNode("svg", { viewBox: "0 0 320 84", role: "img", "aria-label": "Model in blue, your voice in violet" });
+  svg.append(svgNode("line", { x1: 0, x2: 320, y1: 42, y2: 42, stroke: "var(--muted)", opacity: .2 }),
+    pitchPath(model.pitch, "var(--sky)"), pitchPath(recording.pitch, "var(--violet)"));
+  figure.append(svg, element("figcaption", null, "Pitch shape · relative to each voice"));
+  byId("recording-strip").append(figure);
+}
+
+document.addEventListener("keydown", event => {
+  if (event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
+  const target = event.target instanceof Element ? event.target : document.activeElement;
+  const key = event.key.toLowerCase();
+  if (target.matches("input, textarea, select") || target.isContentEditable) {
+    if (target.id === "typed-input") {
+      if (key === "enter") { event.preventDefault(); reveal(); }
+      if (key === "escape") { event.preventDefault(); target.blur(); }
+    } else if (target.id === "flag-input") {
+      if (key === "enter") { event.preventDefault(); saveFlag(); }
+      if (key === "escape") { event.preventDefault(); closeFlag(); }
+    }
+    return;
+  }
+  if (byId("shortcuts-dialog")) return; // Native dialog handles Escape and focus containment.
+  if (event.altKey) return;
+  if (event.metaKey || event.ctrlKey) {
+    if (key === "z" && !event.shiftKey) {
+      event.preventDefault();
+      undo();
+    }
+    return;
+  }
+  if (key === "?") {
+    event.preventDefault();
+    openShortcuts();
+    return;
+  }
+  if (phase() !== "front" && phase() !== "back") return;
+  if (key === " " && phase() === "front") {
+    event.preventDefault();
+    reveal();
+  } else if ((key === "1" || key === "2") && phase() === "back") {
+    event.preventDefault();
+    rate(key === "1" ? 1 : 3);
+  } else if (key === "r") playModel(view.selected);
+  else if (key === "s") toggleSpeed();
+  else if (key === "v") toggleRecording();
+  else if (key === "f") {
+    event.preventDefault(); // Focus moves to the editor during this same keydown.
+    toggleFlag();
+  } else if (key === "c") toggleContext();
+  else if (slotNames.includes(key) && view.card.kind === "tone_pair") playModel(key);
+  else if (key === "escape") {
+    if (capture) stopCapture(true);
+    else if (byId("flag-composer")) closeFlag();
+    else stopPlayback();
+  }
+});
+
+window.addEventListener("pagehide", () => {
+  stopPlayback();
+  discardRecording();
+});
+load(new URLSearchParams(location.search).get("course") || "all", 0);
+</script>
+</body>
+</html>

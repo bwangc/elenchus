@@ -9,12 +9,13 @@ saved to `state/<slug>.json`.
 ./tutor list                                          # List existing sessions
 ./tutor profile [--json | --brief] [--exclude <slug>] [--all]   # Cross-session learner memory digest (3+/5 skills, theses, misconceptions)
 ./tutor media "<query>" [--limit 5] [--width 1200] [--download <path> --index 1]  # Search Wikimedia Commons for direct image URLs
-./tutor init <slug> --topic "Title" --mode exact|open --target 4 [--embodied] \
+./tutor init <slug> --topic "Title" --mode exact|open --target 4 [--embodied] [--strategy language] \
   [--external-prereq "..."] \
   --subskill "s1:Full Subskill Name|Punchy Name" --subskill "s2:Short Name" \
   [--prereq "s2:s1"] [--encompass "s2:s1:0.75"] [--facet "s1:fid:Description"] [--link <artifact_path>]
 ./tutor mode <slug> exact|open                        # Switch evaluation mode anytime
 ./tutor embodied <slug> on|off                        # Toggle real-world field-rep gating (L3+ exercise, L4+ multi-day)
+./tutor strategy <slug> language|none                 # Set or clear a domain playbook strategy (surfaces playbook + anti-drift cues)
 ./tutor init <slug> --topic "Broad Topic" --mode exact|open \
   --branch "b1:Full Branch One|Short One" --branch "b2:Full Branch Two|Short Two" \
   --subskill "b1/s1:Full Subskill Name|Punchy Name" --subskill "b2/s2:Subskill 2"
@@ -86,6 +87,35 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
 ./tutor recover <slug> [--replace]                    # Restore a missing/damaged session from backup (or roll back one save with --replace)
 ./tutor summary <slug>                                # Final map + weakest/most-fragile areas + calibration
 ./tutor history <slug> [--limit 20]                   # Recent check log
+```
+
+## Dynamic Flashcards & Local Reviewer (`./tutor cards` / `./tutor review`)
+
+Cards live in `state/cards/<slug>.json` (+ append-only `state/cards/<slug>-revlog.jsonl`), scheduled with FSRS-6. Cards **never** mutate `Session` subskill levels or count as promotion evidence.
+
+```bash
+./tutor review [slug] [--port 8765] [--lan] [--no-open]   # Launch The Listening Room local web reviewer (all courses or 1 course)
+./tutor cards add <slug> [subskill] --kind basic|cloze|contrast|audio_listen|audio_produce|tone_pair \
+  --front "..." --back "..." [--facet <id>] [--misconception <id>] [--sibling-group <key>] \
+  [--hint "..."] [--explanation "..."] [--origin-wrong "..."] [--tag cue|crux|formula|boundary] \
+  [--left "A|body|note"] [--right "B|body|note"] \
+  [--audio-text "..." [--audio-text-b "..."] | --audio-file <clip> [--audio-file-b <clip>]] \
+  [--lang zh-CN --hanzi "..." --pinyin "..." [--sandhi-pinyin "..."] --english "..."]
+./tutor cards list <slug> [--status active|suspended|retired|all] [--due] [--leeches] [--flagged] [--subskill <id>] [--json]
+./tutor cards due [slug] [--all] [--limit N] [--json]      # Preview time-boxed daily queue (capped to prevent guilt piles)
+./tutor cards inbox [slug] [--json]                        # Flagged cards, leeches (with mistakes), and retire-ready cards
+./tutor cards leeches [slug] [--json]                      # Leech cards with logged wrong answers side-by-side
+./tutor cards edit <slug> <card_id> --reason "..." [--front ...] [--back ...] [--explanation ...] [--resolve-flag] [--clear-leech]
+./tutor cards split <slug> <card_id> --reason "..." --child "front|back[|hint]" --child "..."
+./tutor cards retire <slug> <card_id> --reason "..." [--superseded-by <id>]
+./tutor cards credit <slug> <card_id> [--note "..."]       # Good-equivalent FSRS credit from cold chat output (anti-parroting guarded)
+./tutor cards flag <slug> <card_id> [--note "..."]         # Flag card for tutor triage
+./tutor cards review-cli <slug> <card_id> --rating 1|2|3|4 [--typed "..."] [--ms N]
+./tutor cards speak <slug> --text "..." [--lang zh-CN] [--voice auto] [--voice-index N] [--rate 1.0] [--context "..."] [--out <path>]
+./tutor cards tts-status [--lang zh-CN] [--json]           # Inspect active neural TTS, hardware, or emit TTS_SETUP_REQUIRED onboarding
+./tutor cards tts-config --backend elevenlabs|edge|http|mlx_qwen|none [--model ...] [--api-key-file <path>] [--url ...] [--voices ...]
+# Recommended: ElevenLabs (eleven_v4_turbo, user supplies own ELEVENLABS_API_KEY or --api-key-file into gitignored 0600 state/audio/tts.json);
+# alternatives: edge-tts (free, zero API key) or custom (--backend http / ELENCHUS_TTS_URL). No robotic stock OS TTS fallback.
 ```
 
 ## Judgment-Call Overrides (Requires explicit user request OR tutor proposal + user approval)

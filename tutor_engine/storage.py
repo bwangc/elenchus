@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Iterator
 
 from .files import atomic_write, exclusive_lock
-from .models import VALID_MODES, VALID_PHASES, Session, utc_now_iso
+from .models import VALID_MODES, VALID_PHASES, VALID_STRATEGIES, Session, utc_now_iso
 
 DEFAULT_STATE_DIR = Path(__file__).resolve().parent.parent / "state"
 
@@ -36,6 +36,10 @@ def _decode_session(data: bytes, slug: str) -> Session:
         raise ValueError(f"Invalid course phase or mode for '{slug}'.")
     if not isinstance(session.embodied, bool):
         raise ValueError(f"Invalid embodied flag for '{slug}'.")
+    if session.strategy is not None and (
+        not isinstance(session.strategy, str) or session.strategy not in VALID_STRATEGIES
+    ):
+        raise ValueError(f"Invalid strategy for '{slug}': {session.strategy!r}.")
     if (
         isinstance(session.target_level, bool)
         or session.target_level not in (4, 5)
