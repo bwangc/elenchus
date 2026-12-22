@@ -22,8 +22,9 @@ MIN_SCENE_TURNS = 2
 MAX_SCENE_TURNS = 4
 MAX_NEW_TOKENS = 2
 MIN_KNOWN_FOR_SCENE = 5
-# ok = understood and answered; not_caught = a listening miss; no_answer = a speaking miss
-SCENE_RESULTS = ("ok", "not_caught", "no_answer")
+# ok = understood and answered; not_caught = a listening miss; no_answer = a speaking miss;
+# no_sound = the audio failed, so the turn says nothing about the learner
+SCENE_RESULTS = ("ok", "not_caught", "no_answer", "no_sound")
 _UNSPACED_LANGS = ("zh", "ja", "th", "yue")
 _WORD_RE = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
 
@@ -176,7 +177,7 @@ def scene_signals(deck: CardDeck, *, known_count: int, now: datetime) -> dict[st
             "id": last["id"],
             "situation": last["situation"],
             "ok": last["results"].count("ok"),
-            "total": len(last["turns"]),
+            "total": len(last["turns"]) - last["results"].count("no_sound"),
             "not_caught": [t["them"]["text"] for t, r in zip(last["turns"], last["results"]) if r == "not_caught"],
             "no_answer": [t["reply"]["text"] for t, r in zip(last["turns"], last["results"]) if r == "no_answer"],
         }

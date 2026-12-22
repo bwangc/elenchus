@@ -105,6 +105,13 @@ class TestScenes(unittest.TestCase):
         self.assertFalse(sig["due"])
         self.assertTrue(scene_signals(self.deck, known_count=5, now=NOW + timedelta(days=1))["due"])
 
+    def test_silent_audio_is_never_counted_against_the_learner(self) -> None:
+        self.add()
+        answer_scene_turn(self.deck, "s-001", 0, "no_sound", now=NOW)
+        answer_scene_turn(self.deck, "s-001", 1, "ok", now=NOW)
+        last = scene_signals(self.deck, known_count=5, now=NOW)["last"]
+        self.assertEqual((last["ok"], last["total"], last["not_caught"]), (1, 1, []))
+
     def test_reviewer_plays_it_after_cards_without_leaking_the_line(self) -> None:
         self.add()
         self.store.save(self.deck)
@@ -127,7 +134,7 @@ class TestScenes(unittest.TestCase):
             self.assertEqual(app.answer_scene("zh", "s-001", turn=0, result="ok")["scene"]["turn"], 1)
             done = app.answer_scene("zh", "s-001", turn=1, result="no_answer")
         self.assertIsNone(done["scene"])
-        self.assertEqual(done["scene_done"], {"ok": 1, "total": 2})
+        self.assertEqual(done["scene_done"], {"hard": True})
         self.assertIsNone(waiting_scene(self.store.load("zh")))
 
     def test_answers_leave_cards_and_schedules_alone(self) -> None:

@@ -483,23 +483,3 @@ def format_interval(scheduled_days: float) -> str:
         return f"{months:.1f} mo" if months < 10 else f"{round(months)} mo"
     years = scheduled_days / 365.0
     return f"{years:.1f} yr"
-
-
-def preview_intervals(
-    state: MemoryState,
-    *,
-    now: Optional[datetime] = None,
-    desired_retention: float = DEFAULT_DESIRED_RETENTION,
-) -> dict[str, str]:
-    """Compute human-readable next interval labels for ratings 1..4 without fuzz jitter."""
-    out: dict[str, str] = {}
-    for rating in VALID_RATINGS:
-        res = schedule_review(
-            state,
-            rating,
-            now=now,
-            desired_retention=desired_retention,
-            fuzz_seed=None,
-        )
-        out[str(rating)] = format_interval(res.scheduled_days)
-    return out

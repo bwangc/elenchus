@@ -14,7 +14,7 @@ from .audio import (
     synthesize_wav,
     tts_status,
 )
-from .fsrs import FSRS6_DEFAULT_WEIGHTS, MemoryState, format_interval, preview_intervals, retrievability, schedule_review
+from .fsrs import FSRS6_DEFAULT_WEIGHTS, MemoryState, format_interval, retrievability, schedule_review
 from .models import CARD_KINDS, CARD_STATUSES, Card, CardDeck
 from .queue import build_daily_queue
 from .signals import course_card_signals, format_signals_line
@@ -56,7 +56,6 @@ __all__ = [
     "load_tts_config",
     "normalize_pinyin_display",
     "pick_voices",
-    "preview_intervals",
     "reconcile_subskills",
     "retire_card",
     "retrievability",

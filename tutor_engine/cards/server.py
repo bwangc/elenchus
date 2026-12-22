@@ -30,7 +30,7 @@ from .audio import (
     synthesize_wav,
     tts_status,
 )
-from .fsrs import RATING_LABELS, preview_intervals, study_day_key
+from .fsrs import RATING_LABELS, study_day_key
 from .models import Card
 from .queue import build_daily_queue, intraday_stuck_cards, is_card_eligible_now
 from .scenes import answer_scene_turn, get_scene_turn, waiting_scene
@@ -297,7 +297,6 @@ def serialize_reveal_payload(
     course_topic: str,
     subskill_name: str,
     typed: str = "",
-    desired_retention: float = 0.90,
     script_policy: str = "",
     now_dt: Optional[datetime] = None,
 ) -> dict[str, Any]:
@@ -391,7 +390,6 @@ def serialize_reveal_payload(
                 "revisions": card.revisions[-3:],
             },
         },
-        "intervals": preview_intervals(card.memory_state(), now=now_dt, desired_retention=desired_retention),
         "can_record": card.kind in ("audio_listen", "audio_produce", "tone_pair") or has_audio_a,
     }
 
@@ -556,16 +554,24 @@ class ReviewerApp:
             }
 
     def answer_scene(
-        self, slug: str, scene_id: str, *, turn: int, result: str, course: Optional[str] = None
+        self,
+        slug: str,
+        scene_id: str,
+        *,
+        turn: int,
+        result: str,
+        course: Optional[str] = None,
+        ignore_collapse: bool = False,
     ) -> dict[str, Any]:
         with self._lock:
             clean = sanitize_slug(slug)
             deck = self.card_store.load(clean)
             scene = answer_scene_turn(deck, scene_id, turn, result)
             self.card_store.save(deck)
-        state = self.get_state(course=course)
+        state = self.get_state(course=course, ignore_collapse=ignore_collapse)
         if scene["finished_at"]:
-            state["scene_done"] = {"ok": scene["results"].count("ok"), "total": len(scene["turns"])}
+            hard = any(r in ("not_caught", "no_answer") for r in scene["results"])
+            state["scene_done"] = {"hard": hard}
         return state
 
     def scene_audio(self, slug: str, scene_id: str, *, turn: int, side: str) -> Optional[bytes]:
@@ -604,7 +610,6 @@ class ReviewerApp:
                 course_topic=topic,
                 subskill_name=sub_name,
                 typed=typed,
-                desired_retention=deck.desired_retention,
                 script_policy=policy,
             )
 
@@ -936,9 +941,15 @@ def _make_handler(app: ReviewerApp):
                         self._send_json(app.reveal_scene(slug, scene_id, turn=turn))
                         return
                     if action == "answer":
-                        result = str(body.get("result") or "")
                         self._send_json(
-                            app.answer_scene(slug, scene_id, turn=turn, result=result, course=body.get("course"))
+                            app.answer_scene(
+                                slug,
+                                scene_id,
+                                turn=turn,
+                                result=str(body.get("result") or ""),
+                                course=body.get("course"),
+                                ignore_collapse=ignore_collapse,
+                            )
                         )
                         return
 

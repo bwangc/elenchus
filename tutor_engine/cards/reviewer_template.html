@@ -389,6 +389,7 @@
   .pinyin span { white-space: nowrap; }
   .spoken-first .pinyin { font-size: clamp(30px, 4.5vw, 32px); font-weight: 500; }
   .spoken-first .pinyin:has(rt) {
+    text-wrap: balance;
     font-size: clamp(44px, 7vw, 56px);
     line-height: 1.3;
     letter-spacing: .02em;
@@ -956,7 +957,7 @@ function displayState(data, fromGesture) {
     setPhase("paused");
   } else if (!state.current && !state.scene) {
     setPhase("complete"); // Focus can't enter the room while it is busy.
-    renderCompletion(done && (done.ok < done.total
+    renderCompletion(done && (done.hard
       ? "Your tutor can see which lines were hard, so your next lesson can start there."
       : "Your tutor can see how it went, so your next lesson can build on it."));
   } else {
@@ -1041,17 +1042,12 @@ function answerScene(result) {
 async function submit(action, answer) {
   const active = view;
   const course = state.selected_course;
-  const params = queueParams(course);
   setPhase("rating");
   stopPlayback();
   discardRecording();
   let data;
   try {
-    data = await api(cardPath(active.card, action), { ...answer, ...params });
-    // Scene answers don't carry "Continue anyway", so ask again instead of repeating the break screen.
-    if (ignoreCollapse && data.queue.collapse_guard) {
-      data = { ...await api("/api/state?" + new URLSearchParams(params)), scene_done: data.scene_done };
-    }
+    data = await api(cardPath(active.card, action), { ...answer, ...queueParams(course) });
   } catch (error) {
     if (generation !== active.generation) return;
     if (active.card.kind === "scene" && error.status < 500) return reloadScene();
@@ -1150,7 +1146,8 @@ function renderFront(active) {
     : null;
   const label = roleTag || (kind === "cloze" && front.anchor ? "Grammar" : kinds[kind])
     + (kind === "scene" ? " · " + (card.turn + 1) + " of " + card.total : "");
-  const eyebrow = state.selected_course === "all" ? (card.course_topic + " · " + label) : label;
+  const topic = card.course_topic.replace(/\s*\(.*\)$/, "");
+  const eyebrow = state.selected_course === "all" ? (topic + " · " + label) : label;
   stage.append(element("p", "card-eyebrow", eyebrow.toUpperCase()));
   if (front.anchor && !front.anchor_inline && !isBlind(card)) stage.append(element("p", "card-anchor", front.anchor));
   const genericListen = kind === "audio_listen"
@@ -1555,15 +1552,16 @@ function renderSceneBack(active) {
     sceneLine("b", "One possible reply, not the only one", reply), controls);
   byId("card-stage").append(content);
   prepareClip(active, "b", reply.audio_url);
-  if (active.clips.get("a").failed) markUnavailable(active.clips.get("a"));
+  const silent = active.clips.get("a").failed;
+  if (silent) markUnavailable(active.clips.get("a"));
   updateRecordingControls();
-  const bar = answerBar("scene-results", "result-", [
+  const bar = answerBar("scene-results", "result-", silent ? [["Continue ", () => answerScene("no_sound")]] : [
     ["I understood and answered ", () => answerScene("ok")],
     ["I didn’t catch it ", () => answerScene("not_caught")],
     ["I caught it but couldn’t answer ", () => answerScene("no_answer")]
   ]);
   bar.setAttribute("role", "group");
-  bar.setAttribute("aria-label", "What happened?");
+  bar.setAttribute("aria-label", silent ? "The audio didn’t play" : "What happened?");
   [...bar.children].forEach((choice, i) => choice.append(keycap(i + 1)));
   focusText(byId("line-a"));
 }

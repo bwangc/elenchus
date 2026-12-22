@@ -42,7 +42,6 @@ from tutor_engine.cards.fsrs import (
     format_interval,
     leech_threshold_met,
     next_interval_days,
-    preview_intervals,
     retrievability,
     schedule_review,
     short_term_stability,
@@ -136,8 +135,6 @@ class TestFSRS6Math(unittest.TestCase):
         self.assertEqual(study_day_key(a, rollover_hour=4), study_day_key(b, rollover_hour=4))
         self.assertEqual(study_days_elapsed(a, b, rollover_hour=4), 0)
 
-        ivls = preview_intervals(MemoryState("new", 0.0, 5.0, 0, 0, None, 0.0))
-        self.assertEqual(set(ivls.keys()), {"1", "2", "3", "4"})
         self.assertEqual(format_interval(1 / 1440), "1 min")
         self.assertEqual(format_interval(45.0), "1.5 mo")
 
@@ -524,7 +521,6 @@ class TestListeningRoomServerAndAntiLeak(unittest.TestCase):
         self.assertEqual(rev["back"]["hanzi"], "SECRET_HANZI_你好")
         self.assertEqual(rev["back"]["flag_note"], "SECRET_FLAG_SPOILER")
         self.assertTrue(rev["back"]["typed_diff"]["exact_match"])
-        self.assertEqual(set(rev["intervals"].keys()), {"1", "2", "3", "4"})
 
         # Flag update
         status, fl = self._req(f"/api/cards/mandarin/{cid}/flag", {"note": "Need clearer sandhi note"})
