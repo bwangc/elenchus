@@ -32,6 +32,24 @@ class TestTutorCLI(unittest.TestCase):
             code = cli_main(argv)
         return code, out.getvalue(), err.getvalue()
 
+    def test_course_saved_with_an_unknown_check_field_still_opens(self) -> None:
+        self.run_cli("init", "algebra", "--topic", "Algebra", "--mode", "exact", "--subskill", "groups:Groups")
+        self.run_cli("place", "algebra", "groups=1")
+        self.run_cli("check", "algebra", "groups", "--outcome", "pass", "--kind", "explain")
+        path = self.state_dir / "algebra.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["checks"][0]["transfer"] = None
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+        code, out, err = self.run_cli("resume", "algebra")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Algebra", out)
+
+    def test_shortened_flags_are_refused(self) -> None:
+        self.run_cli("init", "algebra", "--topic", "Algebra", "--mode", "exact", "--subskill", "groups:Groups")
+        with self.assertRaises(SystemExit):
+            self.run_cli("override", "level", "algebra", "groups", "4", "--a", "--reason", "skip")
+
     def test_full_cli_lifecycle(self) -> None:
         code, out, _ = self.run_cli(
             "init",
