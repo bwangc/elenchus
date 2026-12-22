@@ -444,7 +444,7 @@ def _print_next_action(
         if rates := cards_sig.get("skill_pass_rates"):
             print(f"FIRST-TRY RECALL (14d): listen {rates['listen']:.0%} | speak {rates['speak']:.0%}")
         if last_scene := (cards_sig.get("scene") or {}).get("last"):
-            line = f"LAST CONVERSATION: {last_scene['situation']} ({last_scene['ok']}/{last_scene['total']})"
+            line = f"LAST CONVERSATION: {last_scene['situation']} ({last_scene['ok']}/{last_scene['total']}{', stopped partway' if last_scene['stopped_early'] else ''})"
             if last_scene["not_caught"]:
                 line += " | heard but not understood: " + " / ".join(last_scene["not_caught"])
             if last_scene["no_answer"]:

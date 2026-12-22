@@ -153,17 +153,21 @@ def _recent_misses(deck: CardDeck, reviews: list[dict[str, Any]], today_key: str
 
 
 def _skill_pass_rates(deck: CardDeck, reviews: list[dict[str, Any]], now: datetime) -> dict[str, float]:
-    """First-try pass rate per day over 14 days for hearing and for speaking, once both have enough reviews."""
+    """First-try pass rate per day over 14 days for hearing and for speaking, once both have enough reviews.
+
+    The day a card is first seen is left out: nothing had been learned yet, so it cannot be recall.
+    """
     kind_of = {c.id: c.kind for c in deck.cards}
     since = study_day_key(now - timedelta(days=14))
-    first: dict[tuple[Any, str], bool] = {}
+    first: dict[tuple[Any, str], Optional[bool]] = {}
     for e in reviews:
         ts = parse_utc_iso(e.get("ts"))
         if ts is not None and study_day_key(ts) >= since and e.get("source") != "chat_credit":
-            first.setdefault((e.get("card_id"), study_day_key(ts)), e["rating"] > RATING_AGAIN)
+            passed = None if e.get("fsrs_state_before") == "new" else e["rating"] > RATING_AGAIN
+            first.setdefault((e.get("card_id"), study_day_key(ts)), passed)
     rates: dict[str, float] = {}
     for skill, kind in (("listen", "audio_listen"), ("speak", "audio_produce")):
-        tries = [ok for (cid, _), ok in first.items() if kind_of.get(cid) == kind]
+        tries = [ok for (cid, _), ok in first.items() if ok is not None and kind_of.get(cid) == kind]
         if len(tries) < MIN_SKILL_SAMPLES:
             return {}
         rates[skill] = round(sum(tries) / len(tries), 2)

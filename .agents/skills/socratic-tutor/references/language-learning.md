@@ -136,6 +136,7 @@ JSON
 - The engine rejects lines they have already heard and more than 2 unmet words. Words follow the spacing of your pinyin, so write `mǎshàng`, not `mǎ shàng`: knowing 马 and 上 is not knowing 马上. `--taught` is for words you taught in chat; never use it to get past the check.
 - Write what a person would say next, not a grammar drill. Each line should follow from the last reply, whichever way they answered.
 - Tomorrow, act on the result. `heard but not understood` needs more listening to those words in new sentences. `understood but couldn't answer` lists the question they had no reply to. Ask what they wanted to say, then drill that; the sample reply was only an example. Do not mint the scene's own lines as cards first; that turns them back into recordings.
+- The check covers 不 and 一. Write third tones as they are spelled (`nǐ hǎo`) and teach the spoken change (*ní hǎo*) in the lesson.
 - Results are self-graded, so they never count as mastery evidence.
 
 Use `./tutor cards add` for `contrast`, `tone_pair`, `basic`, and imported audio clips.

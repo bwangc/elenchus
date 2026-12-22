@@ -10,7 +10,7 @@ from tutor_engine.advisor import next_action
 from tutor_engine.cards.fsrs import RATING_AGAIN, RATING_GOOD
 from tutor_engine.cards.server import serialize_front_card
 from tutor_engine.cards.signals import course_card_signals
-from tutor_engine.cards.store import CardStore, edit_card, lint_mandarin_line, mint_phrase, review_card
+from tutor_engine.cards.store import CardStore, add_card, edit_card, lint_mandarin_line, mint_phrase, review_card
 from tutor_engine.language_plan import infer_target_lang
 from tutor_engine.models import Session, Subskill
 
@@ -53,6 +53,11 @@ class TestMandarinLine(unittest.TestCase):
             ("我不去那儿。", "wǒ bù qù nàr.", "bú"),
             ("这不太OK。", "zhè bù tài OK.", "bú"),
             ("不去", "Bù qù", "bú"),
+            ("一共", "yīgòng", "yí"),
+            ("一百块", "yī bǎi kuài", "yì"),
+            ("我不去。", "wo bu qu.", "tone marks"),
+            ("我喝茶。", "hǎo", "does not fit"),
+            ("你好，我不去。", "nǐ hǎo wǒ bù qù.", "pauses"),
             ("他从不去。", "tā cóngbù qù.", "bú"),
             ("这不太“OK”。", "zhè bù tài \"OK\".", "bú"),
         ):
@@ -101,6 +106,15 @@ class TestTutorView(unittest.TestCase):
             self.mint(text="wǒ bú qù.", reading="")
         self.assertEqual(self.deck.cards, [])
 
+    def test_every_way_of_making_a_card_gets_the_same_check(self) -> None:
+        audio = {"text": "我不去。", "lang": "zh-CN", "pinyin": "wǒ bù qù.", "english": "x"}
+        with self.assertRaisesRegex(ValueError, "bú"):
+            add_card(self.deck, kind="audio_listen", front="Listen", back="x", audio=audio)
+        add_card(self.deck, kind="audio_listen", front="Listen", back="x", audio={**audio, "sandhi_pinyin": "wǒ bú qù."})
+        _, speak = self.mint(text="我喝茶。", reading="wǒ hē chá.", meaning="I drink tea.")
+        with self.assertRaisesRegex(ValueError, "does not fit"):
+            edit_card(self.deck, speak.id, reason="x", audio_patch={"pinyin": "wǒ hē"})
+
     def test_a_miss_stays_visible_after_the_card_recovers(self) -> None:
         self.store.save(self.deck)
         _, speak = self.mint()
@@ -146,6 +160,8 @@ class TestTutorView(unittest.TestCase):
         self.store.save(self.deck)
         for i in range(8):
             listen, speak = self.mint(text=f"Satz {i}", reading="", meaning="x")
+            for card in (listen, speak):
+                self.review(card, RATING_AGAIN, day=-5)  # first sight is not recall
             self.review(listen, RATING_GOOD, day=0)
             if i == 6:
                 self.assertEqual(self.signals()["skill_pass_rates"], {})

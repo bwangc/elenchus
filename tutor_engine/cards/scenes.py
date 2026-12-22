@@ -26,7 +26,6 @@ MIN_KNOWN_FOR_SCENE = 5
 # no_sound = the audio failed, so the turn says nothing about the learner
 SCENE_RESULTS = ("ok", "not_caught", "no_answer", "no_sound")
 _UNSPACED_LANGS = ("zh", "ja", "th", "yue")
-_WORD_RE = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
 
 
 def _line_key(text: str) -> str:
@@ -37,10 +36,13 @@ def _line_key(text: str) -> str:
 def _tokens(text: str, lang: str) -> list[str]:
     """Characters for scripts written without spaces, words otherwise, in order and without repeats."""
     norm = unicodedata.normalize("NFC", text).casefold()
+    # Vowel signs in scripts such as Devanagari and Thai belong to the letter before them.
+    mark = "".join({ch for ch in norm if unicodedata.category(ch).startswith("M")})
+    letter = rf"(?:[^\W\d_][{mark}]*)" if mark else r"[^\W\d_]"
     if lang.lower().split("-")[0] in _UNSPACED_LANGS:
-        found = [tok for tok in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*|.", norm) if tok[0].isalpha()]
+        found = [tok for tok in re.findall(rf"[a-z0-9]+(?:-[a-z0-9]+)*|{letter}", norm) if tok[0].isalpha()]
     else:
-        found = _WORD_RE.findall(norm)
+        found = re.findall(rf"{letter}+(?:['’]{letter}+)*", norm)
     return list(dict.fromkeys(found))
 
 
@@ -140,7 +142,8 @@ def add_scene(
     lang = resolve_course_lang(None, deck)
     kept = [s for s in deck.scenes if s is not waiting or s["results"]]
     heard = {_line_key(spoken_text(c.audio)) for c in deck.cards}
-    heard |= {_line_key(turn["them"]["text"]) for turn in _played_turns(deck)}
+    heard |= {_line_key(str((c.audio or {}).get("hanzi_b") or (c.audio or {}).get("text_b") or "")) for c in deck.cards}
+    heard |= {_line_key(turn[side]["text"]) for turn in _played_turns(deck) for side in ("them", "reply")}
     for n, turn in enumerate(lines, 1):
         key = _line_key(turn["them"]["text"])
         if key in heard:
@@ -204,17 +207,21 @@ def undo_scene_turn(deck: CardDeck, scene_id: str) -> None:
 
 
 def scene_signals(deck: CardDeck, *, known_count: int, now: datetime) -> dict[str, Any]:
-    """What the tutor should know: the last conversation's misses, and whether to write a new one."""
-    finished = [s for s in deck.scenes if is_finished(s) and set(s["results"]) != {"no_sound"}]
-    last = finished[-1] if finished else None
-    last_day = parse_utc_iso(last["finished_at"]) if last else None
+    """What the tutor should know: the last conversation's misses, and whether to write a new one.
+
+    A conversation the learner stopped partway still counts; its misses are the ones most worth seeing.
+    """
+    played = [s for s in deck.scenes if set(s["results"]) - {"no_sound"}]
+    last = played[-1] if played else None
+    last_day = parse_utc_iso(last["finished_at"]) if last and last["finished_at"] else None
     played_today = last_day is not None and study_day_key(last_day) == study_day_key(now)
     summary = None
     if last:
         summary = {
             "situation": last["situation"],
             "ok": last["results"].count("ok"),
-            "total": len(last["turns"]) - last["results"].count("no_sound"),
+            "total": len(last["results"]) - last["results"].count("no_sound"),
+            "stopped_early": not is_finished(last),
             "not_caught": [t["them"]["text"] for t, r in zip(last["turns"], last["results"]) if r == "not_caught"],
             "no_answer": [t["them"]["text"] for t, r in zip(last["turns"], last["results"]) if r == "no_answer"],
         }

@@ -473,7 +473,13 @@ class ReviewerApp:
             )
             cards = q["cards"]
             current_payload = None
-            if cards and not q["collapse_guard"]:
+            # The conversation comes after the cards, but a card falling due never cuts into one that has started.
+            scene = None
+            if not q["collapse_guard"]:
+                scene = self._scene_front(q)
+                if cards and not (scene and self._last_undo_scene == (scene["slug"], scene["id"])):
+                    scene = None
+            if cards and not scene and not q["collapse_guard"]:
                 top = cards[0]
                 topic = q["course_topics"].get(top.slug, top.slug)
                 sub_name = q["subskill_names"].get((top.slug, top.subskill_id or ""), top.subskill_id or "")
@@ -509,8 +515,7 @@ class ReviewerApp:
                     "can_undo": bool(self._last_undo_slug or self._last_undo_scene),
                 },
                 "current": current_payload,
-                # The conversation comes after the cards, never instead of them.
-                "scene": None if cards or q["collapse_guard"] else self._scene_front(q),
+                "scene": scene,
             }
 
     def _scene_front(self, q: dict[str, Any]) -> Optional[dict[str, Any]]:
@@ -573,7 +578,7 @@ class ReviewerApp:
         state["last_action"] = {"scene_id": scene_id, "slug": clean, "result": result}
         if scene["finished_at"]:
             hard = any(r in ("not_caught", "no_answer") for r in scene["results"])
-            state["scene_done"] = {"hard": hard}
+            state["scene_done"] = {"hard": hard, "heard": set(scene["results"]) != {"no_sound"}}
         return state
 
     def scene_audio(self, slug: str, scene_id: str, *, turn: int, side: str) -> Optional[bytes]:

@@ -44,7 +44,9 @@ _GRAMMAR_SPOILER_RE = re.compile(
 _CLAUSE_RE = re.compile(r"[，。！？；：、,.!?;:…]+")
 # 一 keeps its first tone in dates, floors and digits, so only check it before these.
 # 点 and 年 are left out: 一点 is also one o'clock, and 一年级 is first grade.
-_YI_CHANGES_BEFORE = frozenset("个杯些下次位块件张本瓶碗口条只家天样起定直会")
+_YI_CHANGES_BEFORE = frozenset(
+    "个杯些下次位块件张本瓶碗口条只家天样起定直会共切半边双份遍分辆百千万亿座支把台部套段句封顿场趟群堆生般向齐"
+)
 _YI_ORDINAL_AFTER = frozenset("第十百千零二三四五六七八九周期")
 PairedWord = tuple[str, str, list[tuple[str, int]]]  # characters, pinyin as written, (character, tone) per syllable
 _ANCHOR_MARKS = " \t\n↧⇠→⊙〰↫"
@@ -200,12 +202,16 @@ def lint_language_card_completeness(kind: str, audio: Optional[dict[str, Any]]) 
     return missing
 
 
+def _clauses(line: str) -> list[str]:
+    return [clause for clause in _CLAUSE_RE.split(line) if clause.strip()]
+
+
 def pair_words(text: str, reading: str) -> list[Optional[list[PairedWord]]]:
     """Match each pinyin word to its characters, clause by clause.
 
     A clause that cannot be matched one to one is None.
     """
-    clauses, readings = (list(filter(str.strip, _CLAUSE_RE.split(raw))) for raw in (text, reading))
+    clauses, readings = _clauses(text), _clauses(reading)
     if len(clauses) != len(readings):
         return [None] * len(clauses)
     paired: list[Optional[list[PairedWord]]] = []
@@ -235,8 +241,17 @@ def lint_mandarin_line(text: str, reading: str) -> list[str]:
         return ["needs its pinyin (--reading), so a learner who misses it can see how it sounds"]
     if re.search(r"(?<![A-Za-z0-9])[0-9]+(?![A-Za-z0-9])", text):
         return ["writes numbers as digits; write them as characters so each one lines up with its pinyin"]
+    if len(_clauses(text)) != len(_clauses(reading)):
+        return ["pauses in different places from its pinyin; use the same commas and stops in both"]
+    paired = pair_words(text, reading)
+    if None in paired:
+        clause = _clauses(text)[paired.index(None)].strip()
+        return [f"has pinyin that does not fit {clause}; write one syllable for each character"]
+    tones = [tone for words in paired for *_, word in words for _, tone in word]
+    if len(tones) > 1 and not any(tones):
+        return ["has no tone marks in its pinyin"]
     problems: list[str] = []
-    for words in filter(None, pair_words(text, reading)):
+    for words in paired:
         units = [unit for *_, word in words for unit in word]
         chars = [char for char, _ in units]
         # 礼拜一, 万一, 要不 and names like 王一 end here, so the next character does not change them. 从不 does change.
@@ -249,9 +264,9 @@ def lint_mandarin_line(text: str, reading: str) -> list[str]:
             before, after = chars[i - 1] if i else "", chars[i + 1]
             (char, tone), next_tone = units[i], units[i + 1][1]
             a_not_a = any(i >= n and chars[i - n : i] == chars[i + 1 : i + 1 + n] for n in (1, 2))
-            if word_ends[i] or a_not_a:
+            if word_ends[i]:
                 continue
-            if char == "不" and next_tone:
+            if char == "不" and next_tone in (1, 2, 3, 4) and not a_not_a:
                 said = 2 if next_tone == 4 else 4
             elif char == "一" and after in _YI_CHANGES_BEFORE and before not in _YI_ORDINAL_AFTER:
                 said = 2 if next_tone == 4 or after == "个" else 4 if next_tone in (1, 2, 3) else tone
@@ -261,6 +276,14 @@ def lint_mandarin_line(text: str, reading: str) -> list[str]:
                 marked = {("不", 2): "bú", ("不", 4): "bù", ("一", 2): "yí", ("一", 4): "yì"}[(char, said)]
                 problems.append(f"is said {marked} in {char}{after}; write the reading the way it sounds")
     return problems
+
+
+def _enforce_spoken_audio(deck: CardDeck, kind: str, audio: Optional[dict[str, Any]]) -> None:
+    """Hold every spoken-first language card to the same check, however it was made."""
+    meta = audio or {}
+    if deck.script_policy == "spoken_first" and kind in PHRASE_KINDS.values() and spoken_text(meta):
+        said = str(meta.get("sandhi_pinyin") or meta.get("pinyin") or "")
+        enforce_spoken_line(resolve_course_lang(None, deck, meta.get("lang")), spoken_text(meta), said, where="This card")
 
 
 def enforce_spoken_line(lang: str, text: str, reading: str, *, where: str = "This phrase") -> None:
@@ -674,6 +697,7 @@ def add_card(
         )
     if enforce_script_policy:
         _enforce_spoken_first_front(deck, kind=kind, front=front, anchor=anchor, hint=hint, contrast=contrast)
+        _enforce_spoken_audio(deck, kind, audio)
     if enforce_language_completeness:
         _enforce_language_completeness(kind, audio)
 
@@ -914,6 +938,8 @@ def edit_card(
             hint=next_hint,
             contrast=next_contrast or None,
         )
+    if enforce_script_policy and audio_patch:
+        _enforce_spoken_audio(deck, card.kind, next_audio)
     # Triage-only edits (resolve flag, clear leech, move wave) stay possible on incomplete legacy cards
     if enforce_language_completeness and (
         audio_patch or any(v is not None for v in (front, back, hint, explanation, anchor))

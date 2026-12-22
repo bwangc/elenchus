@@ -957,7 +957,7 @@ function displayState(data, fromGesture) {
     setPhase("paused");
   } else if (!state.current && !state.scene) {
     setPhase("complete"); // Focus can't enter the room while it is busy.
-    renderCompletion(done && (done.hard
+    renderCompletion(done && (!done.heard ? "The audio didn’t play, so that conversation doesn’t count." : done.hard
       ? "Your tutor can see which lines were hard, so your next lesson can start there."
       : "Your tutor can see how it went, so your next lesson can build on it."));
   } else {
@@ -1576,8 +1576,7 @@ async function showReply() {
 }
 
 function renderSceneAnswers(active) {
-  const clip = active.clips.get("a");
-  const silent = clip.failed && !clip.played;
+  const silent = !active.clips.get("a").played; // Reading a line is not hearing it.
   byId("scene-results")?.remove();
   const bar = answerBar("scene-results", "result-", silent ? [["Continue ", () => answerScene("no_sound")]] : [
     ["I didn’t catch it ", () => answerScene("not_caught")],

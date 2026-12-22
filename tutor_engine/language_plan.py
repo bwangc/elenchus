@@ -453,7 +453,7 @@ def evaluate_phase_gate(
         else:
             non_sound = [s for s in session.subskills if not any(tok in s.id.lower() for tok in SOUND_SUBSKILL_TOKENS)]
             core_subs = (
-                [s for s in non_sound if not any(tok in s.id.lower() for tok in P3_SUBSKILL_TOKENS)]
+                [s for s in non_sound if "repair" in s.id.lower() or not any(tok in s.id.lower() for tok in P3_SUBSKILL_TOKENS)]
                 or non_sound
                 or session.subskills
             )

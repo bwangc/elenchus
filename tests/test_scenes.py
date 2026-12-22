@@ -137,6 +137,37 @@ class TestScenes(unittest.TestCase):
         self.assertEqual(_unmet_words(self.deck, words, "zh-CN", ""), ["马上"])
         self.assertEqual(_unmet_words(self.deck, words, "zh-CN", "马上"), [])
 
+    def test_vowel_signs_stay_with_their_word(self) -> None:
+        self.assertEqual(_tokens("मैं हिन्दी सीखता हूँ", "hi-IN"), ["मैं", "हिन्दी", "सीखता", "हूँ"])
+        self.assertEqual(_tokens("ที่นี่", "th-TH"), ["ที่", "นี่"])
+
+    def test_a_reply_they_saw_is_not_unheard(self) -> None:
+        self.add()
+        for turn in (0, 1):
+            answer_scene_turn(self.deck, "s-001", turn, "ok", now=NOW)
+        with self.assertRaisesRegex(ValueError, "already heard"):
+            self.add([{"them": TEA[1]["reply"], "reply": TEA[0]["reply"]}, TEA[1]])
+
+    def test_stopping_partway_still_tells_the_tutor(self) -> None:
+        self.add()
+        answer_scene_turn(self.deck, "s-001", 0, "not_caught", now=NOW)
+        sig = scene_signals(self.deck, known_count=5, now=NOW)
+        self.assertEqual((sig["last"]["not_caught"], sig["last"]["total"], sig["last"]["stopped_early"]), (["你想喝茶吗？"], 1, True))
+        self.assertFalse(sig["due"])
+
+    def test_a_card_falling_due_does_not_cut_into_a_conversation(self) -> None:
+        self.add()
+        self.store.save(self.deck)
+        app = ReviewerApp(self.dir, default_course="zh")
+        self.addCleanup(app.close)
+        with patch("tutor_engine.cards.server.datetime") as clock:
+            clock.now.return_value = NOW
+            app.answer_scene("zh", "s-001", turn=0, result="ok")
+            clock.now.return_value = NOW + timedelta(days=1)
+            state = app.get_state()
+            self.assertEqual((state["current"], state["scene"]["turn"]), (None, 1))
+            self.assertIsNotNone(app.answer_scene("zh", "s-001", turn=1, result="ok")["current"])
+
     def test_loanwords_count_once(self) -> None:
         self.assertEqual(_tokens("这里有Wi-Fi吗？OK", "zh-CN"), ["这", "里", "有", "wi-fi", "吗", "ok"])
 
@@ -197,7 +228,7 @@ class TestScenes(unittest.TestCase):
             self.assertEqual(app.answer_scene("zh", "s-001", turn=0, result="ok")["scene"]["turn"], 1)
             done = app.answer_scene("zh", "s-001", turn=1, result="no_answer")
         self.assertIsNone(done["scene"])
-        self.assertEqual(done["scene_done"], {"hard": True})
+        self.assertEqual(done["scene_done"], {"hard": True, "heard": True})
         self.assertIsNone(waiting_scene(self.store.load("zh")))
 
     def test_answers_leave_cards_and_schedules_alone(self) -> None:
