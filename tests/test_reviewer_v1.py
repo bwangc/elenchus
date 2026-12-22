@@ -584,8 +584,10 @@ class TestReviewerV1(unittest.TestCase):
         for secret in ("Ist das", "Kaffee", "tea", "side=reply"):
             self.assertNotIn(secret, out)
         self.assertEqual(self.request(reveal, {"typed": "", "turn": card["turn"]})["reply"]["pinyin"], "Das ist Kaffee.")
-        body = {"turn": 0, "result": "not_caught", "course": "zh", "overflow": 0, "ignore_collapse": 0}
-        self.assertEqual(self.request(answer, body)["scene"]["turn"], 1)
+        body = {"turn": 0, "result": "not_caught", "course": "zh", "overflow": 1, "ignore_collapse": 0}
+        with patch.object(self.app, "get_state", wraps=self.app.get_state) as state:
+            self.assertEqual(self.request(answer, body)["scene"]["turn"], 1)
+        self.assertTrue(state.call_args.kwargs["overflow"])
         self.request(answer, body, status=409)
 
     def test_template_controls_and_inline_script(self) -> None:

@@ -23,7 +23,7 @@ from tutor_engine.language_plan import (
     log_output,
     recommended_card_pace,
 )
-from tutor_engine.models import VALID_LANGUAGE_GOALS, VALID_LANGUAGE_PHASES
+from tutor_engine.models import VALID_LANGUAGE_GOALS, VALID_LANGUAGE_PHASES, FinalAssessmentState
 from tutor_engine.rules import next_action, record_check
 from tutor_engine.storage import SessionStore
 
@@ -121,6 +121,23 @@ class TestFlatPhaseGates(EngineTestBase):
         gate_ok = evaluate_phase_gate(sess, now=self.T0 + timedelta(days=1))
         self.assertTrue(gate_ok["ready"], gate_ok["missing"])
 
+    def test_flat_p2_gate_reads_whole_words_in_skill_ids(self) -> None:
+        self.ok(
+            "init", "words", "--topic", "Mandarin", "--mode", "exact", "--strategy", "language",
+            "--subskill", "tones:Tones", "--subskill", "core-frames:Frames",
+            "--subskill", "family-history:Family History", "--subskill", "unit-conversion:Units",
+            "--subskill", "short-stories:Stories", "--subskill", "conversational-listening:Listening",
+        )
+        sess = SessionStore(self.state_dir).load("words")
+        configure_language_plan(sess, goal="full_plan", daily_minutes=30, phase="P2", approved_by_user=True)
+        for sub in sess.subskills:
+            sub.level = 3 if sub.id == "core-frames" else 1
+        missing = evaluate_phase_gate(sess, now=self.T0)["missing"][0]
+        for sid in ("family-history=1", "unit-conversion=1"):
+            self.assertIn(sid, missing)
+        for sid in ("tones", "short-stories", "conversational-listening"):
+            self.assertNotIn(sid, missing)
+
     def test_branched_course_phase_gates_keep_existing_behavior(self) -> None:
         self.ok(
             "init", "branched", "--topic", "Mandarin", "--mode", "exact", "--embodied", "--strategy", "language",
@@ -193,9 +210,10 @@ class TestBranchFlatten(EngineTestBase):
         self.assertEqual({s.id: s.level for s in flat.subskills}, {
             "tones-core": 2, "tone-pairs": 1, "survival-chunks": 0, "core-frames": 0, "connected-listening": 0,
         })
-        # Unplaced branch subskills were initialized at level 0 without sending course back to diagnostic
+        # Nobody has tested these yet, so flattening must not say they were placed or checked
         for sid in ("survival-chunks", "core-frames", "connected-listening"):
-            self.assertEqual(flat.get_subskill(sid).diagnostic_level, 0)
+            sub = flat.get_subskill(sid)
+            self.assertEqual((sub.diagnostic_level, sub.last_checked_at, sub.last_reviewed_at, sub.last_checked_turn), (None,) * 4)
         self.assertEqual(flat.get_subskill("connected-listening").prereqs, ["tone-pairs", "core-frames"])
         self.assertEqual(len(flat.checks), 1)
         self.assertEqual(len(flat.misconceptions), 1)
@@ -231,6 +249,21 @@ class TestBranchFlatten(EngineTestBase):
         # Survival chunks is now unlocked and focusable immediately
         self.ok("focus", "zh", "survival-chunks")
         self.assertEqual(store.load("zh").current_focus, "survival-chunks")
+
+    def test_flatten_keeps_the_record_of_a_failed_final(self) -> None:
+        self._init_branched_mandarin("retry")
+        self.ok("place", "retry", "tones-core=4", "tone-pairs=4")
+        store = SessionStore(self.state_dir)
+        sess = store.load("retry")
+        failed = FinalAssessmentState(attempt_number=2, passed_subskills=["tones-core"], failed_subskills=["tone-pairs"])
+        sess.final_assessment = failed
+        store.save(sess)
+        self.ok("branch", "retry", "frames")
+        self.ok("place", "retry", "survival-chunks=1", "core-frames=0")
+        self.ok("branch", "retry", "--flatten")
+        flat = store.load("retry")
+        self.assertEqual(flat.branch_assessments, {"sound": failed})
+        self.assertEqual(flat.final_assessment.attempt_number, 2)
 
     def test_flatten_refuses_flat_diagnostic_and_finished_or_active_assessments(self) -> None:
         # 1. Refuses already-flat course
@@ -400,6 +433,10 @@ class TestQueueBudgetReentryAndDebt(EngineTestBase):
 
 
 class TestRecommendedPaceVsAudioForecast(EngineTestBase):
+    def test_a_small_time_budget_never_gets_more_cards_in_a_later_phase(self) -> None:
+        caps = [recommended_card_pace("full_plan", phase, 15)["daily_cap"] for phase in VALID_LANGUAGE_PHASES]
+        self.assertEqual(caps, [10] * len(caps))
+
     def test_every_goal_phase_and_budget_fits_audio_forecast(self) -> None:
         for goal in VALID_LANGUAGE_GOALS:
             for phase in (None, *VALID_LANGUAGE_PHASES):

@@ -96,7 +96,7 @@ def switch_branch(session: Session, branch: str) -> None:
 
 
 def flatten_branches(session: Session) -> list[str]:
-    """Merge all branches into one flat course without discarding finished or active assessments."""
+    """Merge all branches into one flat course. Skills nobody has placed or checked yet stay unmarked."""
     branch_ids = list(session.branches.keys())
     for sub in session.subskills:
         if sub.branch and sub.branch not in branch_ids:
@@ -119,21 +119,8 @@ def flatten_branches(session: Session) -> list[str]:
         detail = f" ({names})" if names else ""
         raise ValueError(f"Cannot flatten branches with finished branch assessment(s){detail}.")
 
-    now = utc_now_iso()
     for sub in session.subskills:
         sub.branch = None
-        if sub.diagnostic_level is None:
-            sub.diagnostic_level = sub.level
-            if sub.last_checked_turn is None:
-                sub.last_checked_turn = session.turn
-            if sub.last_checked_at is None:
-                sub.last_checked_at = now
-            if sub.last_reviewed_turn is None:
-                sub.last_reviewed_turn = session.turn
-            if sub.last_reviewed_at is None:
-                sub.last_reviewed_at = now
-            if sub.level >= 3 and sub.review_stage == 0:
-                sub.review_stage = 1
 
     max_attempts = max((fa.attempt_number for fa in all_assessments), default=0)
     if max_attempts > session.final_assessment.attempt_number:
@@ -143,7 +130,6 @@ def flatten_branches(session: Session) -> list[str]:
     session.branch_short_names = {}
     session.active_branch = None
     session.completed_branches = []
-    session.branch_assessments = {}
 
     valid_ids = {s.id for s in session.subskills}
     if not session.current_focus or session.current_focus not in valid_ids:

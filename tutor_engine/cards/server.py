@@ -565,6 +565,7 @@ class ReviewerApp:
         turn: int,
         result: str,
         course: Optional[str] = None,
+        overflow: bool = False,
         ignore_collapse: bool = False,
     ) -> dict[str, Any]:
         with self._lock:
@@ -574,7 +575,7 @@ class ReviewerApp:
             self.card_store.save(deck)
             self._last_undo_slug = self._last_undo_card_id = None
             self._last_undo_scene = (clean, scene_id)
-        state = self.get_state(course=course, ignore_collapse=ignore_collapse)
+        state = self.get_state(course=course, overflow=overflow, ignore_collapse=ignore_collapse)
         state["last_action"] = {"scene_id": scene_id, "slug": clean, "result": result}
         if scene["finished_at"]:
             hard = any(r in ("not_caught", "no_answer") for r in scene["results"])
@@ -966,6 +967,7 @@ def _make_handler(app: ReviewerApp):
                                 turn=turn,
                                 result=str(body.get("result") or ""),
                                 course=body.get("course"),
+                                overflow=bool(body.get("overflow", False)),
                                 ignore_collapse=ignore_collapse,
                             )
                         )

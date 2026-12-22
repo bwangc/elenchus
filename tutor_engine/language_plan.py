@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
@@ -11,6 +12,7 @@ from .models import (
     VALID_LANGUAGE_GOALS,
     VALID_LANGUAGE_PHASES,
     Session,
+    Subskill,
     parse_utc_iso,
     utc_now_iso,
 )
@@ -26,7 +28,13 @@ LADDERING_ALERT_MIN_SAMPLES = 20
 LADDERING_ALERT_THRESHOLD = 0.80
 
 SOUND_SUBSKILL_TOKENS = ("tone", "sound", "initial", "pronun", "phonol", "phonet", "prosod", "pitch", "sandhi")
-P3_SUBSKILL_TOKENS = ("listen", "narrative", "story", "immer", "fluen", "convers", "retell", "discourse")
+P3_SUBSKILL_TOKENS = ("listen", "narrative", "story", "stories", "immer", "fluen", "conversation", "retell", "discourse")
+
+
+def _id_has(subskill: Subskill, tokens: tuple[str, ...]) -> bool:
+    """Match the start of each word in the id, so 'history' is not a 'story' skill."""
+    return any(word.startswith(tokens) for word in re.split(r"[-_]", subskill.id.lower()))
+
 
 DEFAULT_TARGET_LANG = "zh-CN"
 TARGET_LANG_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -128,7 +136,7 @@ def recommended_card_pace(goal: str, phase: Optional[str], daily_minutes: int) -
         if mins >= 25:
             return {"daily_cap": 18, "new_cap": 4, "desired_retention": 0.85, "daily_minutes_cap": min(8, srs_min_cap)}
         return {"daily_cap": 10, "new_cap": 3, "desired_retention": 0.85, "daily_minutes_cap": min(8, srs_min_cap)}
-    return {"daily_cap": 12, "new_cap": 2, "desired_retention": 0.85, "daily_minutes_cap": min(6, srs_min_cap)}
+    return {"daily_cap": 12 if mins >= 25 else 10, "new_cap": 2, "desired_retention": 0.85, "daily_minutes_cap": min(6, srs_min_cap)}
 
 
 def find_primary_language_conflict(sessions: list[Session], target_slug: str) -> Optional[Session]:
@@ -417,7 +425,7 @@ def evaluate_phase_gate(
         sound_subs = (
             [s for s in session.subskills if s.branch == branches[0]]
             if branches
-            else [s for s in session.subskills if any(tok in s.id.lower() for tok in SOUND_SUBSKILL_TOKENS)]
+            else [s for s in session.subskills if _id_has(s, SOUND_SUBSKILL_TOKENS)]
             or session.subskills[:1]
         )
         if sound_subs and all(s.level >= 2 for s in sound_subs):
@@ -451,9 +459,9 @@ def evaluate_phase_gate(
         if len(branches) >= 2:
             core_subs = [s for s in session.subskills if s.branch == branches[1]]
         else:
-            non_sound = [s for s in session.subskills if not any(tok in s.id.lower() for tok in SOUND_SUBSKILL_TOKENS)]
+            non_sound = [s for s in session.subskills if not _id_has(s, SOUND_SUBSKILL_TOKENS)]
             core_subs = (
-                [s for s in non_sound if "repair" in s.id.lower() or not any(tok in s.id.lower() for tok in P3_SUBSKILL_TOKENS)]
+                [s for s in non_sound if "repair" in s.id.lower() or not _id_has(s, P3_SUBSKILL_TOKENS)]
                 or non_sound
                 or session.subskills
             )
