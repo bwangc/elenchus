@@ -925,7 +925,7 @@ class TestQueueGuards(LanguageDeckCase):
         self.assertTrue(q["reentry_mode"])
         self.assertEqual({c.fsrs_state for c in q["cards"]}, {"review"})
         self.assertEqual(len(q["cards"]), 12)
-        self.assertEqual(len(self.queue(include_overflow=True)["cards"]), 19)
+        self.assertEqual(len(self.queue(include_overflow=True)["cards"]), 16)
         self.assertEqual(self.drain(), 12)
 
     def test_collapse_guard_ignores_tone_pairs(self) -> None:

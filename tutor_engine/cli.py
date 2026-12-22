@@ -601,10 +601,24 @@ def _cmd_focus(args: argparse.Namespace, store: SessionStore) -> int:
 
 
 def _cmd_branch(args: argparse.Namespace, store: SessionStore) -> int:
+    if args.flatten and args.branch is not None:
+        raise ValueError("Pass either a branch id or --flatten, not both.")
+    if not args.flatten and args.branch is None:
+        raise ValueError("Specify a branch id to switch to, or pass --flatten.")
     session = store.load(args.slug)
-    switch_branch(session, args.branch)
-    store.save(session)
-    print(f"Switched active branch to '{args.branch}' ({session.branches[args.branch]}), phase={session.phase}.")
+    if args.flatten:
+        from .curriculum import flatten_branches
+
+        merged = flatten_branches(session)
+        store.save(session)
+        print(
+            f"Flattened {len(merged)} branch(es) ({', '.join(merged)}) into a flat course "
+            f"({len(session.subskills)} subskills)."
+        )
+    else:
+        switch_branch(session, args.branch)
+        store.save(session)
+        print(f"Switched active branch to '{args.branch}' ({session.branches[args.branch]}), phase={session.phase}.")
     print(render_skill_map(session))
     print("")
     _print_next_action(session, state_dir=store.state_dir)
@@ -1246,9 +1260,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("subskill")
     sp.set_defaults(func=_cmd_focus)
 
-    sp = sub.add_parser("branch", help="Switch active branch in a 2-level topic tree")
+    sp = sub.add_parser("branch", help="Switch active branch or flatten a branched course")
     sp.add_argument("slug")
-    sp.add_argument("branch")
+    sp.add_argument("branch", nargs="?", default=None)
+    sp.add_argument("--flatten", action="store_true", help="Merge all branches into one flat course")
     sp.set_defaults(func=_cmd_branch)
 
     sp = sub.add_parser("subskill", help="Add or remove subskills mid-session")

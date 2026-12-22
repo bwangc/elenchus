@@ -56,6 +56,10 @@ def _entry_day(entry: dict[str, Any]) -> str:
     return study_day_key(ts) if ts is not None else ""
 
 
+def _counts_toward_budget(entry: dict[str, Any]) -> bool:
+    return entry.get("fsrs_state_before") not in ("learning", "relearning")
+
+
 def intraday_stuck_cards(deck: CardDeck, reviews: list[dict[str, Any]], today_key: str) -> list[Card]:
     """Return ungraduated cards failed often enough today to be paused until tomorrow."""
     fails = Counter(
@@ -320,7 +324,7 @@ def build_daily_queue(
             has_debt = any(_is_overdue_debt(c, now_dt, today_key) for c in available)
             new_today = sum(e.get("fsrs_state_before") == "new" for e in todays)
             course_budgets[slug] = (
-                max(0, deck.daily_cap - len(todays)),
+                max(0, deck.daily_cap - sum(_counts_toward_budget(e) for e in todays)),
                 0 if has_debt else max(0, deck.new_cap - new_today),
             )
         if not (select_all and slug in excluded):
@@ -330,6 +334,7 @@ def build_daily_queue(
     daily_cap = DEFAULT_DAILY_CAP if daily_cap is None else daily_cap
     new_cap = DEFAULT_NEW_CAP if new_cap is None else new_cap
     completed_today = len(today_reviews)
+    spent_today = sum(_counts_toward_budget(e) for e in today_reviews)
     completed_new_today = sum(e.get("fsrs_state_before") == "new" for e in today_reviews)
     has_non_new_due = any(c.fsrs_state != "new" and is_card_eligible_now(c, now_dt, today_key) for c in candidates)
     has_non_new_done_today = completed_today > completed_new_today
@@ -337,9 +342,10 @@ def build_daily_queue(
     if reentry_mode:
         daily_cap = min(daily_cap, REENTRY_DAILY_CAP)
         new_cap = 0
-    remaining_total = max(0, daily_cap - completed_today)
+        candidates = [c for c in candidates if c.fsrs_state != "new"]
+    remaining_total = max(0, daily_cap - spent_today)
     remaining_new = max(0, new_cap - completed_new_today)
-    if any(_is_overdue_debt(c, now_dt, today_key) for c in candidates):
+    if not select_all and any(_is_overdue_debt(c, now_dt, today_key) for c in candidates):
         remaining_new = 0
 
     def select(due: list[Card]) -> list[Card]:
@@ -350,6 +356,9 @@ def build_daily_queue(
         left = {None: (remaining_total, remaining_new), **course_budgets}
         picked: list[Card] = []
         for card in ordered:
+            if card.fsrs_state in ("learning", "relearning"):
+                picked.append(card)
+                continue
             is_new = card.fsrs_state == "new"
             keys = [k for k in (None, card.slug) if k in left]
             if all(left[k][0] > 0 and (left[k][1] > 0 or not is_new) for k in keys):

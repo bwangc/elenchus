@@ -95,6 +95,62 @@ def switch_branch(session: Session, branch: str) -> None:
         session.phase = "diagnostic"
 
 
+def flatten_branches(session: Session) -> list[str]:
+    """Merge all branches into one flat course without discarding finished or active assessments."""
+    branch_ids = list(session.branches.keys())
+    for sub in session.subskills:
+        if sub.branch and sub.branch not in branch_ids:
+            branch_ids.append(sub.branch)
+    if not branch_ids and session.active_branch is None:
+        raise ValueError(f"Course '{session.slug}' has no branches to flatten.")
+    if session.phase == "diagnostic":
+        raise ValueError("Cannot flatten branches while mid-diagnostic. Complete placement with 'place' first.")
+
+    all_assessments = [session.final_assessment, *session.branch_assessments.values()]
+    if session.phase == "final_assessment" or any(fa.active for fa in all_assessments):
+        raise ValueError("Cannot flatten branches during an active final assessment.")
+
+    finished_branches = list(session.completed_branches)
+    for bid, fa in session.branch_assessments.items():
+        if fa.integrative_passed and bid not in finished_branches:
+            finished_branches.append(bid)
+    if session.phase == "completed" or session.final_assessment.integrative_passed or finished_branches:
+        names = ", ".join(finished_branches or ([session.active_branch] if session.active_branch else []))
+        detail = f" ({names})" if names else ""
+        raise ValueError(f"Cannot flatten branches with finished branch assessment(s){detail}.")
+
+    now = utc_now_iso()
+    for sub in session.subskills:
+        sub.branch = None
+        if sub.diagnostic_level is None:
+            sub.diagnostic_level = sub.level
+            if sub.last_checked_turn is None:
+                sub.last_checked_turn = session.turn
+            if sub.last_checked_at is None:
+                sub.last_checked_at = now
+            if sub.last_reviewed_turn is None:
+                sub.last_reviewed_turn = session.turn
+            if sub.last_reviewed_at is None:
+                sub.last_reviewed_at = now
+            if sub.level >= 3 and sub.review_stage == 0:
+                sub.review_stage = 1
+
+    max_attempts = max((fa.attempt_number for fa in all_assessments), default=0)
+    if max_attempts > session.final_assessment.attempt_number:
+        session.final_assessment.attempt_number = max_attempts
+
+    session.branches = {}
+    session.branch_short_names = {}
+    session.active_branch = None
+    session.completed_branches = []
+    session.branch_assessments = {}
+
+    valid_ids = {s.id for s in session.subskills}
+    if not session.current_focus or session.current_focus not in valid_ids:
+        session.current_focus = select_default_focus(session)
+    return branch_ids
+
+
 def add_subskill(
     session: Session,
     subskill_id: str,

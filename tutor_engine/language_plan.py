@@ -25,7 +25,8 @@ MAX_OUTPUT_ERRORS_PER_LOG = 3
 LADDERING_ALERT_MIN_SAMPLES = 20
 LADDERING_ALERT_THRESHOLD = 0.80
 
-SOUND_SUBSKILL_TOKENS = ("tone", "sound", "initial", "pronun")
+SOUND_SUBSKILL_TOKENS = ("tone", "sound", "initial", "pronun", "phonol", "phonet", "prosod", "pitch", "sandhi")
+P3_SUBSKILL_TOKENS = ("listen", "narrative", "story", "immer", "fluen", "convers", "retell", "discourse")
 
 DEFAULT_TARGET_LANG = "zh-CN"
 TARGET_LANG_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -92,22 +93,34 @@ def recommended_card_pace(goal: str, phase: Optional[str], daily_minutes: int) -
     if goal == "maintain":
         return {"daily_cap": 10, "new_cap": 2, "desired_retention": 0.90, "daily_minutes_cap": min(5, srs_min_cap)}
     if goal == "tutor":
-        return {"daily_cap": 20, "new_cap": 5, "desired_retention": 0.90, "daily_minutes_cap": srs_min_cap}
+        if mins >= 50:
+            return {"daily_cap": 20, "new_cap": 5, "desired_retention": 0.90, "daily_minutes_cap": srs_min_cap}
+        if mins >= 25:
+            return {"daily_cap": 20, "new_cap": 4, "desired_retention": 0.90, "daily_minutes_cap": srs_min_cap}
+        return {"daily_cap": 10, "new_cap": 2, "desired_retention": 0.90, "daily_minutes_cap": srs_min_cap}
     if goal == "deadline":
-        return {"daily_cap": 20, "new_cap": 6, "desired_retention": 0.88, "daily_minutes_cap": srs_min_cap}
+        if mins >= 50:
+            return {"daily_cap": 25, "new_cap": 6, "desired_retention": 0.88, "daily_minutes_cap": srs_min_cap}
+        if mins >= 25:
+            return {"daily_cap": 20, "new_cap": 4, "desired_retention": 0.88, "daily_minutes_cap": srs_min_cap}
+        return {"daily_cap": 10, "new_cap": 2, "desired_retention": 0.88, "daily_minutes_cap": srs_min_cap}
 
     # full_plan scales by phase and daily budget while keeping SRS <= 25% of study time
     eff_phase = phase or "P1"
     if eff_phase == "P1":
-        return {"daily_cap": 15, "new_cap": 3, "desired_retention": 0.90, "daily_minutes_cap": min(6, srs_min_cap)}
+        if mins >= 25:
+            return {"daily_cap": 15, "new_cap": 3, "desired_retention": 0.90, "daily_minutes_cap": min(6, srs_min_cap)}
+        return {"daily_cap": 10, "new_cap": 2, "desired_retention": 0.90, "daily_minutes_cap": min(6, srs_min_cap)}
     if eff_phase == "P2":
         if mins >= 50:
             return {"daily_cap": 30, "new_cap": 10, "desired_retention": 0.85, "daily_minutes_cap": srs_min_cap}
         if mins >= 25:
-            return {"daily_cap": 20, "new_cap": 5, "desired_retention": 0.88, "daily_minutes_cap": srs_min_cap}
-        return {"daily_cap": 12, "new_cap": 3, "desired_retention": 0.90, "daily_minutes_cap": srs_min_cap}
+            return {"daily_cap": 20, "new_cap": 4, "desired_retention": 0.88, "daily_minutes_cap": srs_min_cap}
+        return {"daily_cap": 10, "new_cap": 2, "desired_retention": 0.90, "daily_minutes_cap": srs_min_cap}
     if eff_phase == "P3":
-        return {"daily_cap": 18, "new_cap": 4, "desired_retention": 0.85, "daily_minutes_cap": min(8, srs_min_cap)}
+        if mins >= 25:
+            return {"daily_cap": 18, "new_cap": 4, "desired_retention": 0.85, "daily_minutes_cap": min(8, srs_min_cap)}
+        return {"daily_cap": 10, "new_cap": 3, "desired_retention": 0.85, "daily_minutes_cap": min(8, srs_min_cap)}
     return {"daily_cap": 12, "new_cap": 2, "desired_retention": 0.85, "daily_minutes_cap": min(6, srs_min_cap)}
 
 
@@ -397,7 +410,8 @@ def evaluate_phase_gate(
         sound_subs = (
             [s for s in session.subskills if s.branch == branches[0]]
             if branches
-            else session.subskills[:1]
+            else [s for s in session.subskills if any(tok in s.id.lower() for tok in SOUND_SUBSKILL_TOKENS)]
+            or session.subskills[:1]
         )
         if sound_subs and all(s.level >= 2 for s in sound_subs):
             met.append(f"Sound subskills >= L2 ({', '.join(f'{s.id}={s.level}' for s in sound_subs)})")
@@ -427,12 +441,15 @@ def evaluate_phase_gate(
         }
 
     if phase == "P2":
-        core_subs = (
-            [s for s in session.subskills if s.branch == branches[1]]
-            if len(branches) >= 2
-            else [s for s in session.subskills if not any(tok in s.id.lower() for tok in SOUND_SUBSKILL_TOKENS)]
-            or session.subskills
-        )
+        if len(branches) >= 2:
+            core_subs = [s for s in session.subskills if s.branch == branches[1]]
+        else:
+            non_sound = [s for s in session.subskills if not any(tok in s.id.lower() for tok in SOUND_SUBSKILL_TOKENS)]
+            core_subs = (
+                [s for s in non_sound if not any(tok in s.id.lower() for tok in P3_SUBSKILL_TOKENS)]
+                or non_sound
+                or session.subskills
+            )
         if core_subs and all(s.level >= 3 for s in core_subs):
             met.append(f"Core grammar/frame subskills >= L3 ({len(core_subs)}/{len(core_subs)})")
         else:

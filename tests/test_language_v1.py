@@ -584,14 +584,13 @@ class TestLanguageSystemV1(unittest.TestCase):
         self.assertEqual(len(queue(day(1))["cards"]), 3)
         self.assertFalse(wave2 & {c["id"] for c in json.loads(self._ok("cards", "list", slug, "--due", "--json"))})
 
-        # Two misses pause c-001 for the day, and the 5-review cap holds c-003's retry across reloads
+        # Two misses pause c-001 for the day, and c-003's retry finishes even though the 5-review cap is spent
         served = study(1, {"c-001": [1] * 10, "c-002": [2], "c-003": [2]})
-        self.assertEqual((len(served), served.count("c-001"), set(served)), (5, 2, {"c-001", "c-002", "c-003"}))
+        self.assertEqual((len(served), served.count("c-001"), set(served)), (6, 2, {"c-001", "c-002", "c-003"}))
         q = queue(day(1, 60))
-        self.assertEqual((q["cards"], q["completed_today"], q["completed_new_today"]), ([], 5, 3))
+        self.assertEqual((q["cards"], q["completed_today"], q["completed_new_today"]), ([], 6, 3))
         self.assertEqual(q["intraday_stuck_ids"], ["c-001"])
-        self.assertEqual(cstore.load(slug).get_card("c-003").fsrs_state, "learning")
-        self.assertIn("c-003", {c.id for c in queue(day(1, 60), include_overflow=True)["cards"]})
+        self.assertEqual(cstore.load(slug).get_card("c-003").fsrs_state, "review")
 
         # Day 2: the paused card is back; the learner clears only that and skips the due c-002
         q = queue(day(2))
@@ -599,11 +598,13 @@ class TestLanguageSystemV1(unittest.TestCase):
         self.assertIn("c-001", {c.id for c in q["cards"]})
         rate("c-001", 3, day(2))
 
-        # Day 3: c-002 is a full day overdue, so new cards stay frozen until that debt is paid
+        # Day 3: c-002 and c-003 are a full day overdue, so new cards stay frozen until that debt is paid
         q = queue(day(3, 30))
         self.assertIn("c-002", {c.id for c in q["cards"]})
         self.assertNotIn("new", {c.fsrs_state for c in q["cards"]})
         rate("c-002", 3, day(3, 30))
+        self.assertNotIn("new", {c.fsrs_state for c in queue(day(3, 30))["cards"]})
+        rate("c-003", 3, day(3, 30))
         self.assertIn("new", {c.fsrs_state for c in queue(day(3, 31))["cards"]})
         study(3, start=32)
         self.assertLessEqual(queue(day(3, 90))["completed_today"], 5)
