@@ -10,7 +10,7 @@ from tutor_engine.advisor import next_action
 from tutor_engine.cards.fsrs import RATING_AGAIN, RATING_GOOD
 from tutor_engine.cards.server import serialize_front_card
 from tutor_engine.cards.signals import course_card_signals
-from tutor_engine.cards.store import CardStore, lint_mandarin_line, mint_phrase, review_card
+from tutor_engine.cards.store import CardStore, edit_card, lint_mandarin_line, mint_phrase, review_card
 from tutor_engine.models import Session, Subskill
 
 NOW = datetime(2026, 12, 20, 20, tzinfo=timezone.utc)
@@ -31,6 +31,15 @@ class TestMandarinLine(unittest.TestCase):
             ("不，去吧。", "bù, qù ba."),
             ("看一看", "kàn yi kàn"),
             ("一会儿见", "yíhuìr jiàn"),
+            ("下午一点见。", "xiàwǔ yī diǎn jiàn."),
+            ("我妹妹上一年级。", "wǒ mèimei shàng yī niánjí."),
+            ("礼拜一下午我有课。", "lǐbàiyī xiàwǔ wǒ yǒu kè."),
+            ("万一下雨怎么办？", "wànyī xiàyǔ zěnme bàn?"),
+            ("要不现在走吧。", "yàobù xiànzài zǒu ba."),
+            ("你认识不认识他？", "nǐ rènshi bù rènshi tā?"),
+            ("王一下午来。", "Wáng Yī xiàwǔ lái."),
+            ("我有5G手机。", "wǒ yǒu 5G shǒujī."),
+            ("儿子不在。", "érzi bú zài."),
         ):
             self.assertEqual(lint_mandarin_line(text, reading), [], text)
 
@@ -40,11 +49,15 @@ class TestMandarinLine(unittest.TestCase):
             ("我想买一杯茶。", "wǒ xiǎng mǎi yī bēi chá.", "yì"),
             ("一个人", "yī gè rén", "yí"),
             ("一样", "yì yàng", "yí"),
+            ("我不去那儿。", "wǒ bù qù nàr.", "bú"),
+            ("这不太OK。", "zhè bù tài OK.", "bú"),
+            ("不去", "Bù qù", "bú"),
         ):
             self.assertIn(said, " ".join(lint_mandarin_line(text, reading)), text)
 
     def test_needs_characters_and_written_out_numbers(self) -> None:
         self.assertIn("Chinese characters", lint_mandarin_line("wǒ bú qù", "wǒ bú qù")[0])
+        self.assertIn("pinyin", lint_mandarin_line("你喝茶吗？", "你喝茶吗？")[0])
         self.assertIn("digits", lint_mandarin_line("我要3个", "wǒ yào sān ge")[0])
 
 
@@ -101,7 +114,23 @@ class TestTutorView(unittest.TestCase):
             self.review(listen, RATING_GOOD, day)
         self.assertEqual(len(self.signals(day=10)["known_chunks"]), 1)
         self.review(speak, RATING_AGAIN, 10)
+        self.review(speak, RATING_GOOD, 10)  # the same-day retry does not prove it
         self.assertEqual(self.signals(day=11)["known_chunks"], [])
+        self.review(speak, RATING_GOOD, 13)
+        self.assertEqual(len(self.signals(day=13)["known_chunks"]), 1)
+
+    def test_misses_before_an_edit_are_forgotten(self) -> None:
+        self.store.save(self.deck)
+        _, speak = self.mint()
+        self.review(speak, RATING_AGAIN)
+        edit_card(self.deck, speak.id, front="I am not going.", reason="unclear", now=NOW + timedelta(hours=1))
+        self.store.save(self.deck)
+        self.assertEqual(self.signals(day=1)["recent_misses"], [])
+
+    def test_other_languages_skip_the_mandarin_check(self) -> None:
+        deck = self.store.load("ko", create_if_missing=True)
+        deck.script_policy = "spoken_first"
+        self.assertTrue(mint_phrase(deck, text="안녕하세요", reading="annyeonghaseyo", meaning="hello", lang="ko-KR"))
 
     def test_listen_cards_are_named_for_the_tutor(self) -> None:
         self.mint()

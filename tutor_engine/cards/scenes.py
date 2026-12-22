@@ -14,7 +14,7 @@ from typing import Any, Optional
 
 from .fsrs import study_day_key
 from .models import CardDeck
-from .store import _NON_LATIN_SCRIPT_RE, enforce_spoken_line, spoken_text
+from .store import _NON_LATIN_SCRIPT_RE, enforce_spoken_line, pair_words, spoken_text
 from ..language_plan import resolve_course_lang
 from ..models import parse_utc_iso
 
@@ -38,19 +38,36 @@ def _tokens(text: str, lang: str) -> list[str]:
     """Characters for scripts written without spaces, words otherwise, in order and without repeats."""
     norm = unicodedata.normalize("NFC", text).casefold()
     if lang.lower().split("-")[0] in _UNSPACED_LANGS:
-        found = [ch for ch in norm if ch.isalpha()]
+        found = [tok for tok in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*|.", norm) if tok[0].isalpha()]
     else:
         found = _WORD_RE.findall(norm)
     return list(dict.fromkeys(found))
 
 
-def met_tokens(deck: CardDeck, lang: str) -> set[str]:
-    """Every word or character on a card the learner has reviewed, a mature import, or a finished scene."""
+def _played_turns(deck: CardDeck) -> list[dict[str, Any]]:
+    """Turns the learner answered after actually hearing them."""
+    return [t for s in deck.scenes for t, result in zip(s["turns"], s["results"]) if result != "no_sound"]
+
+
+def _unmet_words(deck: CardDeck, lines: list[dict[str, str]], lang: str, taught: str) -> list[str]:
+    """Words in these lines that no reviewed card, mature import, or played conversation contains."""
     texts = [spoken_text(c.audio) or c.back for c in deck.cards if c.reps > 0]
     texts += [str(seed.get("text") or "") for seed in deck.known_seeds]
-    for scene in deck.scenes:
-        texts += [scene["turns"][i][side]["text"] for i in range(len(scene["results"])) for side in ("them", "reply")]
-    return {tok for text in texts for tok in _tokens(text, lang)}
+    texts += [turn[side]["text"] for turn in _played_turns(deck) for side in ("them", "reply")] + [taught]
+    if not lang.lower().startswith("zh"):
+        met = {tok for text in texts for tok in _tokens(text, lang)}
+        return [tok for tok in _tokens("\n".join(line["text"] for line in lines), lang) if tok not in met]
+    # Knowing 马 and 上 does not mean knowing 马上, so look for the whole word the pinyin spells.
+    met_text = "\n".join(texts).casefold()
+    words: list[str] = []
+    for line in lines:
+        paired = pair_words(line["text"], line["reading"])
+        if None in paired:
+            words += _tokens(line["text"], lang)
+        else:
+            words += [word for clause in paired for word, *_ in clause]
+            words += [tok for tok in _tokens(line["text"], lang) if tok.isascii()]
+    return [word for word in dict.fromkeys(words) if word.casefold() not in met_text]
 
 
 def is_finished(scene: dict[str, Any]) -> bool:
@@ -70,7 +87,7 @@ def _clean_line(raw: Any, *, where: str, deck: CardDeck) -> dict[str, str]:
     if deck.script_policy == "spoken_first":
         if _NON_LATIN_SCRIPT_RE.search(line["reading"] or line["text"]):
             raise ValueError(f"{where} needs a romanized reading in a spoken-first course.")
-        enforce_spoken_line(deck, line["text"], line["reading"], where=where)
+        enforce_spoken_line(resolve_course_lang(None, deck), line["text"], line["reading"], where=where)
     return line
 
 
@@ -110,17 +127,16 @@ def add_scene(
         )
 
     lang = resolve_course_lang(None, deck)
-    kept = [s for s in deck.scenes if s is not waiting]
+    kept = [s for s in deck.scenes if s is not waiting or s["results"]]
     heard = {_line_key(spoken_text(c.audio)) for c in deck.cards}
-    heard |= {_line_key(t["them"]["text"]) for s in kept for t in s["turns"]}
+    heard |= {_line_key(turn["them"]["text"]) for turn in _played_turns(deck)}
     for n, turn in enumerate(lines, 1):
         key = _line_key(turn["them"]["text"])
         if key in heard:
             raise ValueError(f"Turn {n}: the learner has already heard \"{turn['them']['text']}\". Ask it another way.")
         heard.add(key)
 
-    met = met_tokens(deck, lang) | set(_tokens(taught, lang))
-    new = [t for t in _tokens(" ".join(t[side]["text"] for t in lines for side in ("them", "reply")), lang) if t not in met]
+    new = _unmet_words(deck, [turn[side] for turn in lines for side in ("them", "reply")], lang, taught)
     if len(new) > MAX_NEW_TOKENS:
         raise ValueError(
             f"Too much unmet language ({len(new)}, limit {MAX_NEW_TOKENS}): {' '.join(new)}. "
@@ -138,6 +154,9 @@ def add_scene(
         "results": [],
         "finished_at": None,
     }
+    if waiting is not None and waiting["results"]:  # keep what the learner already answered
+        waiting["turns"] = waiting["turns"][: len(waiting["results"])]
+        waiting["finished_at"] = scene["created_at"]
     deck.scenes = [*kept, scene]
     return scene
 
@@ -164,26 +183,32 @@ def answer_scene_turn(
     return scene
 
 
+def undo_scene_turn(deck: CardDeck, scene_id: str) -> None:
+    """Reopen the last answered turn."""
+    scene = next((s for s in deck.scenes if s["id"] == scene_id), None)
+    if scene is None or not scene["results"]:
+        raise ValueError("Nothing to undo.")
+    scene["results"].pop()
+    scene["finished_at"] = None
+
+
 def scene_signals(deck: CardDeck, *, known_count: int, now: datetime) -> dict[str, Any]:
     """What the tutor should know: the last conversation's misses, and whether to write a new one."""
-    finished = [s for s in deck.scenes if is_finished(s)]
+    finished = [s for s in deck.scenes if is_finished(s) and set(s["results"]) != {"no_sound"}]
     last = finished[-1] if finished else None
     last_day = parse_utc_iso(last["finished_at"]) if last else None
     played_today = last_day is not None and study_day_key(last_day) == study_day_key(now)
-    waiting = waiting_scene(deck)
     summary = None
     if last:
         summary = {
-            "id": last["id"],
             "situation": last["situation"],
             "ok": last["results"].count("ok"),
             "total": len(last["turns"]) - last["results"].count("no_sound"),
             "not_caught": [t["them"]["text"] for t, r in zip(last["turns"], last["results"]) if r == "not_caught"],
-            "no_answer": [t["reply"]["text"] for t, r in zip(last["turns"], last["results"]) if r == "no_answer"],
+            "no_answer": [t["them"]["text"] for t, r in zip(last["turns"], last["results"]) if r == "no_answer"],
         }
     return {
-        "waiting": waiting["id"] if waiting else None,
         "last": summary,
-        "due": waiting is None and not played_today and known_count >= MIN_KNOWN_FOR_SCENE,
+        "due": waiting_scene(deck) is None and not played_today and known_count >= MIN_KNOWN_FOR_SCENE,
     }
 

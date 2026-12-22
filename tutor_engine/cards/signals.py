@@ -83,23 +83,27 @@ def _last_content_edit(card: Card) -> Optional[datetime]:
 
 def _known_chunks(deck: CardDeck, reviews: list[dict[str, Any]]) -> list[str]:
     """Inventory of cards recalled on 2+ study days (most stable first), then mature imported seeds."""
-    last_rating = {e.get("card_id"): e["rating"] for e in reviews}
+    failed_last: dict[Any, tuple[str, bool]] = {}  # a same-day retry does not undo a miss
     edited_at = {c.id: at for c in deck.active_cards() if (at := _last_content_edit(c)) is not None}
     pass_days: dict[Any, set[str]] = {}
     for e in reviews:
         ts = parse_utc_iso(e.get("ts"))
+        if ts is not None:
+            day, failed = failed_last.get(e.get("card_id"), ("", False))
+            today = study_day_key(ts)
+            failed_last[e.get("card_id")] = (today, e["rating"] == RATING_AGAIN or (failed and day == today))
         edit = edited_at.get(e.get("card_id"))
         if e["rating"] > RATING_AGAIN and ts is not None and (edit is None or ts >= edit):
             pass_days.setdefault(e.get("card_id"), set()).add(study_day_key(ts))
 
     def last_review_failed(card: Card) -> bool:
-        if card.id in last_rating:
-            return last_rating[card.id] == RATING_AGAIN
+        if card.id in failed_last:
+            return failed_last[card.id][1]
         last_mistake = card.recent_mistakes[-1] if card.recent_mistakes else {}
         return last_mistake.get("rating") == RATING_AGAIN and last_mistake.get("at") == card.last_review_at
 
     def recalled_across_days(card: Card) -> bool:
-        if card.id in last_rating:
+        if card.id in failed_last:
             return len(pass_days.get(card.id, ())) >= MIN_KNOWN_PASS_DAYS
         return card.id not in edited_at and card.reps >= 2 and card.stability >= 3.0  # migrated snapshot without a revlog
 
@@ -130,25 +134,32 @@ def _known_chunks(deck: CardDeck, reviews: list[dict[str, Any]]) -> list[str]:
 
 
 def _recent_misses(deck: CardDeck, reviews: list[dict[str, Any]], today_key: str) -> list[dict[str, Any]]:
-    """Cards missed in the last few study days, most-missed first, including ones recovered since."""
+    """Cards missed in the last few study days, most-missed first, including ones recovered since.
+
+    Misses from before a card's content was edited say nothing about the card as it is now.
+    """
+    by_id = {c.id: c for c in deck.active_cards()}
+    edited_at = {cid: at for cid, c in by_id.items() if (at := _last_content_edit(c)) is not None}
     since = (date.fromisoformat(today_key) - timedelta(days=RECENT_MISS_DAYS - 1)).isoformat()
     misses = Counter(
         e.get("card_id")
         for e in reviews
-        if e["rating"] == RATING_AGAIN and (ts := parse_utc_iso(e.get("ts"))) and study_day_key(ts) >= since
+        if e["rating"] == RATING_AGAIN
+        and (ts := parse_utc_iso(e.get("ts")))
+        and study_day_key(ts) >= since
+        and ts >= edited_at.get(e.get("card_id"), ts)
     )
-    by_id = {c.id: c for c in deck.active_cards()}
     return [{**card_summary(by_id[cid]), "misses": n} for cid, n in misses.most_common() if cid in by_id]
 
 
 def _skill_pass_rates(deck: CardDeck, reviews: list[dict[str, Any]], now: datetime) -> dict[str, float]:
     """First-try pass rate per day over 14 days for hearing and for speaking, once both have enough reviews."""
     kind_of = {c.id: c.kind for c in deck.cards}
-    cutoff = now - timedelta(days=14)
+    since = study_day_key(now - timedelta(days=14))
     first: dict[tuple[Any, str], bool] = {}
     for e in reviews:
         ts = parse_utc_iso(e.get("ts"))
-        if ts is not None and ts >= cutoff and e.get("source") != "chat_credit":
+        if ts is not None and study_day_key(ts) >= since and e.get("source") != "chat_credit":
             first.setdefault((e.get("card_id"), study_day_key(ts)), e["rating"] > RATING_AGAIN)
     rates: dict[str, float] = {}
     for skill, kind in (("listen", "audio_listen"), ("speak", "audio_produce")):
@@ -198,7 +209,7 @@ def course_card_signals(
     now_dt = now or datetime.now(timezone.utc)
     today_key = study_day_key(now_dt)
     active = deck.active_cards()
-    if not active and not deck.known_seeds and deck.last_speak_turn is None:
+    if not active and not deck.known_seeds and not deck.scenes and deck.last_speak_turn is None:
         return None
 
     sub_by_id = {s.id: s for s in session.subskills}

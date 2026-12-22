@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tutor_engine.cards.fsrs import RATING_GOOD
-from tutor_engine.cards.scenes import add_scene, answer_scene_turn, scene_signals, waiting_scene
+from tutor_engine.cards.scenes import _tokens, add_scene, answer_scene_turn, scene_signals, waiting_scene
 from tutor_engine.cards.server import ReviewerApp
 from tutor_engine.cards.store import CardStore, mint_phrase, review_card
 from tutor_engine.cli import main
@@ -66,7 +66,7 @@ class TestScenes(unittest.TestCase):
 
     def test_rejects_unmet_words_until_they_are_taught(self) -> None:
         hot = [TEA[0], {"them": line("热的还是冰的？", "rè de háishi bīng de?", "Hot or iced?"), "reply": line("热的。", "rè de.", "Hot.")}]
-        with self.assertRaisesRegex(ValueError, "热 的 还 是 冰"):
+        with self.assertRaisesRegex(ValueError, "热 的 还是 冰"):
             self.add(hot)
         self.assertEqual(self.deck.scenes, [])
         self.assertEqual(self.add(hot, taught="热的 还是 冰的")["new_words"], ["你", "吗"])
@@ -101,7 +101,7 @@ class TestScenes(unittest.TestCase):
             answer_scene_turn(self.deck, "s-001", 0, "ok", now=NOW)
         answer_scene_turn(self.deck, "s-001", 1, "no_answer", now=NOW)
         sig = scene_signals(self.deck, known_count=5, now=NOW)
-        self.assertEqual((sig["last"]["not_caught"], sig["last"]["no_answer"]), (["你想喝茶吗？"], ["我买一杯。"]))
+        self.assertEqual((sig["last"]["not_caught"], sig["last"]["no_answer"]), (["你想喝茶吗？"], ["你买一杯吗？"]))
         self.assertFalse(sig["due"])
         self.assertTrue(scene_signals(self.deck, known_count=5, now=NOW + timedelta(days=1))["due"])
 
@@ -111,6 +111,53 @@ class TestScenes(unittest.TestCase):
         answer_scene_turn(self.deck, "s-001", 1, "ok", now=NOW)
         last = scene_signals(self.deck, known_count=5, now=NOW)["last"]
         self.assertEqual((last["ok"], last["total"], last["not_caught"]), (1, 1, []))
+
+    def test_a_conversation_nobody_heard_can_be_queued_again(self) -> None:
+        self.add()
+        for turn in (0, 1):
+            answer_scene_turn(self.deck, "s-001", turn, "no_sound", now=NOW)
+        sig = scene_signals(self.deck, known_count=5, now=NOW)
+        self.assertEqual((sig["last"], sig["due"]), (None, True))
+        self.assertEqual(self.add()["new_words"], ["你", "吗"])
+
+    def test_knowing_the_characters_is_not_knowing_the_word(self) -> None:
+        for text, reading in (("马", "mǎ"), ("上", "shàng"), ("东", "dōng"), ("西", "xī"), ("小", "xiǎo"), ("心", "xīn"), ("你去吗", "nǐ qù ma")):
+            card = mint_phrase(self.deck, text=text, reading=reading, meaning="x", kinds=["listen"], enforce_limits=False, now=NOW)[0]
+            review_card(self.deck, card.id, rating=RATING_GOOD, now=NOW)
+        turns = [
+            {"them": line("你马上去吗？", "nǐ mǎshàng qù ma?", "Going now?"), "reply": line("小心！", "xiǎoxīn!", "Careful!")},
+            {"them": line("买东西吗？", "mǎi dōngxi ma?", "Shopping?"), "reply": line("不买。", "bù mǎi.", "No.")},
+        ]
+        with self.assertRaisesRegex(ValueError, "马上 小心 东西"):
+            self.add(turns)
+
+    def test_loanwords_count_once(self) -> None:
+        self.assertEqual(_tokens("这里有Wi-Fi吗？OK", "zh-CN"), ["这", "里", "有", "wi-fi", "吗", "ok"])
+
+    def test_replacing_a_started_conversation_keeps_its_answers(self) -> None:
+        self.add()
+        answer_scene_turn(self.deck, "s-001", 0, "not_caught", now=NOW)
+        fresh = [{"them": line("你喝不喝茶？", "nǐ hē bu hē chá?", "Tea or not?"), "reply": line("喝。", "hē.", "Yes.")}, TEA[1]]
+        self.add(fresh, replace=True)
+        self.assertEqual([(s["id"], s["results"], len(s["turns"])) for s in self.deck.scenes], [("s-001", ["not_caught"], 1), ("s-002", [], 2)])
+        self.assertEqual(scene_signals(self.deck, known_count=5, now=NOW)["last"]["not_caught"], ["你想喝茶吗？"])
+
+    def test_undo_reopens_the_last_turn_and_never_a_card(self) -> None:
+        self.add()
+        self.store.save(self.deck)
+        app = ReviewerApp(self.dir, default_course="zh")
+        self.addCleanup(app.close)
+        app._last_undo_slug, app._last_undo_card_id = "zh", self.deck.cards[0].id
+        reps = [c.reps for c in self.deck.cards]
+        with patch("tutor_engine.cards.server.datetime") as clock:
+            clock.now.return_value = NOW
+            app.answer_scene("zh", "s-001", turn=0, result="ok")
+            app.answer_scene("zh", "s-001", turn=1, result="not_caught")
+            state = app.undo()
+            self.assertEqual((state["scene"]["turn"], state["queue"]["can_undo"]), (1, False))
+            with self.assertRaisesRegex(ValueError, "Nothing to undo"):
+                app.undo()
+        self.assertEqual([c.reps for c in self.store.load("zh").cards], reps)
 
     def test_reviewer_plays_it_after_cards_without_leaking_the_line(self) -> None:
         self.add()

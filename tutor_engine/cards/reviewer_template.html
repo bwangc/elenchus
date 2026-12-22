@@ -496,7 +496,7 @@
   #play-self:enabled { color: var(--violet); }
 
   #actions { margin-top: auto; }
-  #reveal-button, #stop-today {
+  #reveal-button, #reply-button, #stop-today {
     appearance: none;
     min-width: 224px;
     max-width: 100%;
@@ -508,7 +508,7 @@
     color: var(--canvas);
     border-radius: 12px;
   }
-  #reveal-button kbd {
+  :is(#reveal-button, #reply-button) kbd {
     color: inherit;
     border-color: color-mix(in srgb, currentColor 55%, transparent);
     padding: 0 6px;
@@ -676,7 +676,7 @@
     #typed-response { margin-top: 14px; }
     #reveal-content { gap: 10px; margin-top: 18px; }
     #english, #answer { font-size: 20px; }
-    #reveal-button { width: 100%; }
+    #reveal-button, #reply-button { width: 100%; }
     #rating-bar { gap: 6px; }
     #rating-bar button { font-size: 14px; border-radius: 10px; }
     #rating-bar small { font-size: 12px; }
@@ -871,6 +871,8 @@ function updateHeader() {
   }
   courses.value = selected_course;
 
+  // A conversation counts its own turns, so a full bar above it would read as finished.
+  byId("progress-track").hidden = byId("progress-count").hidden = !state.current && !!state.scene;
   const done = queue.completed_today;
   const total = done + queue.capped_count;
   const progress = done + " of " + total;
@@ -942,15 +944,13 @@ async function openScene(active) {
 
 function leaveScene() {
   resetView();
-  renderCompletion("This conversation will be here next time.");
+  renderCompletion("This conversation will be here next time.", "Stopped for today.");
   setPhase("complete");
 }
 
 function displayState(data, fromGesture) {
   state = data;
   const done = state.scene_done;
-  // Undo would reach past an answered turn to the last card.
-  if (state.scene?.turn || done) state.queue.can_undo = false;
   updateHeader();
   if (state.queue.collapse_guard) {
     renderPause();
@@ -1071,7 +1071,7 @@ async function undo() {
     const data = await api("/api/undo", queueParams(course));
     if (id !== generation) return;
     displayState(data, true);
-    status("Rating undone");
+    status("Undone");
   } catch {
     if (id === generation) showError("Couldn’t confirm undo. Refresh to check your queue.", course);
   }
@@ -1539,7 +1539,7 @@ function sceneLine(slot, label, line) {
 }
 
 function renderSceneBack(active) {
-  const { them, reply } = active.reveal;
+  const { them } = active.reveal;
   active.started = performance.now();
   const content = element("div", "reveal-content");
   const controls = byId("recording-strip") || element("section", "recording-strip");
@@ -1547,23 +1547,42 @@ function renderSceneBack(active) {
   slow.disabled = false;
   controls.prepend(slow);
   byId("audio-stage").remove();
-  byId("card-task").remove();
-  content.append(sceneLine("a", "They said", them),
-    sceneLine("b", "One possible reply, not the only one", reply), controls);
+  byId("card-task").textContent = "Now answer out loud";
+  content.append(sceneLine("a", "They said", them), byId("card-task"), controls);
   byId("card-stage").append(content);
-  prepareClip(active, "b", reply.audio_url);
-  const silent = active.clips.get("a").failed;
-  if (silent) markUnavailable(active.clips.get("a"));
+  if (active.clips.get("a").failed) markUnavailable(active.clips.get("a"));
   updateRecordingControls();
+  // Checking what they said must not give away an answer the learner can still try.
+  const show = button("reply-button", "Show a possible reply ", showReply, "");
+  show.append(keycap("Space"));
+  byId("actions").replaceChildren(show);
+  focusText(byId("line-a"));
+}
+
+function showReply() {
+  if (phase() !== "back" || sceneSettling()) return;
+  const active = view;
+  active.started = performance.now();
+  stopPlayback();
+  byId("card-task").replaceWith(sceneLine("b", "One possible reply, not the only one", active.reveal.reply));
+  prepareClip(active, "b", active.reveal.reply.audio_url);
+  updateRecordingControls();
+  renderSceneAnswers(active);
+  focusText(byId("line-b"));
+}
+
+function renderSceneAnswers(active) {
+  const clip = active.clips.get("a");
+  const silent = clip.failed && !clip.played;
+  byId("scene-results")?.remove();
   const bar = answerBar("scene-results", "result-", silent ? [["Continue ", () => answerScene("no_sound")]] : [
-    ["I understood and answered ", () => answerScene("ok")],
     ["I didn’t catch it ", () => answerScene("not_caught")],
-    ["I caught it but couldn’t answer ", () => answerScene("no_answer")]
+    ["I caught it but couldn’t answer ", () => answerScene("no_answer")],
+    ["I understood and answered ", () => answerScene("ok")]
   ]);
   bar.setAttribute("role", "group");
   bar.setAttribute("aria-label", silent ? "The audio didn’t play" : "What happened?");
   [...bar.children].forEach((choice, i) => choice.append(keycap(i + 1)));
-  focusText(byId("line-a"));
 }
 
 function syncBlindRatingGuard(active) {
@@ -1737,11 +1756,11 @@ function renderPause() {
   room.append(panel);
 }
 
-function renderCompletion(next) {
+function renderCompletion(next, heading = "All caught up.") {
   const { queue, courses } = state;
   const panel = element("section", "completion");
   const summary = [queue.completed_today + " completed today"];
-  const title = element("h1", "completion-title", "All caught up.");
+  const title = element("h1", "completion-title", heading);
   panel.append(title, element("p", "completion-summary", summary.join(" · ")));
   if (next) panel.append(element("p", "completion-next", next));
   // The session counts can include the same cards as the course totals.
@@ -1944,6 +1963,7 @@ function markUnavailable(clip) {
   }
   updateRecordingControls();
   syncBlindRatingGuard(view);
+  if (clip.slot === "a" && byId("scene-results")) renderSceneAnswers(view);
 }
 
 function toggleSpeed() {
@@ -2333,10 +2353,11 @@ document.addEventListener("keydown", event => {
   }
   const current = phase();
   if (current !== "front" && current !== "back") return;
-  if (key === " " && current === "front") {
+  if (key === " " && (current === "front" || byId("reply-button"))) {
     if (target.matches("button, a, summary")) return; // Focused interactive controls handle Space natively.
     event.preventDefault();
-    if (room.querySelector(".unheard")) playModel("a");
+    if (current === "back") showReply();
+    else if (room.querySelector(".unheard")) playModel("a");
     else reveal();
   } else if (["1", "2", "3"].includes(key) && current === "back") {
     event.preventDefault();

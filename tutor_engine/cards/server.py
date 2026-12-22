@@ -33,7 +33,7 @@ from .audio import (
 from .fsrs import RATING_LABELS, study_day_key
 from .models import Card
 from .queue import build_daily_queue, intraday_stuck_cards, is_card_eligible_now
-from .scenes import answer_scene_turn, get_scene_turn, waiting_scene
+from .scenes import answer_scene_turn, get_scene_turn, undo_scene_turn, waiting_scene
 from .store import (
     CLOZE_SPAN_RE,
     CardStore,
@@ -406,6 +406,7 @@ class ReviewerApp:
         self._session_flagged = 0
         self._session_leeches = 0
         self._last_undo_slug: Optional[str] = None
+        self._last_undo_scene: Optional[tuple[str, str]] = None
         self._last_undo_card_id: Optional[str] = None
         self._last_undo_leech = False
         self._skipped_courses: set[str] = set()
@@ -505,7 +506,7 @@ class ReviewerApp:
                     "retention_samples": q["retention_samples"],
                     "flagged_in_session": self._session_flagged,
                     "leeches_in_session": self._session_leeches,
-                    "can_undo": self._last_undo_slug is not None,
+                    "can_undo": bool(self._last_undo_slug or self._last_undo_scene),
                 },
                 "current": current_payload,
                 # The conversation comes after the cards, never instead of them.
@@ -531,7 +532,6 @@ class ReviewerApp:
                 "situation": scene["situation"],
                 "turn": turn,
                 "total": len(scene["turns"]),
-                "lang": scene["lang"],
                 "audio_url": f"/api/scene-audio/{slug}/{scene['id']}?turn={turn}&side=them",
             }
         return None
@@ -547,7 +547,6 @@ class ReviewerApp:
                     "pinyin": line["reading"] or line["text"],
                     "english": line["meaning"],
                     "lang": scene["lang"],
-                    "script_policy": deck.script_policy,
                     "audio_url": f"/api/scene-audio/{clean}/{scene_id}?turn={turn}&side={side}",
                 }
                 for side, line in lines.items()
@@ -568,7 +567,10 @@ class ReviewerApp:
             deck = self.card_store.load(clean)
             scene = answer_scene_turn(deck, scene_id, turn, result)
             self.card_store.save(deck)
+            self._last_undo_slug = self._last_undo_card_id = None
+            self._last_undo_scene = (clean, scene_id)
         state = self.get_state(course=course, ignore_collapse=ignore_collapse)
+        state["last_action"] = {"scene_id": scene_id, "slug": clean, "result": result}
         if scene["finished_at"]:
             hard = any(r in ("not_caught", "no_answer") for r in scene["results"])
             state["scene_done"] = {"hard": hard}
@@ -666,6 +668,7 @@ class ReviewerApp:
             leech_hit = bool(revlog.get("leech_triggered"))
             if leech_hit:
                 self._session_leeches += 1
+            self._last_undo_scene = None
             self._last_undo_slug = clean
             self._last_undo_card_id = updated_card.id
             self._last_undo_leech = leech_hit
@@ -696,31 +699,41 @@ class ReviewerApp:
         self, *, course: Optional[str] = None, overflow: bool = False, ignore_collapse: bool = False
     ) -> dict[str, Any]:
         with self._lock:
-            slug = self._last_undo_slug
-            expected_id = self._last_undo_card_id
-            if not slug:
-                raise ValueError("Nothing to undo.")
-            deck = self.card_store.load(slug)
-            try:
-                entry = undo_last_review(deck, expected_card_id=expected_id)
-            except ValueError:
-                self._last_undo_slug = None
-                self._last_undo_card_id = None
-                self._last_undo_leech = False
-                raise
-            if entry is None:
-                self._last_undo_slug = None
-                self._last_undo_card_id = None
-                raise ValueError("Nothing to undo.")
-            self.card_store.commit_review(deck, entry)
-            if self._last_undo_leech:
-                self._session_leeches = max(0, self._session_leeches - 1)
-            self._last_undo_slug = None
-            self._last_undo_card_id = None
-            self._last_undo_leech = False
+            if self._last_undo_scene:
+                slug, scene_id = self._last_undo_scene
+                self._last_undo_scene = None
+                deck = self.card_store.load(slug)
+                undo_scene_turn(deck, scene_id)
+                self.card_store.save(deck)
+            else:
+                self._undo_card()
         state = self.get_state(course=course, overflow=overflow, ignore_collapse=ignore_collapse)
         state["undone"] = True
         return state
+
+    def _undo_card(self) -> None:
+        slug = self._last_undo_slug
+        expected_id = self._last_undo_card_id
+        if not slug:
+            raise ValueError("Nothing to undo.")
+        deck = self.card_store.load(slug)
+        try:
+            entry = undo_last_review(deck, expected_card_id=expected_id)
+        except ValueError:
+            self._last_undo_slug = None
+            self._last_undo_card_id = None
+            self._last_undo_leech = False
+            raise
+        if entry is None:
+            self._last_undo_slug = None
+            self._last_undo_card_id = None
+            raise ValueError("Nothing to undo.")
+        self.card_store.commit_review(deck, entry)
+        if self._last_undo_leech:
+            self._session_leeches = max(0, self._session_leeches - 1)
+        self._last_undo_slug = None
+        self._last_undo_card_id = None
+        self._last_undo_leech = False
 
     def audio_bytes(self, slug: str, card_id: str, *, slot: str = "a", voice_index: int = 0) -> Optional[bytes]:
         if slot not in ("a", "b"):

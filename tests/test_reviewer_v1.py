@@ -596,7 +596,7 @@ class TestReviewerV1(unittest.TestCase):
             "course-select", "theme-toggle", "slow-toggle", "record-toggle", "play-self", "play-comparison",
             '"Compare"', "Record again", "What does it mean?", "Compare A and B", "Say it aloud",
             "I understood and answered", "I didn’t catch it", "I caught it but couldn’t answer",
-            "One possible reply, not the only one", "Listen, then answer out loud", "leave-scene",
+            "One possible reply, not the only one", "Show a possible reply", "Listen, then answer out loud", "leave-scene",
             "syncBlindRatingGuard", "expected_reps", 'target.matches("button, a, summary")',
             "@media (hover: none) and (pointer: coarse) { kbd { display: none; } }",
         ):

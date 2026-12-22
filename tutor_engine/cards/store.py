@@ -43,8 +43,10 @@ _GRAMMAR_SPOILER_RE = re.compile(
 )
 _CLAUSE_RE = re.compile(r"[，。！？；：、,.!?;:…]+")
 # 一 keeps its first tone in dates, floors and digits, so only check it before these.
-_YI_CHANGES_BEFORE = frozenset("个杯点些下次位块件张本瓶碗口条只家天年样起定直会")
+# 点 and 年 are left out: 一点 is also one o'clock, and 一年级 is first grade.
+_YI_CHANGES_BEFORE = frozenset("个杯些下次位块件张本瓶碗口条只家天样起定直会")
 _YI_ORDINAL_AFTER = frozenset("第十百千零二三四五六七八九周期")
+PairedWord = tuple[str, str, list[tuple[str, int]]]  # characters, pinyin as written, (character, tone) per syllable
 _ANCHOR_MARKS = " \t\n↧⇠→⊙〰↫"
 STUDY_DAY_START = time(4)  # matches the study_day_key rollover
 PHRASE_KINDS = {"listen": "audio_listen", "speak": "audio_produce", "cloze": "cloze"}
@@ -198,25 +200,60 @@ def lint_language_card_completeness(kind: str, audio: Optional[dict[str, Any]]) 
     return missing
 
 
+def pair_words(text: str, reading: str) -> list[Optional[list[PairedWord]]]:
+    """Match each pinyin word to its characters, clause by clause.
+
+    A clause that cannot be matched one to one is None.
+    """
+    clauses, readings = (list(filter(str.strip, _CLAUSE_RE.split(raw))) for raw in (text, reading))
+    if len(clauses) != len(readings):
+        return [None] * len(clauses)
+    paired: list[Optional[list[PairedWord]]] = []
+    for clause, spoken in zip(clauses, readings):
+        loanwords = {word.casefold() for word in re.findall(r"[A-Za-z0-9]+", clause)}
+        chars = _CJK_CHAR_RE.findall(clause)
+        words, pos = [], 0
+        for word in re.split(r"[\s\-]+", spoken.strip()):
+            if word.casefold() in loanwords:
+                continue
+            start, units = pos, []
+            for base, tone in map(parse_pinyin_syllable, split_pinyin_tokens(word)):
+                units.append(("".join(chars[pos : pos + 1]), tone))
+                pos += 1
+                if base.endswith("r") and base != "er" and chars[pos : pos + 1] == ["儿"]:
+                    pos += 1
+            words.append(("".join(chars[start:pos]), word, units))
+        paired.append(words if pos == len(chars) else None)
+    return paired
+
+
 def lint_mandarin_line(text: str, reading: str) -> list[str]:
     """Check that a spoken Mandarin line has characters to show and a reading that matches how it is said."""
     if not _CJK_CHAR_RE.search(text):
         return ["needs its Chinese characters (--text or --script), for the voice and for reading exposure"]
-    if re.search(r"[0-9]", text):
+    if not reading.strip() or _CJK_CHAR_RE.search(reading):
+        return ["needs its pinyin (--reading), so a learner who misses it can see how it sounds"]
+    if re.search(r"(?<![A-Za-z0-9])[0-9]+(?![A-Za-z0-9])", text):
         return ["writes numbers as digits; write them as characters so each one lines up with its pinyin"]
     problems: list[str] = []
-    clauses, readings = (list(filter(str.strip, _CLAUSE_RE.split(raw))) for raw in (text, reading))
-    for clause, spoken in zip(clauses, readings) if len(clauses) == len(readings) else ():
-        chars = _CJK_CHAR_RE.findall(clause)
-        syllables = [parse_pinyin_syllable(tok) for tok in split_pinyin_tokens(spoken)]
-        if len(chars) != len(syllables):
-            continue
-        for i in range(len(chars) - 1):
-            before, char, after = chars[i - 1] if i else "", chars[i], chars[i + 1]
-            tone, next_tone = syllables[i][1], syllables[i + 1][1]
-            if char == "不" and before != after and next_tone:
+    for words in filter(None, pair_words(text, reading)):
+        units = [unit for *_, word in words for unit in word]
+        chars = [char for char, _ in units]
+        # 礼拜一, 万一, 要不 and names like 王一 end here, so the next character does not change them.
+        word_ends = [
+            k == len(word) - 1 and (k > 0 or (n > 0 and pinyin[0].isupper()))
+            for n, (_, pinyin, word) in enumerate(words)
+            for k in range(len(word))
+        ]
+        for i in range(len(units) - 1):
+            before, after = chars[i - 1] if i else "", chars[i + 1]
+            (char, tone), next_tone = units[i], units[i + 1][1]
+            a_not_a = any(i >= n and chars[i - n : i] == chars[i + 1 : i + 1 + n] for n in (1, 2))
+            if word_ends[i] or a_not_a:
+                continue
+            if char == "不" and next_tone:
                 said = 2 if next_tone == 4 else 4
-            elif char == "一" and after in _YI_CHANGES_BEFORE and before not in _YI_ORDINAL_AFTER and before != after:
+            elif char == "一" and after in _YI_CHANGES_BEFORE and before not in _YI_ORDINAL_AFTER:
                 said = 2 if next_tone == 4 or after == "个" else 4 if next_tone in (1, 2, 3) else tone
             else:
                 continue
@@ -226,8 +263,8 @@ def lint_mandarin_line(text: str, reading: str) -> list[str]:
     return problems
 
 
-def enforce_spoken_line(deck: CardDeck, text: str, reading: str, *, where: str = "This phrase") -> None:
-    if not resolve_course_lang(None, deck).lower().startswith("zh"):
+def enforce_spoken_line(lang: str, text: str, reading: str, *, where: str = "This phrase") -> None:
+    if not lang.lower().startswith("zh"):
         return
     problems = lint_mandarin_line(text, reading)
     if problems:
@@ -752,7 +789,7 @@ def mint_phrase(
             '(e.g. --reading "zuótiān wǒ qù le Běijīng.").'
         )
     if enforce_limits and deck.script_policy == "spoken_first":
-        enforce_spoken_line(deck, audio_text, spoken_text)
+        enforce_spoken_line(resolve_course_lang(None, deck, lang), audio_text, spoken_text)
     audio = {
         "text": audio_text,
         "lang": resolve_course_lang(None, deck, lang),
