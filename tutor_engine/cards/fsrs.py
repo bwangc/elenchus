@@ -335,7 +335,16 @@ def schedule_review(
 
     # Learning / relearning steps
     if state.fsrs_state in ("learning", "relearning"):
-        s_new = short_term_stability(state.stability, rating, w)
+        same_day = state.last_review_at is None or study_days_elapsed(state.last_review_at, now_dt) == 0
+
+        def step_stability(grade: int) -> float:
+            if same_day:
+                return short_term_stability(state.stability, grade, w)
+            if grade == RATING_AGAIN:
+                return forget_stability(state.difficulty, state.stability, r_now, w)
+            return recall_stability(state.difficulty, state.stability, r_now, grade, w)
+
+        s_new = step_stability(rating)
         if rating == RATING_AGAIN:
             mins = RELEARNING_AGAIN_MINUTES if state.fsrs_state == "relearning" else LEARNING_AGAIN_MINUTES
             return ScheduleOutcome(
@@ -364,8 +373,8 @@ def schedule_review(
                 retrievability=round(r_now, 4),
                 leech_triggered=False,
             )
-        s_good = short_term_stability(state.stability, RATING_GOOD, w)
-        s_easy = short_term_stability(state.stability, RATING_EASY, w)
+        s_good = s_new if rating == RATING_GOOD else step_stability(RATING_GOOD)
+        s_easy = s_new if rating == RATING_EASY else step_stability(RATING_EASY)
         good_ivl = next_interval_days(s_good, desired_retention, max_interval, w)
         easy_ivl = max(next_interval_days(s_easy, desired_retention, max_interval, w), 2.0)
         good_days = apply_review_fuzz(

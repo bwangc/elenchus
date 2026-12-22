@@ -8,11 +8,15 @@ from typing import Any, Optional
 
 from .assessment import missing_promotion_requirements
 from .cards.audio import tts_status
-from .cards.signals import course_card_signals
+from .cards.signals import course_card_signals, triage_card_ids
 from .curriculum import facet_coverage_summary, select_default_focus, unmet_prereqs
 from .graph import suggest_diagnostic_node, weakest_ancestor_for_remediation
+from .language_plan import plan_summary, resolve_course_lang
 from .models import LEVEL_LABELS, STRATEGY_PLAYBOOKS, Misconception, Session
 from .spaced_review import due_reviews
+
+
+INTERRUPT_PRIORITY = ("TTS_SETUP_REQUIRED", "CARD_TRIAGE", "LISTEN_DUE", "PHASE_GATE_READY", "LADDERING_ALERT")
 
 
 def skepticism_tier(level: int, mode: str, difficulty: str) -> tuple[str, str]:
@@ -293,7 +297,9 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         focus_id = select_default_focus(session)
     assert focus_id is not None
     sub = session.get_subskill(focus_id)
-    missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
+    missing = missing_promotion_requirements(
+        sub, mode=session.mode, embodied=session.embodied, strategy=session.strategy
+    )
     covered_facets, uncovered_facets = facet_coverage_summary(sub)
     weak_prereqs = unmet_prereqs(session, sub)
     sub_open_mcs = [m for m in open_mcs if m.subskill_id == sub.id]
@@ -475,30 +481,60 @@ def next_action(
         if playbook:
             plan["playbook"] = playbook
 
+    # At most one interrupt banner reaches the recommendation; structured keys always carry every signal.
+    interrupts: dict[str, str] = {}
+
     # Read-only flashcard triage, known-chunk, and language audio-receipt signals (NEVER mutates Session levels)
-    if state_dir is not None:
-        card_signals = course_card_signals(state_dir, session, now=now)
-        if card_signals:
-            plan["cards"] = card_signals
-            if session.phase == "teaching" and card_signals["triage_recommended"]:
-                ids = list(dict.fromkeys(c["id"] for c in (card_signals["flagged"] + card_signals["leeches"])))[:4]
-                plan["card_triage"] = ids
-                plan["recommendation"] += (
-                    f" CARD_TRIAGE: {len(card_signals['flagged'])} flagged, {len(card_signals['leeches'])} leech(es) "
-                    f"({', '.join(ids)}) — run './tutor cards inbox {session.slug}' to diagnose/edit/split."
+    card_signals = course_card_signals(state_dir, session, now=now) if state_dir is not None else None
+    if card_signals:
+        plan["cards"] = card_signals
+        if session.phase == "teaching" and card_signals["triage_recommended"]:
+            ids = triage_card_ids(card_signals)
+            plan["card_triage"] = ids
+            unreadable = [c for c in card_signals.get("incomplete", []) if "unreadable_front" in c.get("missing", [])]
+            counts = ", ".join(
+                f"{len(items)} {label}"
+                for items, label in (
+                    (card_signals["flagged"], "flagged"),
+                    (card_signals["leeches"], "leech(es)"),
+                    (card_signals["intraday_stuck"], "stuck today"),
+                    (unreadable, "unreadable front(s)"),
                 )
+                if items
+            )
+            interrupts["CARD_TRIAGE"] = (
+                f"CARD_TRIAGE: {counts} "
+                f"({', '.join(ids)}) — run './tutor cards inbox {session.slug}' to diagnose/edit/split."
+            )
+    if session.language_plan:
+        lp = plan_summary(session, card_signals=card_signals, now=now)
+        if lp:
+            plan["language_plan"] = lp
+            gate = lp.get("gate")
+            if gate and gate.get("ready") and gate.get("next_phase"):
+                interrupts["PHASE_GATE_READY"] = (
+                    f"PHASE_GATE_READY: {gate['phase']} -> {gate['next_phase']} criteria met — "
+                    f"run './tutor plan {session.slug} --advance-phase'."
+                )
+            if lp.get("laddering_alert"):
+                interrupts["LADDERING_ALERT"] = lp["laddering_alert"]
+    if state_dir is not None:
         if session.strategy == "language":
-            tinfo = tts_status(state_dir)
+            lang = resolve_course_lang(session)
+            tinfo = tts_status(state_dir, lang=lang)
             if tinfo["needs_onboarding"]:
                 plan["tts_setup_required"] = tinfo
-                plan["recommendation"] += f" {tinfo['onboarding_guidance']}"
+                interrupts["TTS_SETUP_REQUIRED"] = tinfo["onboarding_guidance"]
         if session.strategy == "language" and session.phase == "teaching" and session.turn >= 4:
             last_speak = (card_signals or {}).get("last_speak_turn")
             turns_without_audio = session.turn if last_speak is None else max(0, session.turn - int(last_speak))
             if turns_without_audio >= 4:
                 plan["listen_due"] = True
-                plan["recommendation"] += (
-                    f" LISTEN_DUE: {turns_without_audio} turns without a blind audio clip — "
-                    f"generate one now via './tutor cards speak {session.slug} --text \"...\" --lang zh-CN' before showing text."
+                interrupts["LISTEN_DUE"] = (
+                    f"LISTEN_DUE: {turns_without_audio} turns without a blind audio clip — "
+                    f"generate one now via './tutor cards speak {session.slug} --text \"...\" --lang {lang}' before showing text."
                 )
+    top = next((interrupts[k] for k in INTERRUPT_PRIORITY if k in interrupts), None)
+    if top:
+        plan["recommendation"] += f" {top}"
     return plan

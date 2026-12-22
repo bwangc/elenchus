@@ -69,6 +69,8 @@ class Card:
     lapses: int = 0
     last_chat_credit_turn: Optional[int] = None
     buried_until: Optional[str] = None  # YYYY-MM-DD local date
+    anchor: str = ""  # timeframe cue shown with the prompt, e.g. "↧ 昨天 ↧"
+    wave: Optional[int] = None
 
     def memory_state(self) -> MemoryState:
         return MemoryState(
@@ -119,6 +121,13 @@ class CardDeck:
     last_undo: Optional[dict[str, Any]] = None
     last_speak_turn: Optional[int] = None
     last_speak_at: Optional[str] = None
+    daily_cap: int = 20
+    new_cap: int = 8
+    daily_minutes_cap: int = 8
+    active_wave: int = 1
+    default_lang: str = ""
+    script_policy: str = ""
+    known_seeds: list[dict[str, Any]] = field(default_factory=list)
     _loaded_digest: Optional[bytes] = field(default=None, init=False, repr=False, compare=False)
 
     def get_card(self, card_id: str) -> Card:
@@ -129,6 +138,10 @@ class CardDeck:
 
     def active_cards(self) -> list[Card]:
         return [c for c in self.cards if c.status == "active"]
+
+    def is_staged(self, card: Card) -> bool:
+        """True when a card belongs to a curriculum wave the learner has not reached yet."""
+        return card.wave is not None and card.wave > self.active_wave
 
     def allocate_id(self) -> str:
         existing = {c.id for c in self.cards}
@@ -149,6 +162,13 @@ class CardDeck:
             "last_undo": self.last_undo,
             "last_speak_turn": self.last_speak_turn,
             "last_speak_at": self.last_speak_at,
+            "daily_cap": self.daily_cap,
+            "new_cap": self.new_cap,
+            "daily_minutes_cap": self.daily_minutes_cap,
+            "active_wave": self.active_wave,
+            "default_lang": self.default_lang,
+            "script_policy": self.script_policy,
+            "known_seeds": self.known_seeds,
         }
 
     @classmethod
@@ -165,4 +185,11 @@ class CardDeck:
             last_undo=data.get("last_undo"),
             last_speak_turn=data.get("last_speak_turn"),
             last_speak_at=data.get("last_speak_at"),
+            daily_cap=int(data.get("daily_cap", 20)),
+            new_cap=int(data.get("new_cap", 8)),
+            daily_minutes_cap=int(data.get("daily_minutes_cap", 8)),
+            active_wave=int(data.get("active_wave", 1)),
+            default_lang=str(data.get("default_lang") or ""),
+            script_policy=str(data.get("script_policy") or ""),
+            known_seeds=list(data.get("known_seeds") or []),
         )

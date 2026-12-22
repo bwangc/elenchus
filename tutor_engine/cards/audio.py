@@ -948,6 +948,31 @@ def format_pinyin_syllable(base: str, tone: int) -> str:
     return base[:idx] + marked + base[idx + 1 :]
 
 
+def _one_tone_final(final: str) -> str:
+    """Match a final carrying at most one tone mark, so `xīān` can never read as one syllable."""
+    marked = (f"{final[:i]}[{''.join(_TONE_MARKS[ch][1:])}]{final[i + 1:]}" for i, ch in enumerate(final))
+    return "|".join((final, *marked))
+
+
+_PINYIN_VOWELS = "".join(ch for forms in _TONE_MARKS.values() for ch in forms)
+_PINYIN_FINALS = "iao iou uai uei ia ie io iu ua ue ui uo üe ai ei ao ou a e i o u ü".split()
+# A coda consonant followed by a vowel starts the next syllable; "er" is just e + r.
+_PINYIN_SYLLABLE_RE = re.compile(
+    rf"(?:[zcs]h|[bpmfdtnlgkhjqxrzcsyw])?(?:{'|'.join(map(_one_tone_final, _PINYIN_FINALS))})"
+    rf"(?:ng(?![{_PINYIN_VOWELS}])|n(?![{_PINYIN_VOWELS}]))?(?:r(?![{_PINYIN_VOWELS}]))?[0-5]?"
+)
+
+
+def _split_pinyin_word(word: str) -> list[str]:
+    """Split a joined pinyin word (`měishì`) into syllables, dropping punctuation; unparseable text stays whole."""
+    token = unicodedata.normalize("NFC", word).lower().replace("u:", "ü").replace("v", "ü")
+    out: list[str] = []
+    for chunk in re.findall(rf"[a-z{_PINYIN_VOWELS}0-5]+", token):
+        syllables = _PINYIN_SYLLABLE_RE.findall(chunk)
+        out.extend(syllables if "".join(syllables) == chunk else [chunk])
+    return out
+
+
 def split_pinyin_tokens(text: str) -> list[str]:
     """Split numbered or tone-marked pinyin text into syllable tokens."""
     if not text or not text.strip():
@@ -955,7 +980,7 @@ def split_pinyin_tokens(text: str) -> list[str]:
     spaced = re.sub(r"([0-5])([a-zA-ZüÜāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ])", r"\1 \2", text.strip())
     spaced = spaced.replace("'", " ").replace("’", " ")
     raw_tokens = re.split(r"[\s,，。！？?!;；·\-]+", spaced)
-    return [tok for tok in raw_tokens if tok]
+    return [syllable for tok in raw_tokens for syllable in _split_pinyin_word(tok)]
 
 
 def normalize_pinyin_display(text: str) -> str:

@@ -13,7 +13,15 @@ from pathlib import Path
 from typing import Iterator
 
 from .files import atomic_write, exclusive_lock
-from .models import VALID_MODES, VALID_PHASES, VALID_STRATEGIES, Session, utc_now_iso
+from .models import (
+    VALID_LANGUAGE_GOALS,
+    VALID_LANGUAGE_PHASES,
+    VALID_MODES,
+    VALID_PHASES,
+    VALID_STRATEGIES,
+    Session,
+    utc_now_iso,
+)
 
 DEFAULT_STATE_DIR = Path(__file__).resolve().parent.parent / "state"
 
@@ -40,6 +48,15 @@ def _decode_session(data: bytes, slug: str) -> Session:
         not isinstance(session.strategy, str) or session.strategy not in VALID_STRATEGIES
     ):
         raise ValueError(f"Invalid strategy for '{slug}': {session.strategy!r}.")
+    if session.language_plan is not None:
+        if not isinstance(session.language_plan, dict):
+            raise ValueError(f"Invalid language_plan for '{slug}'.")
+        lgoal = session.language_plan.get("goal")
+        lphase = session.language_plan.get("phase")
+        if lgoal is not None and lgoal not in VALID_LANGUAGE_GOALS:
+            raise ValueError(f"Invalid language_plan goal for '{slug}': {lgoal!r}.")
+        if lphase is not None and lphase not in VALID_LANGUAGE_PHASES:
+            raise ValueError(f"Invalid language_plan phase for '{slug}': {lphase!r}.")
     if (
         isinstance(session.target_level, bool)
         or session.target_level not in (4, 5)
@@ -154,6 +171,15 @@ class SessionStore:
             restored = _decode_session(payload, path.stem)
             if not restored.active_subskills():
                 raise ValueError(f"Recovery copy for '{slug}' has no active skills.")
+            rplan = restored.language_plan
+            if replace and isinstance(rplan, dict) and rplan.get("goal") in ("full_plan", "deadline"):
+                for other in self.list_sessions():
+                    if other.slug != restored.slug and isinstance(other.language_plan, dict):
+                        if other.language_plan.get("goal") in ("full_plan", "deadline"):
+                            raise ValueError(
+                                f"PRIMARY_CONFLICT: cannot roll back '{restored.slug}' into primary "
+                                f"'{rplan['goal']}' while '{other.slug}' is already active primary."
+                            )
             rollback = None
             if path.exists():
                 current = path.read_bytes()

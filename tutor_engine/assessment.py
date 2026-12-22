@@ -17,6 +17,7 @@ from .models import (
     VALID_OPEN_FLAWS,
     VALID_OUTCOMES,
     VALID_RECALL_MODES,
+    VALID_TRANSFER_MODES,
     CheckRecord,
     FinalAssessmentState,
     Session,
@@ -53,6 +54,7 @@ def missing_promotion_requirements(
     subskill: Subskill,
     mode: str = "exact",
     embodied: bool = False,
+    strategy: Optional[str] = None,
 ) -> list[str]:
     """Return exact unmet requirements to advance subskill by +1 level."""
     if subskill.level >= 5:
@@ -105,6 +107,15 @@ def missing_promotion_requirements(
                     )
                 else:
                     missing.append("at least 1 applied check (predict/explain/apply/flaw_find/debug/exercise)")
+
+    if strategy == "language" and next_level >= 4 and not any(
+        e.get("kind") == "exercise" and e.get("recall") == "unprompted" and e.get("transfer") == "unfamiliar"
+        for e in valid_ev
+    ):
+        missing.append(
+            "at least 1 unprompted unfamiliar spoken/listening transfer exercise "
+            f"(--kind exercise --transfer unfamiliar; shadowing/imitation alone cannot earn L{next_level})"
+        )
 
     if next_level == 5:
         if embodied:
@@ -256,7 +267,9 @@ def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[st
     if sub.level >= 5:
         raise ValueError(f"Subskill '{sub.id}' is already at maximum level 5/5.")
 
-    missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
+    missing = missing_promotion_requirements(
+        sub, mode=session.mode, embodied=session.embodied, strategy=session.strategy
+    )
     if missing:
         raise ValueError(
             f"Cannot promote '{sub.id}' from {sub.level} -> {sub.level + 1}: "
@@ -474,6 +487,7 @@ def _record_teaching_check(
     is_review: bool,
     devil_advocate: str,
     facet: Optional[str],
+    transfer: Optional[str],
     old_level: int,
     now: str,
 ) -> tuple[bool, list[str]]:
@@ -506,10 +520,13 @@ def _record_teaching_check(
                         "recall": effective_recall,
                         "devil_advocate": devil_advocate,
                         "facet": facet,
+                        "transfer": transfer,
                         "is_review": True,
                     }
                 )
-                if not missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied):
+                if not missing_promotion_requirements(
+                    sub, mode=session.mode, embodied=session.embodied, strategy=session.strategy
+                ):
                     guidance.extend(_eligibility_guidance(session, sub, via_review=True))
         else:
             # Failed or partial spaced review -> lower level and revisit!
@@ -552,10 +569,23 @@ def _record_teaching_check(
                     "recall": effective_recall,
                     "devil_advocate": devil_advocate,
                     "facet": facet,
+                    "transfer": transfer,
                     "is_review": False,
                 }
             )
-            if sub.level < 5 and not missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied):
+            if (
+                session.strategy == "language"
+                and kind == "exercise"
+                and transfer == "imitation"
+                and sub.level >= 3
+            ):
+                guidance.append(
+                    "Imitation/shadowing exercise logged; L4+ also requires an unfamiliar spoken/listening "
+                    "transfer rep (--kind exercise --transfer unfamiliar)."
+                )
+            if sub.level < 5 and not missing_promotion_requirements(
+                sub, mode=session.mode, embodied=session.embodied, strategy=session.strategy
+            ):
                 guidance.extend(_eligibility_guidance(session, sub, via_review=False))
     elif outcome == "partial":
         sub.consecutive_failures += 1
@@ -596,6 +626,7 @@ def record_check(
     confidence: Optional[float] = None,
     flaw: Optional[str] = None,
     facet: Optional[str] = None,
+    transfer: Optional[str] = None,
     note: str = "",
 ) -> CheckResult:
     """Log an evaluated user response and strictly enforce SKILL.md floor & anti-inflation guards."""
@@ -625,6 +656,8 @@ def record_check(
         raise ValueError(f"Confidence must be in [0.0, 1.0], got {confidence}.")
     if flaw is not None and flaw not in VALID_OPEN_FLAWS:
         raise ValueError(f"Invalid flaw '{flaw}'. Must be one of {VALID_OPEN_FLAWS}.")
+    if transfer is not None and transfer not in VALID_TRANSFER_MODES:
+        raise ValueError(f"Invalid transfer '{transfer}'. Must be one of {VALID_TRANSFER_MODES}.")
 
     # Teaching can revisit a prerequisite in another branch. Final grades and
     # review lapses must belong to the branch whose status they can change.
@@ -678,7 +711,7 @@ def record_check(
         )
     else:
         phase_changed, phase_guidance = _record_teaching_check(
-            session, sub, outcome, kind, effective_recall, is_review, devil_advocate, facet, old_level, now
+            session, sub, outcome, kind, effective_recall, is_review, devil_advocate, facet, transfer, old_level, now
         )
     guidance.extend(phase_guidance)
 
@@ -718,6 +751,7 @@ def record_check(
         confidence=confidence,
         flaw=flaw,
         facet=facet,
+        transfer=transfer,
         note=note,
         level_before=old_level,
         level_after=sub.level,
@@ -731,7 +765,9 @@ def record_check(
         old_level=old_level,
         new_level=sub.level,
         guidance=guidance,
-        missing_for_next_level=missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied),
+        missing_for_next_level=missing_promotion_requirements(
+            sub, mode=session.mode, embodied=session.embodied, strategy=session.strategy
+        ),
         phase_changed=phase_changed,
         new_phase=session.phase,
     )

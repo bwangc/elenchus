@@ -9,11 +9,27 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .cards.cli import register_card_subcommands
-from .files import atomic_write
+from .cards.signals import course_card_signals
+from .cards.store import CardStore
+from .files import atomic_write, exclusive_lock
 from .graph_widget import (
     graph_output_path,
     render_interactive_graph_html,
     sync_graph_artifact,
+)
+from .language_plan import (
+    VALID_CLIP_VERIFICATIONS,
+    VALID_COMPREHENSION_PCTS,
+    VALID_OUTPUT_MODES,
+    VALID_SCRIPT_POLICIES,
+    advance_language_phase,
+    configure_language_plan,
+    format_plan_line,
+    log_clip_check,
+    log_input,
+    log_output,
+    plan_summary,
+    recommended_card_pace,
 )
 from .media import download_image, search_wikimedia
 from .models import (
@@ -21,12 +37,15 @@ from .models import (
     VALID_DEVIL_ADVOCATE,
     VALID_DIFFICULTIES,
     VALID_KINDS,
+    VALID_LANGUAGE_GOALS,
+    VALID_LANGUAGE_PHASES,
     VALID_MODES,
     VALID_OPEN_FLAWS,
     VALID_OUTCOMES,
     VALID_RECALL_MODES,
     VALID_STRATEGIES,
     VALID_THESIS_STATUSES,
+    VALID_TRANSFER_MODES,
     Session,
     Subskill,
     utc_now_iso,
@@ -402,6 +421,17 @@ def _print_next_action(
             conf = f" ({int(th['confidence'] * 100)}%)" if th.get("confidence") is not None else ""
             print(f"  - [{th['id']}]{conf} {th['claim']}")
     cards_sig = plan.get("cards")
+    if plan.get("language_plan"):
+        lp = plan["language_plan"]
+        pline = format_plan_line(lp)
+        if pline:
+            print(pline.upper()[:5] + pline[5:])
+        if lp.get("split"):
+            sp = lp["split"]
+            print(
+                f"PHASE SPLIT ({lp['phase']}): cards {sp['cards']}% | input {sp['input']}% | "
+                f"output {sp['output']}% | sound {sp['sound']}%"
+            )
     if cards_sig and session.phase == "teaching":
         if cards_sig.get("context_seeds"):
             seeds = ", ".join(f"{c['id']}:{c['front'][:32]}" for c in cards_sig["context_seeds"][:3])
@@ -484,6 +514,7 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
         confidence=args.confidence,
         flaw=args.flaw,
         facet=args.facet,
+        transfer=args.transfer,
         note=args.note or "",
     )
     added_mcs = [add_misconception(session, args.subskill, desc) for desc in (args.add_mc or [])]
@@ -495,10 +526,11 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
 
     flaw_str = f" flaw={res.check.flaw}" if res.check.flaw else ""
     facet_str = f" facet={res.check.facet}" if res.check.facet else ""
+    xfer_str = f" transfer={res.check.transfer}" if res.check.transfer else ""
     print(
         f"Check {res.check.id} logged [turn {res.check.turn}]: "
         f"{res.check.subskill_id} outcome={res.check.outcome} kind={res.check.kind} "
-        f"recall={res.check.recall}{facet_str}{flaw_str} level={res.old_level}->{res.new_level}"
+        f"recall={res.check.recall}{facet_str}{flaw_str}{xfer_str} level={res.old_level}->{res.new_level}"
     )
     for mc in added_mcs:
         print(f"  + misconception {mc.id}: {mc.description}")
@@ -668,6 +700,160 @@ def _cmd_embodied(args: argparse.Namespace, store: SessionStore) -> int:
     return 0
 
 
+def _sync_plan_pace_to_deck(store: SessionStore, slug: str, plan: dict[str, Any]) -> None:
+    """Sync plan-derived SRS pace onto an existing course card deck without creating an empty deck."""
+    cstore = CardStore(store.state_dir)
+    if not cstore.exists(slug):
+        return
+    pace = recommended_card_pace(
+        str(plan.get("goal") or "tutor"),
+        plan.get("phase"),
+        int(plan.get("daily_minutes") or 30),
+    )
+    deck = cstore.load(slug)
+    deck.desired_retention = float(pace["desired_retention"])
+    deck.daily_cap = int(pace["daily_cap"])
+    deck.new_cap = int(pace["new_cap"])
+    deck.daily_minutes_cap = int(pace["daily_minutes_cap"])
+    deck.default_lang = str(plan.get("target_lang") or deck.default_lang)
+    deck.script_policy = str(plan.get("script_policy") or deck.script_policy)
+    cstore.save(deck)
+
+
+def _cmd_plan(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+
+    if args.show:
+        sig = course_card_signals(store.state_dir, session)
+        summary = plan_summary(session, card_signals=sig)
+        if args.json:
+            print(json.dumps(summary, indent=2, ensure_ascii=False))
+            return 0
+        if not summary:
+            print(f"No language plan configured for '{session.slug}'. Run './tutor plan {session.slug} --goal full_plan --minutes 30'.")
+            return 0
+        print(format_plan_line(summary))
+        if summary.get("split"):
+            sp = summary["split"]
+            print(f"Split: cards {sp['cards']}% | input {sp['input']}% | output {sp['output']}% | sound {sp['sound']}%")
+        pace = summary["recommended_pace"]
+        print(
+            f"Recommended card pace: <= {pace['daily_cap']} reviews/day, <= {pace['new_cap']} new/day, "
+            f"retention={pace['desired_retention']}, <= {pace['daily_minutes_cap']} min/day"
+        )
+        gate = summary.get("gate")
+        if gate:
+            print(f"Phase gate ({gate['phase']} -> {gate['next_phase'] or 'ongoing'}): {'READY' if gate['ready'] else 'IN PROGRESS'}")
+            for m in gate.get("met", []):
+                print(f"  ✓ {m}")
+            for m in gate.get("missing", []):
+                print(f"  ○ {m}")
+            for err in gate.get("recurring_errors", []):
+                print(f"  ! recurring error {err['error_id']} ({err['count']}x)")
+        return 0
+
+    if args.advance_phase:
+        with store.transaction(args.slug):
+            session = store.load(args.slug)
+            sig = course_card_signals(store.state_dir, session)
+            res = advance_language_phase(session, card_signals=sig)
+            store.save(session)
+            assert session.language_plan is not None
+            _sync_plan_pace_to_deck(store, session.slug, session.language_plan)
+        print(f"Advanced '{session.slug}' phase {res['from']} -> {res['to']}.")
+        for m in res["met"]:
+            print(f"  ✓ {m}")
+        return 0
+
+    if not args.goal:
+        raise ValueError("Provide --goal full_plan|tutor|deadline|maintain (or use --show / --advance-phase).")
+
+    plan_lock = store.state_dir / ".locks" / "language-plan.lock"
+    with exclusive_lock(plan_lock):
+        with store.transaction(args.slug):
+            session = store.load(args.slug)
+            other_sessions = store.list_sessions()
+            plan, demoted = configure_language_plan(
+                session,
+                goal=args.goal,
+                daily_minutes=args.minutes,
+                phase=args.phase,
+                gloss_lang=args.gloss_lang,
+                target_lang=args.lang,
+                script_policy=args.script,
+                deadline=args.deadline,
+                other_sessions=other_sessions,
+                demote_existing=args.demote_existing,
+                approved_by_user=args.approved_by_user,
+            )
+            if demoted is not None:
+                store.save(demoted)
+                if demoted.language_plan:
+                    _sync_plan_pace_to_deck(store, demoted.slug, demoted.language_plan)
+                print(f"Moved '{demoted.slug}' ({demoted.topic}) -> Maintain (5 min/day).")
+            store.save(session)
+            _sync_plan_pace_to_deck(store, session.slug, plan)
+    summary = plan_summary(session, card_signals=course_card_signals(store.state_dir, session))
+    if args.json:
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return 0
+    print(format_plan_line(summary))
+    pace = summary["recommended_pace"]
+    print(
+        f"Card pace: <= {pace['daily_cap']} reviews/day, <= {pace['new_cap']} new/day, "
+        f"retention={pace['desired_retention']}, <= {pace['daily_minutes_cap']} min/day"
+    )
+    return 0
+
+
+def _cmd_input(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    entry = log_input(
+        session,
+        minutes=args.minutes,
+        source=args.source,
+        comprehension=args.comprehension,
+        note=args.note or "",
+    )
+    store.save(session)
+    print(f"Logged {entry['minutes']}m input ({entry['source']}, {entry['comprehension']}% comprehension) for '{session.slug}'.")
+    return 0
+
+
+def _cmd_clip_check(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    entry = log_clip_check(
+        session,
+        speaker=args.speaker,
+        speed=args.speed,
+        score=args.score,
+        verified_via=args.verified_via,
+        clip_id=args.clip_id or "",
+        note=args.note or "",
+    )
+    store.save(session)
+    print(
+        f"Logged clip check {entry['clip_id']} ({entry['speaker']}, {entry['speed']}x, "
+        f"score={int(round(entry['score'] * 100))}%, via={entry['verified_via']}) for '{session.slug}'."
+    )
+    return 0
+
+
+def _cmd_output(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    entry = log_output(
+        session,
+        minutes=args.minutes,
+        mode=args.mode,
+        error_ids=args.error or [],
+        note=args.note or "",
+    )
+    store.save(session)
+    err_txt = f" | errors={','.join(entry['error_ids'])}" if entry["error_ids"] else ""
+    print(f"Logged {entry['minutes']}m spoken output ({entry['mode']}{err_txt}) for '{session.slug}'.")
+    return 0
+
+
 def _cmd_strategy(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     session.strategy = None if args.strategy == "none" else args.strategy
@@ -819,8 +1005,16 @@ def _cmd_history(args: argparse.Namespace, store: SessionStore) -> int:
     return 0
 
 
+class _StrictArgumentParser(argparse.ArgumentParser):
+    """Disable prefix abbreviations so approval flags like --approved-by-user cannot match --ap."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    p = _StrictArgumentParser(
         prog="tutor",
         description="Elenchus — strict Socratic mastery tracker & spaced-review engine.",
     )
@@ -1007,6 +1201,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional competency facet id tested on this subskill",
     )
+    sp.add_argument(
+        "--transfer",
+        default=None,
+        choices=list(VALID_TRANSFER_MODES),
+        help="For embodied language exercises: imitation (shadowing) vs unfamiliar (cold spoken/listening transfer)",
+    )
     sp.add_argument("--add-mc", action="append", help="Also log a misconception on this subskill (repeatable)")
     sp.add_argument("--resolve-mc", action="append", help="Also resolve misconception id(s) (repeatable)")
     sp.add_argument("--note", default="", help="What the learner actually demonstrated or missed")
@@ -1114,6 +1314,53 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("slug")
     sp.add_argument("strategy", choices=[*VALID_STRATEGIES, "none"])
     sp.set_defaults(func=_cmd_strategy)
+
+    sp = sub.add_parser("plan", help="Configure language goal mode, daily budget, phase, and deterministic gates")
+    sp.add_argument("slug")
+    sp.add_argument("--goal", choices=list(VALID_LANGUAGE_GOALS), default=None)
+    sp.add_argument("--minutes", type=int, default=30, help="Daily study budget in minutes (e.g. 15, 30, 60)")
+    sp.add_argument("--phase", choices=list(VALID_LANGUAGE_PHASES), default=None, help="Full Plan phase (P1-P4)")
+    sp.add_argument("--gloss-lang", default=None, help="Gloss language code (default: en)")
+    sp.add_argument("--lang", default=None, help="Target audio locale, e.g. de-DE (default: inferred from topic)")
+    sp.add_argument(
+        "--script",
+        choices=list(VALID_SCRIPT_POLICIES),
+        default=None,
+        help="Card front script policy: spoken_first (no unreadable script on fronts; auto for non-Latin) or literacy",
+    )
+    sp.add_argument("--deadline", default=None, help="Target date YYYY-MM-DD for deadline mode")
+    sp.add_argument("--demote-existing", action="store_true", help="Move an existing primary language to Maintain (5 min/day)")
+    sp.add_argument("--approved-by-user", action="store_true", help="Confirm explicit user approval if skipping ahead to a later phase")
+    sp.add_argument("--advance-phase", action="store_true", help="Advance Full Plan phase if deterministic gate passes")
+    sp.add_argument("--show", action="store_true", help="Display current plan, split, and phase gate status")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=_cmd_plan)
+
+    sp = sub.add_parser("input", help="Log outside comprehensible listening/reading minutes")
+    sp.add_argument("slug")
+    sp.add_argument("minutes", type=int, help="Duration in minutes (1..600)")
+    sp.add_argument("source", help="Source label (e.g. podcast, youtube, graded-reader)")
+    sp.add_argument("comprehension", type=int, choices=list(VALID_COMPREHENSION_PCTS), help="Self-rated comprehension (25|50|75|95)")
+    sp.add_argument("--note", default="")
+    sp.set_defaults(func=_cmd_input)
+
+    sp = sub.add_parser("clip-check", help="Record an unseen native-clip comprehension check (requires transcript or multimodal audio)")
+    sp.add_argument("slug")
+    sp.add_argument("--speaker", required=True, help="Speaker / channel identifier")
+    sp.add_argument("--speed", type=float, default=1.0, help="Playback speed (0.5..2.0, default 1.0)")
+    sp.add_argument("--score", type=float, required=True, help="Gist/unit comprehension score in [0.0, 1.0]")
+    sp.add_argument("--verified-via", required=True, choices=list(VALID_CLIP_VERIFICATIONS))
+    sp.add_argument("--clip-id", default="")
+    sp.add_argument("--note", default="")
+    sp.set_defaults(func=_cmd_clip_check)
+
+    sp = sub.add_parser("output", help="Log a real spoken output rep linked to recurring misconception IDs")
+    sp.add_argument("slug")
+    sp.add_argument("minutes", type=int, help="Duration in minutes (1..300)")
+    sp.add_argument("mode", choices=list(VALID_OUTPUT_MODES), help="chat | voice | human")
+    sp.add_argument("--error", action="append", default=[], help="Recurring misconception ID (up to 3, repeatable)")
+    sp.add_argument("--note", default="")
+    sp.set_defaults(func=_cmd_output)
 
     sp = sub.add_parser("thesis", help="Track learner theses, confidence, and falsifying cruxes (open mode)")
     th_sub = sp.add_subparsers(dest="th_action", required=True)
@@ -1223,6 +1470,9 @@ def _writes_session(args: argparse.Namespace) -> bool:
         return False
     if args.command == "graph":
         return bool(args.link or args.unlink or args.sync is not None)
+    if args.command == "plan":
+        # `_cmd_plan` acquires `language-plan.lock` BEFORE per-slug transaction locks to stay deadlock-free.
+        return False
     return args.command not in {"resume", "map", "next", "summary", "history", "cards", "review"}
 
 

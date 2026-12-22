@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .cards.signals import course_card_signals, format_signals_line
+from .language_plan import format_plan_line, plan_summary
 from .models import STRATEGY_PLAYBOOKS, CheckRecord, Session, Subskill, parse_utc_iso
 from .rules import (
     calibration_stats,
@@ -115,12 +116,16 @@ def render_resume(session: Session, *, state_dir: Optional[Path | str] = None) -
     ]
     if session.strategy and session.strategy in STRATEGY_PLAYBOOKS:
         lines.append(f"Playbook: read {STRATEGY_PLAYBOOKS[session.strategy]}")
-    if state_dir is not None:
-        sig = course_card_signals(state_dir, session)
+    sig = course_card_signals(state_dir, session) if state_dir is not None else None
+    if session.language_plan:
+        pline = format_plan_line(plan_summary(session, card_signals=sig))
+        if pline:
+            lines.append(pline)
+    if sig is not None:
         sig_line = format_signals_line(sig)
         if sig_line:
             lines.append(sig_line)
-        if sig and session.strategy == "language" and sig.get("known_chunks"):
+        if session.strategy == "language" and sig.get("known_chunks"):
             lines.append("Known chunks: " + ", ".join(sig["known_chunks"][:15]))
     if session.phase == "diagnostic":
         lines.append("Skills: " + ", ".join(f"{s.id} ({s.name})" for s in active))
@@ -153,12 +158,16 @@ def render_verbose_status(session: Session, *, state_dir: Optional[Path | str] =
     )
     if session.strategy and session.strategy in STRATEGY_PLAYBOOKS:
         lines.append(f"Playbook: read {STRATEGY_PLAYBOOKS[session.strategy]}")
-    if state_dir is not None:
-        sig = course_card_signals(state_dir, session)
+    sig = course_card_signals(state_dir, session) if state_dir is not None else None
+    if session.language_plan:
+        pline = format_plan_line(plan_summary(session, card_signals=sig))
+        if pline:
+            lines.append(pline)
+    if sig is not None:
         sig_line = format_signals_line(sig)
         if sig_line:
             lines.append(sig_line)
-        if sig and session.strategy == "language" and sig.get("known_chunks"):
+        if session.strategy == "language" and sig.get("known_chunks"):
             lines.append("Known chunks: " + ", ".join(sig["known_chunks"][:20]))
     if session.external_prereqs:
         lines.append(f"External prereqs: {', '.join(session.external_prereqs)}")
@@ -171,7 +180,9 @@ def render_verbose_status(session: Session, *, state_dir: Optional[Path | str] =
 
     lines.append("\nSubskill Evidence & Next-Level Requirements:")
     for sub in session.active_subskills():
-        missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
+        missing = missing_promotion_requirements(
+            sub, mode=session.mode, embodied=session.embodied, strategy=session.strategy
+        )
         missing_txt = "minimum floor met (tutor judgment to promote)" if not missing else "; ".join(missing)
         prereq_txt = f" [prereqs: {', '.join(sub.prereqs)}]" if sub.prereqs else ""
         lines.append(

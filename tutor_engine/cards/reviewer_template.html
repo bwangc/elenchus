@@ -60,6 +60,7 @@
   :focus-visible { outline: 2px solid var(--sky); outline-offset: 4px; }
   :where(p, h1, h2, h3, div, li, dd) { overflow-wrap: anywhere; }
   svg { display: block; flex-shrink: 0; }
+  [hidden] { display: none !important; }
   kbd {
     font-family: inherit;
     font-size: 12px;
@@ -73,6 +74,7 @@
     text-align: center;
     white-space: nowrap;
   }
+  @media (hover: none) and (pointer: coarse) { kbd { display: none; } }
   small { color: var(--muted); }
   .tool {
     font-size: 14px;
@@ -101,8 +103,7 @@
     width: min(100%, 1024px);
     margin: 0 auto;
     position: relative;
-    /* Reserve room for the toast while keeping rich reveals comfortable above the fold. */
-    padding: env(safe-area-inset-top) var(--gutter) calc(34px + max(10px, env(safe-area-inset-bottom)));
+    padding: env(safe-area-inset-top) var(--gutter) max(16px, env(safe-area-inset-bottom));
     display: flex;
     flex-direction: column;
     min-height: 100vh;
@@ -133,7 +134,6 @@
   .course svg { pointer-events: none; position: absolute; top: calc(50% - 7px); right: 2px; color: var(--muted); }
   .settings { justify-self: end; display: flex; margin-right: -8px; }
   .settings button { width: 40px; }
-  #sound-toggle[aria-pressed="true"] .off, #sound-toggle[aria-pressed="false"] .on,
   [data-theme="light"] .sun, [data-theme="dark"] .moon { display: none; }
   #progress-strip {
     display: grid;
@@ -147,12 +147,14 @@
   #progress-track { grid-column: 1 / -1; background: var(--line); }
   #progress-fill { height: 2px; background: var(--teal); width: 0; }
   #progress-count { font-weight: 500; color: var(--ink); }
+  /* The negative margin keeps a full tap target without moving the stage. */
+  #undo-button { font-size: inherit; color: var(--sky); margin: -10px -8px; }
   #room { flex: 1; display: flex; flex-direction: column; text-align: center; min-width: 0; }
   #card-stage {
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding-top: clamp(24px, 5.5svh, 64px);
+    padding-top: clamp(48px, 10vh, 112px);
     margin-bottom: 18px;
     min-width: 0;
     overflow-anchor: none;
@@ -166,7 +168,14 @@
     text-transform: uppercase;
     color: var(--muted);
   }
-  #card-prompt, #completion-title {
+  #card-anchor {
+    color: var(--teal);
+    font-size: 18px;
+    font-weight: 500;
+  }
+  #card-stage > #card-anchor { margin-top: 16px; }
+  #card-anchor + #card-prompt { margin-top: 6px; }
+  #card-prompt, #completion-title, #collapse-guard h1 {
     font-size: var(--prompt);
     line-height: 1.28;
     font-weight: 500;
@@ -183,22 +192,67 @@
     max-width: 660px;
   }
   .hint { margin-top: 12px; white-space: pre-wrap; color: var(--muted); }
-  .blank {
-    display: inline-block;
-    width: 4.25em;
-    vertical-align: baseline;
-    border-bottom: 2px solid var(--sky);
+  #cloze-front { --gap-width: 2.4em; letter-spacing: -0.02em; }
+  #cloze-front:is(:lang(zh), :lang(ja)):not([lang$="-Latn"]) { --gap-width: 2em; letter-spacing: 0; }
+  .cloze-gap, #cloze-front mark { display: inline-block; }
+  #cloze-front:is(:lang(zh), :lang(ja)):not([lang$="-Latn"]) :is(.cloze-gap, mark) { margin-inline: 0.12em; }
+  .cloze-gap {
+    inline-size: var(--gap-width);
+    border-bottom: 2px solid color-mix(in srgb, var(--sky) 75%, transparent);
+  }
+  #cloze-front mark {
+    min-inline-size: var(--gap-width);
+    color: var(--sky);
+    background: transparent;
     text-align: center;
   }
-  .blank > span {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: .5em;
-    color: var(--muted);
-    font-weight: 400;
-    white-space: nowrap;
+  #cloze-front[lang="zh-Latn"] mark {
+    color: var(--ink);
+    border-bottom: 2px solid color-mix(in srgb, var(--ink) 45%, transparent);
   }
+  ruby {
+    -webkit-ruby-position: after;
+    ruby-position: under;
+    ruby-align: center;
+    font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+    letter-spacing: 0;
+  }
+  rt {
+    font: 500 clamp(15px, 2.3vw, 17px)/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    letter-spacing: -0.01em;
+    padding: 3px .08em 0;
+    color: color-mix(in srgb, var(--ink) 74%, var(--muted));
+  }
+  .word { white-space: nowrap; }
+  #cloze-front:has(rt) {
+    --gap-width: 2.2em;
+    font-size: clamp(32px, 5vw, 42px);
+    line-height: 1.55;
+    letter-spacing: 0;
+  }
+  #cloze-front:has(rt) :is(.cloze-gap, mark) { margin-inline: .14em; }
+  #cloze-front mark:has(rt) { padding-bottom: 4px; }
+  #cloze-front .word + .word { margin-left: .12em; }
+  #cloze-translation {
+    width: min(100%, 660px);
+    margin-top: 14px;
+    font-size: 19px;
+    line-height: 1.45;
+    color: var(--ink);
+    opacity: .82;
+    text-align: center;
+    text-wrap: balance;
+  }
+  #cloze-cue {
+    width: min(100%, 660px);
+    margin-top: 14px;
+    font-size: 15px;
+    color: var(--muted);
+    text-align: center;
+  }
+  #cloze-translation + #cloze-cue { margin-top: 8px; }
+  #card-stage[data-kind="cloze"] .hint { font-size: 14px; }
+  #cloze-cue + .hint { margin-top: 6px; }
   .contrast {
     display: grid;
     width: min(100%, 760px);
@@ -278,14 +332,14 @@
   }
   .waveform rect { opacity: .4; }
   .waveform .played { fill: var(--sky); opacity: 1; }
-  .audio-tools, .record-tools, .record-actions {
+  .audio-tools {
     display: flex;
     flex-wrap: wrap;
     gap: 0 12px;
     justify-content: center;
     align-items: center;
+    margin-top: 8px;
   }
-  .audio-tools { margin-top: 8px; }
   #slow-toggle { font-variant-numeric: tabular-nums; min-width: 84px; }
   #audio-unavailable { font-size: 14px; color: var(--muted); padding: 6px 0; }
   #typed-response { margin-top: 22px; width: min(320px, 100%); }
@@ -328,6 +382,27 @@
   }
   .pinyin { font-size: var(--pinyin); line-height: 1.4; }
   .pinyin span { white-space: nowrap; }
+  .spoken-first .pinyin { font-size: clamp(30px, 4.5vw, 32px); font-weight: 500; }
+  .spoken-first .pinyin:has(rt) {
+    font-size: clamp(44px, 7vw, 56px);
+    line-height: 1.3;
+    letter-spacing: .02em;
+  }
+  .spoken-first rt {
+    font-size: clamp(19px, 3.2vw, 22px);
+    padding-top: 4px;
+  }
+  .spoken-first .hanzi.unaligned {
+    font-size: clamp(34px, 5.5vw, 44px);
+    font-weight: 500;
+    color: var(--ink);
+    line-height: 1.25;
+    margin-bottom: 4px;
+  }
+  #card-prompt + .hanzi.unaligned { margin-top: 8px; }
+  .pair-answer .spoken-first .pinyin { font-size: clamp(19px, 3.2vw, 24px); }
+  .pair-answer .spoken-first .pinyin:has(rt) { font-size: clamp(34px, 5vw, 44px); }
+  .pair-answer .spoken-first rt { font-size: clamp(16px, 2.8vw, 19px); }
   /* Identical wrapping cells allow each character to sit on its syllable. */
   .aligned {
     --zh-row: calc(var(--hanzi) * 1.2);
@@ -371,9 +446,9 @@
   }
   #typed-diff .correction { display: inline-block; color: var(--coral); margin-left: 8px; }
   .accepted { flex-basis: 100%; }
-  #english, #answer, #cloze-filled { font-size: 24px; white-space: pre-wrap; }
-  #answer, #cloze-filled { width: min(100%, 660px); max-width: 660px; }
-  #cloze-filled mark { color: var(--sky); background: transparent; font-weight: 600; }
+  #english, #answer { font-size: 24px; white-space: pre-wrap; }
+  .spoken-first ~ #english { font-size: clamp(22px, 3.5vw, 24px); }
+  #answer { width: min(100%, 660px); max-width: 660px; }
   #literal { color: var(--muted); font-style: italic; }
   .pair-answer { min-width: 0; }
   @media (min-width: 640px) {
@@ -394,6 +469,8 @@
     justify-content: center;
     gap: 4px 14px;
   }
+  #card-stage > #recording-strip { margin-top: 28px; }
+  #recording-strip #slow-toggle kbd { order: 1; }
   #pitch-contour { flex-basis: 100%; margin: 8px auto 0; width: min(320px, 100%); }
   #record-toggle { font-size: 15px; color: var(--ink); }
   #record-toggle .dot, #record-toggle[aria-pressed="true"] { color: var(--coral); }
@@ -401,12 +478,15 @@
   #recording-status:empty { display: none; }
   #pitch-contour svg { width: 100%; }
   #pitch-contour figcaption { font-size: 12px; color: var(--muted); }
-  #play-model { color: var(--sky); }
+  #reveal-listen { color: var(--sky); }
+  #reveal-listen { gap: 10px; padding: 6px 14px; }
   #play-self:enabled { color: var(--violet); }
 
   #actions { margin-top: auto; }
-  #reveal-button {
+  #reveal-button, #stop-today {
+    appearance: none;
     width: 224px;
+    max-width: 100%;
     height: 52px;
     gap: 14px;
     font-weight: 600;
@@ -416,8 +496,7 @@
   }
   #reveal-button kbd {
     color: inherit;
-    border-color: currentColor;
-    opacity: .7;
+    border-color: color-mix(in srgb, currentColor 55%, transparent);
     padding: 0 6px;
   }
   #rating-bar {
@@ -494,7 +573,9 @@
     padding: 40px 0;
   }
   #completion-title { font-size: 36px; }
-  #completion-summary { color: var(--muted); }
+  #completion-summary, #collapse-guard p { color: var(--muted); }
+  #collapse-guard { text-wrap: balance; }
+  #stop-today { margin-top: 12px; }
   #tutor-cta {
     display: grid;
     justify-items: center;
@@ -505,7 +586,7 @@
   }
   #tutor-cta button { color: var(--ink); }
   #overflow-button { margin-top: 8px; color: var(--sky); }
-  #undo-toast, #status-message:not(:empty) {
+  #status-message:not(:empty) {
     z-index: 2;
     left: 50%;
     transform: translateX(-50%);
@@ -516,17 +597,6 @@
     border: 1px solid var(--line);
     background: var(--surface);
     font-size: 14px;
-  }
-  #undo-toast {
-    position: absolute;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    bottom: max(14px, env(safe-area-inset-bottom));
-    padding-block: 2px;
-  }
-  #undo-button { color: var(--sky); padding-inline: 4px; }
-  #status-message:not(:empty) {
     position: fixed;
     top: max(14px, env(safe-area-inset-top));
     pointer-events: none;
@@ -548,7 +618,6 @@
   #shortcuts-dialog dd { text-align: right; }
   #shortcuts-dialog kbd { display: inline-block; border-color: var(--muted); }
   @media (max-height: 780px) {
-    #card-stage { padding-top: 44px; }
     #header { min-height: 64px; }
     #audio-stage { margin-top: 24px; }
     #typed-response { margin-top: 14px; }
@@ -562,7 +631,6 @@
       --gutter: 20px;
       --pair: 173px;
       --pair-gap: 10px;
-      scrollbar-gutter: auto;
     }
     #header { min-height: 64px; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
     #wordmark { font-size: 20px; }
@@ -572,6 +640,7 @@
     #progress-strip { font-size: 12px; gap: 8px 12px; }
     #card-stage { padding-top: clamp(32px, 7svh, 72px); }
     #card-prompt { margin-top: 12px; }
+    #cloze-translation { font-size: 17px; }
     .contrast { grid-template-columns: minmax(0, 1fr); margin-top: 12px; }
     .side { font-size: 19px; padding: 18px 4px; }
     .side + .side { border-left: 0; border-top: 1px solid var(--line); }
@@ -584,7 +653,7 @@
     #card-stage > .paired, #tone-pair-reveal { width: calc(var(--pair) * 2 + var(--pair-gap)); max-width: 100vw; }
     #typed-response { margin-top: 14px; }
     #reveal-content { gap: 10px; margin-top: 18px; }
-    #english, #answer, #cloze-filled { font-size: 20px; }
+    #english, #answer { font-size: 20px; }
     #reveal-button { width: 100%; }
     #rating-bar { gap: 6px; }
     #rating-bar button { font-size: 14px; min-height: 68px; border-radius: 10px; }
@@ -592,8 +661,6 @@
     #card-footer { column-gap: 2px; }
     #card-footer:has(#flag-composer) #flag-composer { order: 1; }
     #lineage { order: 2; }
-    .record-actions { gap: 0 2px; }
-    .record-actions .tool { font-size: 13px; }
   }
   @media (max-width: 359px) {
     :root { --gutter: 14px; }
@@ -618,13 +685,6 @@
       </svg>
     </div>
     <div class="settings">
-      <button class="tool" id="sound-toggle" data-testid="sound-toggle" aria-label="Feedback sounds" title="Feedback sounds" aria-pressed="false">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M3 9h4l5-4v14l-5-4H3Z"/>
-          <path class="off" d="m16 10 5 5m0-5-5 5"/>
-          <path class="on" d="M16 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/>
-        </svg>
-      </button>
       <button class="tool" id="theme-toggle" data-testid="theme-toggle" aria-label="Switch to light mode" title="Switch theme">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <g class="sun">
@@ -642,6 +702,7 @@
     </div>
     <span id="progress-count" data-testid="progress-count"></span>
     <span id="progress-estimate" data-testid="progress-estimate"></span>
+    <button type="button" class="tool" id="undo-button" data-testid="undo-button" title="Undo last rating" hidden>Undo <kbd aria-hidden="true">⌘Z</kbd></button>
   </div>
   <main id="room" aria-label="The Listening Room" aria-busy="true"></main>
   <div id="status-message" data-testid="status-message" role="status" aria-live="polite"></div>
@@ -653,12 +714,12 @@ const byId = id => document.getElementById(id);
 const root = byId("reviewer");
 const room = byId("room");
 const courses = byId("course-select");
-const sound = byId("sound-toggle");
 const theme = byId("theme-toggle");
-const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const undoButton = byId("undo-button");
+const hasMic = !!(navigator.mediaDevices && window.MediaRecorder);
 const slotNames = ["a", "b"];
 const kinds = {
-  basic: "Recall", cloze: "Fill in the blank", contrast: "Contrast",
+  basic: "Recall", cloze: "Cloze", contrast: "Contrast",
   audio_listen: "Listen", audio_produce: "Speak", tone_pair: "Tone pair"
 };
 
@@ -706,11 +767,6 @@ theme.addEventListener("click", () => {
   try { localStorage.setItem("elenchus.theme", mode); } catch { /* Use this tab's theme. */ }
 });
 
-sound.addEventListener("click", () => {
-  pressed(sound, sound.getAttribute("aria-pressed") !== "true");
-  feedback();
-});
-
 let messageTimer;
 function status(message) {
   clearTimeout(messageTimer);
@@ -724,6 +780,7 @@ let generation = 0;
 let controller;
 let state;
 let overflow = 0;
+let ignoreCollapse = 0;
 let view = null;
 
 function phase() {
@@ -736,8 +793,7 @@ function setPhase(next) {
   room.inert = busy;
   room.setAttribute("aria-busy", String(busy));
   courses.disabled = !state || next === "rating";
-  const undo = byId("undo-button");
-  if (undo) undo.disabled = busy;
+  undoButton.disabled = busy;
 }
 
 function resetView() {
@@ -773,17 +829,17 @@ function cardPath(card, action) {
   return "/api/cards/" + encodeURIComponent(card.slug) + "/" + encodeURIComponent(card.id) + "/" + action;
 }
 
-function retention(queue) {
-  return queue.retention_30d !== null && queue.retention_samples >= 10
-    ? Math.round(queue.retention_30d * 100) + "% retention" : "";
+function queueParams(course) {
+  return { course, overflow, ignore_collapse: ignoreCollapse };
 }
 
 function updateHeader() {
   const { queue, selected_course } = state;
+  const hideDue = queue.reentry_mode || queue.collapse_guard;
   const allDue = selected_course === "all" ? queue.total_due :
     state.courses.reduce((sum, course) => sum + course.due_count, 0);
   function option(slug, name, count) {
-    const item = element("option", null, name + " · " + count + " due");
+    const item = element("option", null, hideDue ? name : name + " · " + count + " due");
     item.value = slug;
     return item;
   }
@@ -801,13 +857,13 @@ function updateHeader() {
   byId("progress-track").setAttribute("aria-valuemax", String(total));
   byId("progress-track").setAttribute("aria-valuenow", String(done));
   byId("progress-fill").style.width = (total ? done / total * 100 : 0) + "%";
-  byId("progress-estimate").textContent = queue.capped_count > 0 && queue.est_minutes > 0 ? "~" + queue.est_minutes + " min" : "";
-  byId("retention")?.remove();
+  const estimate = queue.reentry_mode ? "Welcome back · ~" : "~";
+  byId("progress-estimate").textContent = queue.capped_count > 0 ? estimate + queue.est_minutes + " min" : "";
 }
 
 function showError(message, course) {
   resetView();
-  hideUndo();
+  undoButton.hidden = true;
   setPhase("error");
   const notice = element("div");
   notice.className = "notice";
@@ -821,7 +877,7 @@ async function load(course, includeOverflow, fromGesture = false) {
   const id = resetView();
   overflow = includeOverflow;
   setPhase("loading");
-  const query = new URLSearchParams({ course, overflow });
+  const query = new URLSearchParams(queueParams(course));
   try {
     const data = await api("/api/state?" + query);
     if (id === generation) displayState(data, fromGesture);
@@ -839,8 +895,10 @@ courses.addEventListener("change", () => {
 function displayState(data, fromGesture) {
   state = data;
   updateHeader();
-  if (!state.queue.can_undo) hideUndo();
-  if (state.current === null) {
+  if (state.queue.collapse_guard) {
+    renderPause();
+    setPhase("paused");
+  } else if (state.current === null) {
     renderCompletion();
     setPhase("complete");
   } else {
@@ -855,12 +913,18 @@ function displayState(data, fromGesture) {
       playModel("a", { autoplay: true });
     }
   }
+  undoButton.hidden = !(state.queue.can_undo && (data.last_action || phase() === "paused"));
   window.scrollTo(0, 0);
 }
 
 async function reveal() {
   if (phase() !== "front" || view.savingFlag) return;
   const active = view;
+  const playOnReveal = active.card.kind === "cloze" || active.card.kind === "audio_produce";
+  // Use the tap while it is still active. Mobile browsers can block audio.play() after the fetches.
+  if (playOnReveal && window.AudioContext) {
+    try { context().resume().catch(() => {}); } catch { /* The media element can still play. */ }
+  }
   const input = byId("typed-input");
   active.typed = input?.value || "";
   if (input) {
@@ -869,9 +933,11 @@ async function reveal() {
   }
   setPhase("revealing");
   stopPlayback();
+  const saved = stopCapture(); // A cold recording survives the reveal so it can be compared.
   let result;
   try {
     result = await api(cardPath(active.card, "reveal"), { typed: active.typed });
+    await saved;
   } catch {
     if (generation !== active.generation) return;
     if (input) input.readOnly = false;
@@ -880,10 +946,12 @@ async function reveal() {
     return;
   }
   if (generation !== active.generation) return;
+  // If MediaRecorder.onstop stalled past the timeout, release the capture lock so model playback still works.
+  if (capture) stopCapture(true);
   active.reveal = result;
   renderBack(active);
   setPhase("back");
-  feedback();
+  if (playOnReveal && result.back.audio_url_a) playModel("a", { autoplay: true });
 }
 
 async function rate(rating) {
@@ -891,12 +959,11 @@ async function rate(rating) {
   const active = view;
   const course = state.selected_course;
   setPhase("rating");
-  hideUndo();
   stopPlayback();
   discardRecording();
   const body = {
     rating, typed: active.typed, ms: Math.round(performance.now() - active.started),
-    audio_replays: active.replays, course, overflow
+    audio_replays: active.replays, expected_reps: active.card.reps, ...queueParams(course)
   };
   let data;
   try {
@@ -909,19 +976,16 @@ async function rate(rating) {
   if (generation !== active.generation) return;
   resetView();
   displayState(data, true);
-  showUndo(data.last_action.rated_label);
-  feedback();
 }
 
 async function undo() {
-  if (!["front", "back", "complete"].includes(phase()) || !state.queue.can_undo || view?.savingFlag) return;
+  if (!["front", "back", "paused", "complete"].includes(phase()) || !state.queue.can_undo || view?.savingFlag) return;
   const course = state.selected_course;
-  hideUndo();
   const id = resetView();
   setPhase("loading");
   courses.disabled = true;
   try {
-    const data = await api("/api/undo", { course, overflow });
+    const data = await api("/api/undo", queueParams(course));
     if (id !== generation) return;
     displayState(data, true);
     status("Rating undone");
@@ -930,24 +994,7 @@ async function undo() {
   }
 }
 
-let undoTimer;
-function hideUndo() {
-  clearTimeout(undoTimer);
-  byId("undo-toast")?.remove();
-}
-
-function showUndo(label) {
-  hideUndo();
-  if (!state.queue.can_undo) return;
-  const toast = element("div", "undo-toast");
-  const note = element("span", null, "Rated " + label + " · ");
-  note.setAttribute("role", "status");
-  const action = button("undo-button", "Undo ", undo);
-  action.append(keycap("⌘Z"));
-  toast.append(note, action);
-  root.append(toast);
-  undoTimer = setTimeout(hideUndo, 5000);
-}
+undoButton.addEventListener("click", undo);
 
 // Fronts are built only from the public projection of the current card.
 function isBlind(card) {
@@ -955,23 +1002,33 @@ function isBlind(card) {
 }
 
 function alignProse(node) {
-  if (node.textContent.length > 62 || node.textContent.includes("\n")) node.classList.add("prose");
+  const text = node.cloneNode(true);
+  text.querySelectorAll("rt").forEach(rt => rt.remove());
+  if (text.textContent.length > 62 || text.textContent.includes("\n")) node.classList.add("prose");
 }
 
-function cloze(segments, filled) {
-  const node = element(filled ? "p" : "span", filled ? "cloze-filled" : "cloze-front");
+function cloze(front, segments = front.cloze_segments) {
+  const node = element("span", "cloze-front");
+  node.lang = front.lang;
   for (const segment of segments) {
     if (segment.type === "blank") {
       const gap = element("span");
-      gap.className = "blank";
-      gap.append(element("span", null, segment.hint || "\u00a0"));
-      if (!segment.hint) gap.setAttribute("aria-label", "Blank");
+      gap.className = "cloze-gap";
+      gap.setAttribute("role", "img");
+      gap.setAttribute("aria-label", "Blank");
       node.append(gap);
+    } else if (segment.type === "fill") {
+      const mark = element("mark");
+      if (front.lang === "zh-Latn") {
+        mark.append(...(rubyPinyin(segment.value, segment.hanzi) || tonedPinyin(segment.value)));
+      } else {
+        mark.textContent = segment.value;
+      }
+      node.append(mark);
     } else {
-      node.append(element(segment.type === "fill" ? "mark" : "span", null, segment.value));
+      node.append(...(rubyPinyin(segment.value, segment.hanzi, false) || [segment.value]));
     }
   }
-  if (filled) alignProse(node);
   return node;
 }
 
@@ -990,7 +1047,10 @@ function contrast(data, revealed) {
   return node;
 }
 
-const eyebrowTags = new Set(["cue", "crux", "formula", "boundary", "timeline", "repair"]);
+const tasks = {
+  audio_listen: "What does it mean?", tone_pair: "Compare A and B", audio_produce: "Say it aloud"
+};
+const eyebrowTags = new Set(["grammar", "cue", "crux", "formula", "boundary", "timeline", "repair"]);
 
 function renderFront(active) {
   const { card } = active;
@@ -1000,19 +1060,31 @@ function renderFront(active) {
   const roleTag = !isBlind(card) && Array.isArray(card.tags)
     ? card.tags.find(t => eyebrowTags.has(String(t).toLowerCase()))
     : null;
-  const label = roleTag || kinds[kind];
-  stage.append(element("p", "card-eyebrow", (card.course_topic + " · " + label).toUpperCase()));
+  const label = roleTag || (kind === "cloze" && front.anchor ? "Grammar" : kinds[kind]);
+  const eyebrow = state.selected_course === "all" ? (card.course_topic + " · " + label) : label;
+  stage.append(element("p", "card-eyebrow", eyebrow.toUpperCase()));
+  if (front.anchor && !front.anchor_inline && !isBlind(card)) stage.append(element("p", "card-anchor", front.anchor));
+  const genericListen = kind === "audio_listen"
+    && ["listen", "listen carefully"].includes(front.prompt.trim().toLowerCase());
+  const hasPrompt = !!front.prompt && !genericListen;
   // The raw prompt for a cloze can contain the literal {{c1::answer}}.
-  if (kind === "cloze" || front.prompt) {
+  if (kind === "cloze" || hasPrompt) {
     const prompt = element("h1", "card-prompt");
-    if (kind === "cloze") prompt.append(cloze(front.cloze_segments, false));
+    if (kind === "cloze") prompt.append(cloze(front));
     else prompt.textContent = front.prompt;
     alignProse(prompt);
     stage.append(prompt);
   }
+  if (kind === "audio_produce" || (isBlind(card) && !hasPrompt)) {
+    const task = element("p", "card-task", tasks[kind]);
+    task.className = "hint";
+    stage.append(task);
+  }
+  if (kind === "cloze" && front.translation) stage.append(element("p", "cloze-translation", front.translation));
+  if (kind === "cloze" && front.cloze_cue) stage.append(element("p", "cloze-cue", front.cloze_cue));
   if (kind === "contrast" && front.contrast) stage.append(contrast(front.contrast, false));
   if (front.hint && !isBlind(card)) {
-    const hint = element("p", null, front.hint);
+    const hint = element("p", "card-hint", front.hint);
     hint.className = "hint";
     stage.append(hint);
   }
@@ -1023,12 +1095,14 @@ function renderFront(active) {
     }
     if (front.audio.allow_typed) stage.append(typedResponse(front.audio.input_mode));
   }
+  if (front.can_record && hasMic) stage.append(recordingStrip());
   const actions = element("section", "actions");
   const show = button("reveal-button", "Show answer ", reveal, "");
   show.append(keycap("Space"));
   actions.append(show);
   room.append(stage, actions, element("footer", "card-footer"));
   renderFooter(active);
+  updateRecordingControls();
 }
 
 // A preview only transliterates the learner's input. It has no answer data.
@@ -1083,11 +1157,101 @@ function toneNumber(syllable) {
   return 5;
 }
 
-function reading(data, pair = false) {
+const pinyinSyllableRe = /(?:zh|ch|sh|[bpmfdtnlgkhjqxrzcsyw])?(?:iao|iou|uai|uei|io(?=ng)|ia|ie|iu|ua|ue|ui|uo|üe|ai|ei|ao|ou|er|[aeiouü])(?:ng(?![aeiouü])|n(?![aeiouü]))?(?:r(?![aeiouü]))?/gi;
+
+function stripToneMarks(text) {
+  return text.normalize("NFD").replace(/[\u0300\u0301\u0304\u030c]/g, "").normalize("NFC");
+}
+
+function toneCount(text) {
+  return (text.normalize("NFD").match(/[\u0300\u0301\u0304\u030c]/g) || []).length;
+}
+
+function splitPinyinWord(word) {
+  const nfc = word.normalize("NFC");
+  const plain = stripToneMarks(nfc);
+  if (plain.length !== nfc.length) return [nfc];
+  const parts = [];
+  let pos = 0;
+  while (pos < plain.length) {
+    pinyinSyllableRe.lastIndex = pos;
+    const match = pinyinSyllableRe.exec(plain);
+    if (!match || match.index !== pos || !match[0]) return [nfc];
+    let len = match[0].length;
+    while (len > 1 && toneCount(nfc.slice(pos, pos + len)) > 1) len--;
+    parts.push(nfc.slice(pos, pos + len));
+    pos += len;
+  }
+  return parts.length ? parts : [nfc];
+}
+
+function tonedPinyin(text) {
+  return markPinyin(text).split(/([\p{L}\p{M}\p{N}]+)/u).flatMap((run, i) => {
+    if (i % 2 === 0 || !run) return run ? [run] : [];
+    return splitPinyinWord(run).map(part => {
+      const syllable = element("span", null, part);
+      syllable.dataset.tone = toneNumber(part);
+      return syllable;
+    });
+  });
+}
+
+// Sets prominent characters above each corresponding pinyin syllable, or returns null when counts do not align.
+function rubyPinyin(text, hanzi, toned = true) {
+  const characters = (hanzi || "").match(/[\p{L}\p{N}]/gu);
+  if (!characters) return null;
+  let pos = 0;
+  const nodes = markPinyin(text).split(/(\s+)/).filter(Boolean).map(chunk => {
+    if (!chunk.trim()) return " ";
+    const word = element("span");
+    word.className = "word";
+    chunk.split(/([\p{L}\p{M}\p{N}]+)/u).forEach((run, i) => {
+      if (i % 2 === 0) return word.append(run);
+      for (const part of splitPinyinWord(run)) {
+        const plain = stripToneMarks(part).toLowerCase();
+        const erhua = plain !== "er" && plain.endsWith("r") && /[儿兒]/.test(characters[pos + 1]);
+        const chars = characters.slice(pos, pos += erhua ? 2 : 1).join("");
+        const ruby = element("ruby", null, chars);
+        ruby.lang = "zh";
+        const rt = element("rt", null, part);
+        rt.lang = "zh-Latn";
+        if (toned) rt.dataset.tone = toneNumber(part);
+        ruby.append(rt);
+        word.append(ruby);
+      }
+    });
+    return word;
+  });
+  return pos === characters.length ? nodes : null;
+}
+
+// Fallback when characters cannot pair 1-to-1 with syllables: still keep characters prominent above pinyin.
+function unalignedHanzi(text, id) {
+  const node = element("p", id, text);
+  node.className = "hanzi unaligned";
+  node.lang = "zh";
+  return node;
+}
+
+function reading(data, pair = false, spokenFirst = false) {
   const node = element("div");
-  node.className = "reading";
-  const characters = Array.from(data.hanzi.replace(/\s/g, ""));
-  const syllables = markPinyin(data.pinyin).split(/[\s'’]+/).filter(Boolean);
+  node.className = spokenFirst ? "reading spoken-first" : "reading";
+  if (spokenFirst) {
+    const paired = rubyPinyin(data.pinyin || "", data.hanzi);
+    if (data.hanzi && !paired) node.append(unalignedHanzi(data.hanzi, pair ? null : "hanzi"));
+    if (data.pinyin) {
+      const line = element("div", pair ? null : "pinyin");
+      line.className = "pinyin";
+      line.lang = paired ? "zh" : "zh-Latn";
+      line.append(...(paired || tonedPinyin(data.pinyin)));
+      node.append(line);
+    }
+    return node;
+  }
+  const characters = Array.from((data.hanzi || "").replace(/\s/g, ""));
+  const words = markPinyin(data.pinyin || "").split(/[\s'’]+/).filter(Boolean);
+  const wordSyllables = words.map(splitPinyinWord);
+  const syllables = wordSyllables.flat();
   const aligned = characters.length > 0 && characters.length === syllables.length;
   if (aligned) node.classList.add("aligned");
   const hanzi = element("div", pair ? null : "hanzi");
@@ -1096,23 +1260,25 @@ function reading(data, pair = false) {
   hanzi.lang = "zh";
   pinyin.className = "pinyin";
   pinyin.lang = "zh-Latn";
-  if (data.hanzi) {
-    if (!aligned) hanzi.textContent = data.hanzi;
-    node.append(hanzi);
-  }
-  syllables.forEach((word, i) => {
-    const syllable = element("span", null, word);
-    syllable.dataset.index = i;
-    syllable.dataset.tone = toneNumber(word);
-    if (aligned) {
-      const character = element("span", null, characters[i]);
-      const width = "max(calc(var(--hanzi) * 1.2), calc(var(--pinyin) * " + (word.length * .65 + .5) + "))";
-      for (const cell of [character, syllable]) cell.style.setProperty("--cell", width);
-      hanzi.append(character);
-    }
-    if (i) pinyin.append(" ");
-    pinyin.append(syllable);
+  let idx = 0;
+  wordSyllables.forEach((parts, wIdx) => {
+    if (wIdx && !aligned) pinyin.append(" ");
+    parts.forEach(part => {
+      const syllable = element("span", null, part);
+      syllable.dataset.index = idx;
+      syllable.dataset.tone = toneNumber(part);
+      if (aligned) {
+        const character = element("span", null, characters[idx]);
+        const width = "max(calc(var(--hanzi) * 1.2), calc(var(--pinyin) * " + (part.length * .65 + .5) + "))";
+        for (const cell of [character, syllable]) cell.style.setProperty("--cell", width);
+        hanzi.append(character);
+      }
+      pinyin.append(syllable);
+      idx++;
+    });
   });
+  if (data.hanzi && !aligned) hanzi.textContent = data.hanzi;
+  if (data.hanzi) node.append(hanzi);
   if (syllables.length) node.append(pinyin);
   return node;
 }
@@ -1148,13 +1314,13 @@ function typedDiff(items) {
   return diff;
 }
 
-function revealPair(pair) {
+function revealPair(pair, spokenFirst = false) {
   const node = element("div", "tone-pair-reveal");
   for (const slot of slotNames) {
     const word = pair[slot];
     const part = element("div");
     part.className = "pair-answer";
-    part.append(element("small", null, slot.toUpperCase()), reading(word, true));
+    part.append(element("small", null, slot.toUpperCase()), reading(word, true, spokenFirst));
     if (word.english) part.append(element("p", null, word.english));
     node.append(part);
   }
@@ -1163,6 +1329,8 @@ function revealPair(pair) {
 
 function renderBack(active) {
   const { back, intervals, can_record } = active.reveal;
+  const { front } = active.card;
+  const spokenFirst = back.script_policy === "spoken_first";
   const hasDiff = !!(back.typed_diff?.items?.length);
   const diffShowsSandhi = hasDiff && back.typed_diff.items.some(item => item.sandhi_match);
   // Remove redundant raw typed input when empty or already represented by the colored typed diff.
@@ -1170,36 +1338,76 @@ function renderBack(active) {
   else byId("typed-preview")?.remove();
   const content = element("div", "reveal-content");
   content.setAttribute("aria-live", "polite");
-  if (back.hanzi || back.pinyin) content.append(reading(back));
-  if (back.sandhi_pinyin && back.sandhi_pinyin !== back.pinyin && !diffShowsSandhi) {
-    content.append(element("p", "sandhi-pinyin", back.sandhi_pinyin));
+  if (back.cloze_filled) {
+    byId("cloze-front").replaceWith(cloze(front, back.cloze_filled));
+    byId("cloze-cue")?.remove();
+    byId("card-hint")?.remove();
   }
-  if (hasDiff) content.append(typedDiff(back.typed_diff.items));
-  if (back.english) content.append(element("p", "english", back.english));
-  if (back.literal) content.append(element("p", "literal", back.literal));
-  const audio = active.card.front.audio;
-  const mandarin = audio?.lang.toLowerCase().startsWith("zh");
-  const hasSpecialized = !!(back.tone_pair || back.cloze_filled || back.contrast_reveal);
-  if (back.answer && !hasSpecialized && (!mandarin || active.card.kind === "basic" || (!back.hanzi && !back.english))) {
+  if (active.card.kind === "audio_produce") byId("card-task").remove();
+  if (back.anchor && !front.anchor_inline && !byId("card-anchor")) {
+    content.append(element("p", "card-anchor", back.anchor));
+  }
+  // Tone pairs carry both readings in their own A/B panel.
+  const pinyin = back.cloze_matches_pinyin || back.tone_pair ? "" : back.pinyin;
+  const hanziShown = back.cloze_matches_hanzi || back.tone_pair || (back.cloze_inline_hanzi && !pinyin);
+  const hanzi = hanziShown ? "" : back.hanzi;
+  if (spokenFirst && back.cloze_filled && hanzi && !pinyin) {
+    byId("card-prompt").before(unalignedHanzi(hanzi, "hanzi"));
+  } else if (pinyin || hanzi) {
+    content.append(reading({ hanzi, pinyin }, false, spokenFirst));
+  }
+  if (back.sandhi_pinyin && back.sandhi_pinyin !== back.pinyin && !diffShowsSandhi && !back.tone_pair) {
+    const sandhi = element("p", "sandhi-pinyin");
+    const paired = back.cloze_inline_hanzi && rubyPinyin(back.sandhi_pinyin, back.hanzi, false);
+    sandhi.append(...(paired || [back.sandhi_pinyin]));
+    content.append(sandhi);
+  }
+  if (hasDiff) {
+    const diff = typedDiff(back.typed_diff.items);
+    if (spokenFirst) content.prepend(diff); // Keep the meaning next to the pinyin.
+    else content.append(diff);
+  }
+  const norm = s => (s || "").trim().toLowerCase();
+  const shownFrontEnglish = (active.card.kind === "cloze" && norm(front.translation))
+    || (active.card.kind === "audio_produce" && norm(front.prompt))
+    || "";
+  const showEnglish = !!(back.english && !back.tone_pair && norm(back.english) !== shownFrontEnglish);
+  if (showEnglish) content.append(element("p", "english", back.english));
+  const literal = back.literal ? element("p", "literal", back.literal) : null;
+  if (literal && !(spokenFirst && back.cloze_filled)) content.append(literal);
+  const shownValues = new Set([pinyin, hanzi, showEnglish ? back.english : "", shownFrontEnglish].map(norm).filter(Boolean));
+  const pairHasText = !!(back.tone_pair && slotNames.some(s => back.tone_pair[s]?.pinyin || back.tone_pair[s]?.english));
+  const showAnswer = !!(
+    back.answer
+    && !back.cloze_filled
+    && !back.contrast_reveal
+    && (!back.tone_pair || !pairHasText)
+    && !shownValues.has(norm(back.answer))
+  );
+  if (showAnswer) {
     const answer = element("p", "answer", back.answer);
     alignProse(answer);
     content.append(answer);
   }
-  if (back.cloze_filled) content.append(cloze(back.cloze_filled, true));
   if (back.contrast_reveal) content.append(contrast(back.contrast_reveal, true));
-  if (back.tone_pair) content.append(revealPair(back.tone_pair));
+  if (back.tone_pair) content.append(revealPair(back.tone_pair, spokenFirst));
   if (back.explanation) {
     const explanation = element("p", "explanation", back.explanation);
     alignProse(explanation);
     content.append(explanation);
   }
-  if (can_record === true && navigator.mediaDevices && window.MediaRecorder) {
-    for (const slot of slotNames) {
-      const url = back["audio_url_" + slot];
-      if (url && !active.clips.has(slot)) prepareClip(active, slot, url);
-    }
-    content.append(recordingStrip());
+  if (literal && spokenFirst && back.cloze_filled) content.append(literal);
+  const controls = byId("recording-strip")
+    || (can_record && hasMic ? recordingStrip() : element("section", "recording-strip"));
+  if (back.audio_url_a && !active.clips.has("a")) {
+    prepareClip(active, "a", back.audio_url_a);
+    const listen = button("reveal-listen", "▶ Listen ", () => playModel("a"), "surface");
+    listen.setAttribute("aria-keyshortcuts", "R");
+    listen.append(keycap("R"));
+    controls.prepend(listen, slowToggle());
   }
+  if (back.audio_url_b && !active.clips.has("b")) prepareClip(active, "b", back.audio_url_b);
+  if (controls.childElementCount) content.append(controls);
   byId("card-stage").append(content);
   updateRecordingControls();
 
@@ -1215,7 +1423,17 @@ function renderBack(active) {
     bar.append(action);
   });
   byId("actions").replaceChildren(bar);
+  syncBlindRatingGuard(active);
   renderFooter(active);
+}
+
+function syncBlindRatingGuard(active) {
+  const good = byId("rate-2");
+  if (!good || !active || !isBlind(active.card)) return;
+  const allFailed = active.clips.size > 0 && [...active.clips.values()].every(c => c.failed);
+  good.disabled = allFailed;
+  const note = byId("interval-2");
+  if (note && allFailed) note.textContent = "Audio unavailable";
 }
 
 // Context and flag notes stay out of blind fronts, including reopened composers.
@@ -1358,6 +1576,26 @@ async function copyRequest() {
   } catch { status("Copy this message for your tutor: fix my cards"); }
 }
 
+function renderPause() {
+  const panel = element("section", "collapse-guard");
+  panel.className = "notice";
+  panel.append(
+    element("h1", null, "Time for a break?"),
+    element("p", null, "You’ve been moving through cards unusually quickly."),
+    button("stop-today", "Stop for today", () => {
+      const done = element("section", "completion");
+      done.append(element("h1", "completion-title", "Good call. See you tomorrow."));
+      room.replaceChildren(done);
+      setPhase("complete");
+    }, ""),
+    button("continue-anyway", "Continue anyway", () => {
+      ignoreCollapse = 1;
+      load(state.selected_course, overflow, true);
+    })
+  );
+  room.append(panel);
+}
+
 function renderCompletion() {
   const { queue, courses } = state;
   const panel = element("section", "completion");
@@ -1367,10 +1605,12 @@ function renderCompletion() {
   // The session counts can include the same cards as the course totals.
   const flagged = Math.max(queue.flagged_in_session, courses.reduce((n, c) => n + c.flagged_count, 0));
   const leeches = Math.max(queue.leeches_in_session, courses.reduce((n, c) => n + c.leech_count, 0));
-  if (flagged || leeches) {
+  const counts = [];
+  if (flagged || leeches) counts.push(flagged + " flagged", leeches + (leeches === 1 ? " leech" : " leeches"));
+  if (queue.intraday_stuck > 0) counts.push(queue.intraday_stuck + " paused for repair");
+  if (counts.length) {
     const cta = element("div", "tutor-cta");
-    const counts = flagged + " flagged · " + leeches + (leeches === 1 ? " leech" : " leeches");
-    cta.append(element("p", null, counts), button(null, "Tell your tutor: fix my cards", copyRequest, "surface"));
+    cta.append(element("p", null, counts.join(" · ")), button(null, "Tell your tutor: fix my cards", copyRequest, "surface"));
     panel.append(cta);
   }
   if (queue.overflow_available > 0) {
@@ -1413,7 +1653,6 @@ function openShortcuts() {
 
 // Model audio is fetched once. Playback and analysis share the same WAV bytes.
 let audioContext;
-let chime;
 let playback = null;
 let comparisonTimer;
 
@@ -1428,40 +1667,6 @@ async function decode(blob) {
   } catch {
     return null; // The media element may still be able to play this recording.
   }
-}
-
-function silenceFeedback() {
-  if (chime) chime.disconnect();
-  chime = null;
-}
-
-function feedback() {
-  silenceFeedback();
-  if (sound.getAttribute("aria-pressed") !== "true" || reducedMotion.matches ||
-      playback || comparisonTimer || capture) return;
-  try {
-    playChime();
-  } catch {
-    pressed(sound, false);
-    status("Feedback sounds are unavailable.");
-  }
-}
-
-function playChime() {
-  const ctx = context();
-  if (ctx.state === "suspended") ctx.resume().catch(() => {});
-  const oscillator = ctx.createOscillator();
-  const gain = ctx.createGain();
-  const now = ctx.currentTime;
-  oscillator.frequency.value = 660;
-  gain.gain.setValueAtTime(0, now);
-  gain.gain.linearRampToValueAtTime(.025, now + .009);
-  gain.gain.exponentialRampToValueAtTime(.0001, now + .11);
-  oscillator.connect(gain);
-  gain.connect(ctx.destination);
-  oscillator.start(now);
-  oscillator.stop(now + .12);
-  chime = gain;
 }
 
 function svgNode(name, attributes) {
@@ -1533,12 +1738,16 @@ function audioStage(active) {
   tools.className = "audio-tools";
   const replay = button("replay", " Replay", () => playModel(view.selected));
   replay.prepend(keycap("R"));
+  tools.append(replay, slowToggle());
+  stage.append(slots, tools);
+  return stage;
+}
+
+function slowToggle() {
   const slow = button("slow-toggle", " 0.75×", toggleSpeed);
   slow.prepend(keycap("S"));
   pressed(slow, false);
-  tools.append(replay, slow);
-  stage.append(slots, tools);
-  return stage;
+  return slow;
 }
 
 function prepareClip(active, slot, endpoint, svg) {
@@ -1554,7 +1763,8 @@ async function fetchClip(active, clip, endpoint) {
     const blob = await response.blob();
     if (active.generation !== generation) return;
     clip.url = URL.createObjectURL(blob);
-    decode(blob).then(buffer => {
+    clip.decoded = decode(blob);
+    clip.decoded.then(buffer => {
       if (!buffer || generation !== active.generation) return;
       clip.buffer = buffer;
       if (clip.svg) drawWaveform(clip.svg, buffer);
@@ -1569,6 +1779,12 @@ function markUnavailable(clip) {
   clip.failed = true;
   const play = byId("play-" + clip.slot);
   if (play) play.disabled = true;
+  const listen = byId("reveal-listen");
+  if (listen && clip.slot === "a") {
+    listen.disabled = true;
+    listen.textContent = "Audio unavailable";
+    byId("slow-toggle").disabled = true;
+  }
   const available = [...view.clips.values()].find(item => !item.failed);
   if (view.selected === clip.slot && available) view.selected = available.slot;
   const stage = byId("audio-stage");
@@ -1582,6 +1798,7 @@ function markUnavailable(clip) {
     }
   }
   updateRecordingControls();
+  syncBlindRatingGuard(view);
 }
 
 function toggleSpeed() {
@@ -1590,7 +1807,9 @@ function toggleSpeed() {
   const toggle = byId("slow-toggle");
   toggle.replaceChildren(keycap("S"), view.slow ? " 1×" : " 0.75×");
   pressed(toggle, view.slow);
-  if (playback?.clip && playback.audio) playback.audio.playbackRate = view.slow ? .75 : 1;
+  const speed = view.slow ? .75 : 1;
+  if (playback?.clip && playback.audio) playback.audio.playbackRate = speed;
+  if (playback?.clip && playback.source) playback.source.playbackRate.value = speed;
 }
 
 // Only the owner of the current turn may advance the sweep or start a comparison.
@@ -1602,6 +1821,7 @@ function stopPlayback() {
   playback = null;
   cancelAnimationFrame(turn.frame);
   if (turn.audio) turn.audio.pause();
+  if (turn.source) turn.source.stop();
   if (turn.clip?.svg) {
     const capsule = turn.clip.svg.parentElement;
     capsule.classList.remove("playing");
@@ -1623,11 +1843,12 @@ async function startPlayback(turn, url) {
   turn.audio = audio;
   audio.preservesPitch = true;
   audio.playbackRate = turn.clip && view.slow ? .75 : 1;
-  audio.addEventListener("ended", () => {
+  function ended() {
     if (turn !== playback) return;
     stopPlayback();
     if (turn.compare) comparisonTimer = setTimeout(playSelf, 350);
-  }, { once: true });
+  }
+  audio.addEventListener("ended", ended, { once: true });
   audio.addEventListener("error", () => {
     if (turn !== playback) return;
     stopPlayback();
@@ -1638,9 +1859,22 @@ async function startPlayback(turn, url) {
     await audio.play();
   } catch (error) {
     if (turn !== playback) return;
-    stopPlayback();
-    if (!turn.autoplay && error.name !== "AbortError") status("Couldn’t play audio. Try again.");
-    return;
+    // A reveal-only clip can use the context unlocked by the original gesture.
+    const buffer = error.name === "NotAllowedError" && turn.clip && !turn.clip.svg
+      ? await turn.clip.decoded : null;
+    if (turn !== playback) return;
+    if (!buffer || audioContext.state !== "running" || (turn.autoplay && document.hidden)) {
+      stopPlayback();
+      if (!turn.autoplay && error.name !== "AbortError") status("Couldn’t play audio. Try again.");
+      return;
+    }
+    const source = audioContext.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = turn.clip && view.slow ? .75 : 1;
+    source.connect(audioContext.destination);
+    source.onended = ended;
+    turn.source = source;
+    source.start();
   }
   if (turn !== playback || !turn.clip) return;
   const { clip } = turn;
@@ -1656,7 +1890,6 @@ async function playModel(slot, { autoplay = false, compare = false } = {}) {
   const clip = view?.clips.get(slot);
   if (!clip || clip.failed || capture || (compare && !recording)) return;
   stopPlayback();
-  silenceFeedback();
   view.selected = slot;
   for (const item of view.clips.values()) {
     item.svg?.parentElement.classList.toggle("selected", view.clips.size > 1 && item.slot === slot);
@@ -1664,7 +1897,7 @@ async function playModel(slot, { autoplay = false, compare = false } = {}) {
   updateRecordingControls();
   const turn = { clip, autoplay, compare };
   playback = turn;
-  await clip.ready;
+  if (!clip.url) await clip.ready;
   if (turn !== playback) return;
   if (!clip.url || (autoplay && document.hidden)) {
     stopPlayback();
@@ -1676,7 +1909,6 @@ async function playModel(slot, { autoplay = false, compare = false } = {}) {
 function playSelf() {
   if (!recording || capture) return;
   stopPlayback();
-  silenceFeedback();
   playback = {};
   startPlayback(playback, recording.url);
 }
@@ -1688,20 +1920,13 @@ let recording = null;
 function recordingStrip() {
   const strip = element("section", "recording-strip");
   strip.setAttribute("aria-label", "Pronunciation practice");
-  const tools = element("div");
-  tools.className = "record-tools";
   const toggle = button("record-toggle", null, toggleRecording);
+  const self = button("play-self", "You", playSelf);
+  const comparison = button("play-comparison", "Compare", () => playModel(view.selected, { compare: true }));
+  comparison.setAttribute("aria-label", "Compare: play the model, then your recording");
   const note = element("span", "recording-status");
   note.setAttribute("role", "status");
-  tools.append(toggle, note);
-  const actions = element("div");
-  actions.className = "record-actions";
-  const model = button("play-model", "Model", () => playModel(view.selected));
-  const self = button("play-self", "You", playSelf);
-  const comparison = button("play-comparison", "A → B", () => playModel(view.selected, { compare: true }));
-  comparison.setAttribute("aria-label", "Play the model, then your recording");
-  actions.append(model, self, comparison);
-  strip.append(tools, actions);
+  strip.append(toggle, self, comparison, note);
   return strip;
 }
 
@@ -1711,19 +1936,21 @@ function updateRecordingControls() {
   const dot = element("span", null, "●");
   dot.className = "dot";
   dot.setAttribute("aria-hidden", "true");
-  toggle.replaceChildren(dot, capture ? " Stop " : " Record yourself ", keycap("V"));
+  toggle.replaceChildren(dot, capture ? " Stop " : recording ? " Record again " : " Record ", keycap("V"));
   pressed(toggle, !!capture);
-  const model = byId("play-model");
   const selected = view.clips.get(view.selected);
-  model.textContent = view.clips.size > 1 ? "Model " + view.selected.toUpperCase() : "Model";
-  model.disabled = !!capture || !selected || selected.failed;
-  byId("play-self").disabled = !!capture || !recording;
-  byId("play-comparison").disabled = model.disabled || !recording;
+  const noModel = !selected || selected.failed;
+  const self = byId("play-self");
+  const comparison = byId("play-comparison");
+  self.hidden = !recording;
+  comparison.hidden = !recording || noModel;
+  self.disabled = comparison.disabled = !!capture;
   for (const clip of view.clips.values()) {
     const play = byId("play-" + clip.slot);
     if (play) play.disabled = !!capture || clip.failed;
   }
-  if (byId("replay")) byId("replay").disabled = model.disabled;
+  if (byId("replay")) byId("replay").disabled = !!capture || noModel;
+  if (byId("reveal-listen")) byId("reveal-listen").disabled = !!capture || view.clips.get("a").failed;
   updateContour();
 }
 
@@ -1744,6 +1971,8 @@ function stopCapture(cancel = false) {
     byId("recording-status").textContent = "";
     updateRecordingControls();
   }
+  // The recorder flushes its audio asynchronously. Never let a stalled device block the caller.
+  return take.stopped && Promise.race([take.stopped, new Promise(done => setTimeout(done, 500))]);
 }
 
 function discardRecording() {
@@ -1777,13 +2006,12 @@ function finishCapture(take) {
 }
 
 async function toggleRecording() {
-  if (phase() !== "back" || !byId("record-toggle")) return;
+  if (!["front", "back"].includes(phase()) || !byId("record-toggle")) return;
   if (capture) {
     stopCapture();
     return;
   }
   stopPlayback();
-  silenceFeedback();
   const take = { chunks: [] };
   capture = take;
   const note = byId("recording-status");
@@ -1800,7 +2028,12 @@ async function toggleRecording() {
     recorder.ondataavailable = event => {
       if (take === capture && event.data.size) take.chunks.push(event.data);
     };
-    recorder.onstop = () => finishCapture(take);
+    take.stopped = new Promise(done => {
+      recorder.onstop = () => {
+        finishCapture(take);
+        done();
+      };
+    });
     recorder.onerror = () => {
       if (take !== capture) return;
       stopCapture(true);
@@ -1951,11 +2184,14 @@ document.addEventListener("keydown", event => {
     openShortcuts();
     return;
   }
-  if (phase() !== "front" && phase() !== "back") return;
-  if (key === " " && phase() === "front") {
+  const current = phase();
+  if (current !== "front" && current !== "back") return;
+  if (key === " " && current === "front") {
+    if (target.matches("button, a, summary")) return; // Focused interactive controls handle Space natively.
     event.preventDefault();
     reveal();
-  } else if ((key === "1" || key === "2") && phase() === "back") {
+  } else if ((key === "1" || key === "2") && current === "back") {
+    if (key === "2" && byId("rate-2")?.disabled) return;
     event.preventDefault();
     rate(key === "1" ? 1 : 3);
   } else if (key === "r") playModel(view.selected);

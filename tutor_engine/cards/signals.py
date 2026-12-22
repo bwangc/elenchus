@@ -10,11 +10,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from ..models import Session
-from .fsrs import study_day_key
-from .models import RETIRE_MIN_STABILITY_DAYS, RETIRE_MIN_SUBSKILL_LEVEL, Card
-from .queue import dedupe_due_siblings, is_card_eligible_now
-from .store import CardStore
+from ..models import Session, parse_utc_iso
+from .fsrs import RATING_AGAIN, study_day_key
+from .models import RETIRE_MIN_STABILITY_DAYS, RETIRE_MIN_SUBSKILL_LEVEL, Card, CardDeck
+from .queue import due_cards_now, intraday_stuck_cards, pass_rate_window
+from .store import (
+    CardStore,
+    fill_cloze_text,
+    lint_language_card_completeness,
+    lint_spoken_first_front,
+    spoken_text,
+)
+
+MAX_KNOWN_CHUNKS = 30
+MAX_CHUNK_CHARS = 40
+MIN_KNOWN_PASS_DAYS = 2
 
 
 def card_summary(card: Card) -> dict[str, Any]:
@@ -31,6 +41,96 @@ def card_summary(card: Card) -> dict[str, Any]:
         "flag_note": (card.flag or {}).get("note", "") if card.is_flagged() else "",
         "recent_mistakes": card.recent_mistakes[-3:],
     }
+
+
+def _target_text(card: Card) -> tuple[str, str]:
+    """Return (target-language text, reading); empty when the card only has an arbitrary prompt."""
+    text = spoken_text(card.audio)
+    if text:
+        return text, str((card.audio or {}).get("pinyin") or "").strip()
+    if card.kind == "cloze":
+        front = card.front.replace(card.anchor, "") if card.anchor else card.front
+        return " ".join(fill_cloze_text(front, card.back).split()), ""
+    return "", ""
+
+
+def _last_content_edit(card: Card) -> Optional[datetime]:
+    """When the card last came to teach its current content; None if it always has."""
+    spoken = spoken_text(card.audio)
+    for rev in reversed(card.revisions):
+        if (
+            rev.get("prev_front", card.front) != card.front
+            or rev.get("prev_back", card.back) != card.back
+            or (rev.get("prev_spoken") or spoken) != spoken  # voicing a silent card keeps its content
+        ):
+            return parse_utc_iso(rev.get("at"))
+    return None
+
+
+def _known_chunks(deck: CardDeck, reviews: list[dict[str, Any]]) -> list[str]:
+    """Inventory of cards recalled on 2+ study days (most stable first), then mature imported seeds."""
+    last_rating = {e.get("card_id"): e["rating"] for e in reviews}
+    edited_at = {c.id: at for c in deck.active_cards() if (at := _last_content_edit(c)) is not None}
+    pass_days: dict[Any, set[str]] = {}
+    for e in reviews:
+        ts = parse_utc_iso(e.get("ts"))
+        edit = edited_at.get(e.get("card_id"))
+        if e["rating"] > RATING_AGAIN and ts is not None and (edit is None or ts >= edit):
+            pass_days.setdefault(e.get("card_id"), set()).add(study_day_key(ts))
+
+    def last_review_failed(card: Card) -> bool:
+        if card.id in last_rating:
+            return last_rating[card.id] == RATING_AGAIN
+        last_mistake = card.recent_mistakes[-1] if card.recent_mistakes else {}
+        return last_mistake.get("rating") == RATING_AGAIN and last_mistake.get("at") == card.last_review_at
+
+    def recalled_across_days(card: Card) -> bool:
+        if card.id in last_rating:
+            return len(pass_days.get(card.id, ())) >= MIN_KNOWN_PASS_DAYS
+        return card.id not in edited_at and card.reps >= 2 and card.stability >= 3.0  # migrated snapshot without a revlog
+
+    entries: list[tuple[str, str]] = []
+    unproven: set[str] = set()
+    for card in sorted(deck.active_cards(), key=lambda c: (-c.stability, -c.reps)):
+        text, reading = _target_text(card)
+        if card.fsrs_state == "review" and not card.leech and not last_review_failed(card):
+            if recalled_across_days(card):
+                entries.append((text, reading))
+        elif card.reps:
+            unproven.add(text)
+    for seed in sorted(deck.known_seeds, key=lambda s: -float(s.get("ivl_days") or 0)):
+        text = str(seed.get("text") or "").strip()
+        if text not in unproven:
+            entries.append((text, str(seed.get("reading") or "").strip()))
+
+    chunks: dict[str, str] = {}
+    for text, reading in entries:
+        if text and len(text) <= MAX_CHUNK_CHARS and text not in chunks:
+            chunks[text] = f"{text} ({reading})" if reading else text
+        if len(chunks) >= MAX_KNOWN_CHUNKS:
+            break
+    return list(chunks.values())
+
+
+def _incomplete_cards(cards: list[Card], script_policy: str = "") -> list[dict[str, Any]]:
+    """List language cards that fail the mint lints: missing audio or English, or an unreadable spoken-first front."""
+    out: list[dict[str, Any]] = []
+    for card in cards:
+        missing = lint_language_card_completeness(card.kind, card.audio)
+        if script_policy == "spoken_first" and lint_spoken_first_front(
+            kind=card.kind, front=card.front, anchor=card.anchor, hint=card.hint, contrast=card.contrast
+        ):
+            missing.append("unreadable_front")
+        if missing:
+            out.append({**card_summary(card), "missing": missing})
+    return out
+
+
+def triage_card_ids(signals: dict[str, Any], limit: int = 4) -> list[str]:
+    """Return distinct flagged, leech, stuck, and unreadable card ids, in that order."""
+    unreadable = [c for c in signals["incomplete"] if "unreadable_front" in c["missing"]]
+    cards = signals["flagged"] + signals["leeches"] + signals["intraday_stuck"] + unreadable
+    return list(dict.fromkeys(c["id"] for c in cards))[:limit]
 
 
 def course_card_signals(
@@ -51,13 +151,19 @@ def course_card_signals(
     now_dt = now or datetime.now(timezone.utc)
     today_key = study_day_key(now_dt)
     active = deck.active_cards()
-    if not active:
+    if not active and not deck.known_seeds:
         return None
 
     sub_by_id = {s.id: s for s in session.subskills}
-    due = dedupe_due_siblings([c for c in active if is_card_eligible_now(c, now_dt, today_key)], now_dt)
+    reviews = store.read_effective_revlog(session.slug)
+    stuck = intraday_stuck_cards(deck, reviews, today_key)
+    stuck_ids = {c.id for c in stuck}
+    unlocked = [c for c in active if not deck.is_staged(c)]
+    due = due_cards_now([c for c in unlocked if c.id not in stuck_ids], now_dt, today_key)
+    pass_rate, pass_samples = pass_rate_window(store, session.slug, now=now_dt)
     flagged = [c for c in active if c.is_flagged()]
     leeches = [c for c in active if c.leech]
+    incomplete = _incomplete_cards(active, deck.script_policy) if session.strategy == "language" else []
 
     retire_candidates: list[Card] = []
     for c in active:
@@ -72,32 +178,13 @@ def course_card_signals(
     active_branch_ids = {s.id for s in session.active_subskills()}
     seed_pool = [
         c
-        for c in active
+        for c in unlocked
         if c.subskill_id == focus_id or (focus_id is None and c.subskill_id in active_branch_ids)
     ]
     if not seed_pool:
-        seed_pool = [c for c in active if c.subskill_id in active_branch_ids]
+        seed_pool = [c for c in unlocked if c.subskill_id in active_branch_ids]
     seed_pool.sort(key=lambda c: (not c.leech, not c.is_due(now_dt), -c.lapses, -c.difficulty))
     context_seeds = seed_pool[:4]
-
-    # Known-chunk inventory (<= 30 active practiced items) so language clips stay at ~95% known vocab
-    known_chunks: list[str] = []
-    seen_chunks: set[str] = set()
-    for c in sorted(active, key=lambda item: (-item.stability, -item.reps)):
-        if c.reps < 1 and c.stability < 1.0:
-            continue
-        label = ""
-        if c.audio and (c.audio.get("hanzi") or c.audio.get("text")):
-            hz = str(c.audio.get("hanzi") or c.audio.get("text") or "").strip()
-            py = str(c.audio.get("pinyin") or "").strip()
-            label = f"{hz} ({py})" if py and hz else (hz or py)
-        else:
-            label = c.front[:40].strip()
-        if label and label not in seen_chunks:
-            seen_chunks.add(label)
-            known_chunks.append(label)
-        if len(known_chunks) >= 30:
-            break
 
     return {
         "total_active": len(active),
@@ -106,10 +193,17 @@ def course_card_signals(
         "leeches": [card_summary(c) for c in leeches],
         "retire_candidates": [card_summary(c) for c in retire_candidates],
         "context_seeds": [card_summary(c) for c in context_seeds],
-        "known_chunks": known_chunks,
+        "intraday_stuck": [card_summary(c) for c in stuck],
+        "incomplete": incomplete,
+        "known_chunks": _known_chunks(deck, reviews),
+        "known_seeds_count": len(deck.known_seeds),
+        "pass_rate_14d": pass_rate,
+        "pass_samples_14d": pass_samples,
         "last_speak_turn": deck.last_speak_turn,
         "last_speak_at": deck.last_speak_at,
-        "triage_recommended": bool(flagged or leeches),
+        "triage_recommended": bool(
+            flagged or leeches or stuck or any("unreadable_front" in c["missing"] for c in incomplete)
+        ),
     }
 
 
@@ -124,8 +218,9 @@ def format_signals_line(signals: Optional[dict[str, Any]]) -> Optional[str]:
         parts.append(f"{len(signals['leeches'])} leeches")
     if signals["retire_candidates"]:
         parts.append(f"{len(signals['retire_candidates'])} retire-ready")
+    if signals.get("intraday_stuck"):
+        parts.append(f"{len(signals['intraday_stuck'])} stuck today (see cards inbox)")
     line = "Cards: " + " | ".join(parts)
     if signals["triage_recommended"]:
-        ids = list(dict.fromkeys(c["id"] for c in (signals["flagged"] + signals["leeches"])))[:4]
-        line += f"  [CARD_TRIAGE: run './tutor cards inbox <slug>' to inspect {', '.join(ids)}]"
+        line += f"  [CARD_TRIAGE: run './tutor cards inbox <slug>' to inspect {', '.join(triage_card_ids(signals))}]"
     return line

@@ -6,9 +6,12 @@ import argparse
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
+from ..language_plan import resolve_course_lang
+from ..models import Session
 from ..storage import SessionStore, sanitize_slug
+from .anki_seed import default_anki_db_candidates, seed_from_anki
 from .audio import (
     DEFAULT_ELEVENLABS_MODEL,
     DEFAULT_QWEN_MODEL,
@@ -25,20 +28,28 @@ from .audio import (
 )
 from .fsrs import RATING_LABELS, format_interval, study_day_key
 from .models import CARD_KINDS
-from .queue import build_daily_queue, is_card_eligible_now
+from .queue import build_daily_queue, forecast_daily_load, intraday_stuck_cards, is_card_eligible_now
 from .server import serve_reviewer
 from .signals import card_summary, course_card_signals
 from .store import (
+    PHRASE_KINDS,
     CardStore,
     add_card,
     check_mint_budget,
     credit_card_from_chat,
     edit_card,
     flag_card,
+    mint_phrase,
+    phrase_sibling_group,
     retire_card,
     review_card,
     split_card,
+    typed_target,
 )
+
+
+INBOX_KEYS = ("flagged", "leeches", "retire_candidates", "intraday_stuck", "incomplete")
+CHILD_SPEC = "front|back[|hint[|audio_text[|english[|pinyin[|hanzi]]]]]"
 
 
 def _load_session_optional(store: SessionStore, slug: str):
@@ -46,6 +57,19 @@ def _load_session_optional(store: SessionStore, slug: str):
         return store.load(slug)
     except (FileNotFoundError, ValueError):
         return None
+
+
+def _int_at_least(minimum: int) -> Callable[[str], int]:
+    def parse(raw: str) -> int:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = minimum - 1
+        if value < minimum:
+            raise argparse.ArgumentTypeError(f"must be an integer >= {minimum}, got {raw!r}")
+        return value
+
+    return parse
 
 
 def _parse_contrast_arg(raw: str, default_label: str) -> tuple[str, str, str]:
@@ -59,10 +83,10 @@ def _parse_contrast_arg(raw: str, default_label: str) -> tuple[str, str, str]:
 
 
 def _parse_child_spec(raw: str, *, child_kind: Optional[str] = None, lang: str = "zh-CN") -> dict[str, Any]:
-    """Parse 'front|back[|hint[|audio_text]]' for `cards split`."""
+    """Parse a CHILD_SPEC string for `cards split`."""
     parts = [p.strip() for p in raw.split("|")]
-    if len(parts) < 2 or not parts[0] or not parts[1]:
-        raise ValueError(f"Expected 'front|back[|hint[|audio_text]]' for --child, got {raw!r}.")
+    if not 2 <= len(parts) <= 7 or not parts[0] or not parts[1]:
+        raise ValueError(f"Expected '{CHILD_SPEC}' for --child, got {raw!r}.")
     spec: dict[str, Any] = {
         "front": parts[0],
         "back": parts[1],
@@ -70,9 +94,16 @@ def _parse_child_spec(raw: str, *, child_kind: Optional[str] = None, lang: str =
     }
     if child_kind:
         spec["kind"] = child_kind
-    if len(parts) >= 4 and parts[3]:
-        spec["audio"] = {"text": parts[3], "lang": lang}
+    audio = {k: v for k, v in zip(("text", "english", "pinyin", "hanzi"), parts[3:]) if v}
+    if audio:
+        spec["audio"] = {**audio, "lang": lang}
     return spec
+
+
+def _language_guards(session: Optional[Session], *, force: bool) -> dict[str, bool]:
+    """Turn on the stricter language-card checks for real language courses."""
+    strict = session is not None and session.strategy == "language" and not force
+    return {"enforce_cue_lint": strict, "enforce_language_completeness": strict}
 
 
 def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
@@ -129,7 +160,7 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
                 "text_b": args.audio_text_b or "",
                 "file": clip_a,
                 "file_b": clip_b,
-                "lang": args.lang or "zh-CN",
+                "lang": resolve_course_lang(session, deck, args.lang),
                 "rate": args.rate,
                 "hanzi": args.hanzi or "",
                 "pinyin": args.pinyin or "",
@@ -157,6 +188,12 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
             audio=audio,
             origin_wrong_answer=args.origin_wrong or "",
             created_turn=session.turn if session is not None else 0,
+            anchor=args.anchor,
+            wave=args.wave,
+            next_day=args.next_day,
+            enforce_atomic_cloze=not args.force,
+            enforce_script_policy=not args.force,
+            **_language_guards(session, force=args.force),
         )
         card_store.save(deck)
         if args.json:
@@ -166,14 +203,53 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
             print(f"Added card {card.id} ({card.kind}){sub_txt} to '{slug}'.")
         return 0
 
+    if action == "phrase":
+        slug = sanitize_slug(args.slug)
+        session = _load_session_optional(session_store, slug)
+        if session is not None and args.subskill:
+            session.get_subskill(args.subskill)
+        deck = card_store.load(slug, session=session, create_if_missing=True)
+        if not args.force:
+            group = phrase_sibling_group((args.script or args.text).strip())
+            budget_err = check_mint_budget(deck, session=session, sibling_group=group)
+            if budget_err:
+                raise ValueError(budget_err)
+        cards = mint_phrase(
+            deck,
+            text=args.text,
+            meaning=args.meaning,
+            reading=args.reading,
+            script=args.script,
+            gap=args.gap,
+            cue=args.cue,
+            anchor=args.anchor,
+            explanation=args.explanation,
+            subskill_id=args.subskill,
+            facet_id=args.facet,
+            misconception_id=args.misconception,
+            wave=args.wave,
+            lang=resolve_course_lang(session, deck, args.lang),
+            kinds=None if args.kinds is None else [k.strip() for k in args.kinds.split(",") if k.strip()],
+            tags=args.tag,
+            origin_wrong_answer=args.origin_wrong,
+            created_turn=session.turn if session is not None else 0,
+            next_day=args.next_day,
+            enforce_limits=not args.force,
+        )
+        card_store.save(deck)
+        if args.json:
+            print(json.dumps([c.to_dict() for c in cards], indent=2, ensure_ascii=False))
+        else:
+            sub_txt = f" [{args.subskill}]" if args.subskill else ""
+            minted = ", ".join(f"{c.id} ({c.kind})" for c in cards)
+            due_txt = " First review: tomorrow." if args.next_day else ""
+            print(f"Added phrase{sub_txt} to '{slug}': {minted}.{due_txt}")
+        return 0
+
     if action == "list":
         slug = sanitize_slug(args.slug)
         session = _load_session_optional(session_store, slug)
         deck = card_store.load(slug, session=session, create_if_missing=True)
-        if not args.force:
-            budget_err = check_mint_budget(deck, session=session, sibling_group=args.sibling_group)
-            if budget_err:
-                raise ValueError(budget_err)
         cards = list(deck.cards)
         if args.status != "all":
             cards = [c for c in cards if c.status == args.status]
@@ -182,7 +258,12 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
         if args.due:
             now_dt = datetime.now(timezone.utc)
             today_key = study_day_key(now_dt)
-            cards = [c for c in cards if is_card_eligible_now(c, now_dt, today_key)]
+            stuck_ids = {c.id for c in intraday_stuck_cards(deck, card_store.read_effective_revlog(slug), today_key)}
+            cards = [
+                c
+                for c in cards
+                if c.id not in stuck_ids and not deck.is_staged(c) and is_card_eligible_now(c, now_dt, today_key)
+            ]
         if args.leeches:
             cards = [c for c in cards if c.leech]
         if args.flagged:
@@ -224,6 +305,12 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
                         "capped_count": q["capped_count"],
                         "overflow_available": q["overflow_available"],
                         "est_minutes": q["est_minutes"],
+                        "completed_today": q["completed_today"],
+                        "completed_new_today": q["completed_new_today"],
+                        "reentry_mode": q["reentry_mode"],
+                        "collapse_guard": q["collapse_guard"],
+                        "intraday_stuck": q["intraday_stuck"],
+                        "intraday_stuck_ids": q["intraday_stuck_ids"],
                         "courses": q["courses"],
                         "cards": [c.to_dict() for c in cards],
                     },
@@ -232,8 +319,17 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
                 )
             )
             return 0
+        if q["reentry_mode"]:
+            print("Welcome back: short review-only session today, no new cards.")
+        if q["collapse_guard"]:
+            print("Rapid repeated misses detected: take a break or switch to chat practice.")
+        if q["intraday_stuck"]:
+            print(f"{q['intraday_stuck']} card(s) paused until tomorrow after repeated misses (see 'cards inbox').")
         if not cards:
-            print("All caught up — no cards due.")
+            if q["overflow_available"]:
+                print(f"Done for today ({q['completed_today']} reviewed); +{q['overflow_available']} more with --all.")
+            else:
+                print("All caught up — no cards due.")
             return 0
         print(
             f"Due queue: {len(cards)} shown of {q['total_due']} due "
@@ -258,23 +354,29 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
                     if sig["leeches"]:
                         items.append({"slug": slug, "leeches": sig["leeches"]})
                 else:
-                    if sig["flagged"] or sig["leeches"] or sig["retire_candidates"]:
-                        items.append(
-                            {
-                                "slug": slug,
-                                "flagged": sig["flagged"],
-                                "leeches": sig["leeches"],
-                                "retire_candidates": sig["retire_candidates"],
-                            }
-                        )
+                    if any(sig[key] for key in INBOX_KEYS):
+                        items.append({"slug": slug, **{key: sig[key] for key in INBOX_KEYS}})
             else:
                 deck = card_store.load(slug, create_if_missing=True)
                 leeches = [card_summary(c) for c in deck.active_cards() if c.leech]
                 flagged = [card_summary(c) for c in deck.active_cards() if c.is_flagged()]
                 if action == "leeches" and leeches:
                     items.append({"slug": slug, "leeches": leeches})
-                elif action == "inbox" and (leeches or flagged):
-                    items.append({"slug": slug, "flagged": flagged, "leeches": leeches, "retire_candidates": []})
+                elif action == "inbox":
+                    today_key = study_day_key(datetime.now(timezone.utc))
+                    reviews = card_store.read_effective_revlog(slug)
+                    stuck = [card_summary(c) for c in intraday_stuck_cards(deck, reviews, today_key)]
+                    if leeches or flagged or stuck:
+                        items.append(
+                            {
+                                "slug": slug,
+                                "flagged": flagged,
+                                "leeches": leeches,
+                                "retire_candidates": [],
+                                "intraday_stuck": stuck,
+                                "incomplete": [],
+                            }
+                        )
         if args.json:
             print(json.dumps(items, indent=2, ensure_ascii=False))
             return 0
@@ -294,13 +396,21 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
                     f"  LEECH {c['id']} ({c['subskill_id'] or '-'}, lapses={c['lapses']}): {c['front']}"
                     + (f" | mistakes: {mistakes}" if mistakes else "")
                 )
+            for c in row.get("intraday_stuck", []):
+                print(f"  STUCK {c['id']} ({c['subskill_id'] or '-'}, paused until tomorrow): {c['front']}")
+            for c in row.get("incomplete", []):
+                print(
+                    f"  INCOMPLETE {c['id']} ({c['subskill_id'] or '-'}, {c['kind']}): {c['front']} "
+                    f"| missing: {', '.join(c['missing'])}"
+                )
             for c in row.get("retire_candidates", []):
                 print(f"  RETIRE-READY {c['id']} ({c['subskill_id']}, S={c['stability']}d): {c['front']}")
         return 0
 
     if action == "edit":
         slug = sanitize_slug(args.slug)
-        deck = card_store.load(slug)
+        session = _load_session_optional(session_store, slug)
+        deck = card_store.load(slug, session=session)
         audio_patch = {
             k: v
             for k, v in {
@@ -310,9 +420,14 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
                 "pinyin": args.pinyin,
                 "sandhi_pinyin": args.sandhi_pinyin,
                 "english": args.english,
+                "hanzi_b": args.hanzi_b,
+                "pinyin_b": args.pinyin_b,
+                "english_b": args.english_b,
             }.items()
             if v is not None
         }
+        if audio_patch and not (deck.get_card(args.card_id).audio or {}).get("lang"):
+            audio_patch["lang"] = resolve_course_lang(session, deck)
         contrast_patch: Optional[dict[str, str]] = None
         if args.left or args.right:
             contrast_patch = {}
@@ -334,6 +449,11 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
             contrast_patch=contrast_patch,
             resolve_flag=args.resolve_flag,
             clear_leech=args.clear_leech,
+            anchor=args.anchor,
+            wave=args.wave,
+            enforce_atomic_cloze=not args.force,
+            enforce_script_policy=not args.force,
+            **_language_guards(session, force=args.force),
         )
         card_store.save(deck)
         print(f"Updated card {card.id} (rev #{len(card.revisions)}): {args.reason}")
@@ -341,14 +461,23 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
 
     if action == "split":
         slug = sanitize_slug(args.slug)
-        deck = card_store.load(slug)
+        session = _load_session_optional(session_store, slug)
+        deck = card_store.load(slug, session=session)
         parent = deck.get_card(args.card_id)
-        parent_lang = str((parent.audio or {}).get("lang") or "zh-CN")
+        parent_lang = str((parent.audio or {}).get("lang") or resolve_course_lang(session, deck))
         children_specs = [
             _parse_child_spec(raw, child_kind=args.child_kind, lang=parent_lang)
             for raw in (args.child or [])
         ]
-        parent, children = split_card(deck, args.card_id, children=children_specs, reason=args.reason)
+        parent, children = split_card(
+            deck,
+            args.card_id,
+            children=children_specs,
+            reason=args.reason,
+            enforce_atomic_cloze=not args.force,
+            enforce_script_policy=not args.force,
+            **_language_guards(session, force=args.force),
+        )
         card_store.save(deck)
         child_ids = ", ".join(c.id for c in children)
         print(f"Split {parent.id} (retired) -> {child_ids}: {args.reason}")
@@ -374,13 +503,17 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
         slug = sanitize_slug(args.slug)
         session = _load_session_optional(session_store, slug)
         deck = card_store.load(slug, session=session)
-        ok, msg, revlog = credit_card_from_chat(deck, args.card_id, session=session, note=args.note or "")
+        effective_revlog = card_store.read_effective_revlog(slug)
+        ok, msg, revlog = credit_card_from_chat(
+            deck, args.card_id, session=session, effective_revlog=effective_revlog, note=args.note or ""
+        )
         if not ok:
             print(msg)
             return 1
-        card_store.save(deck)
         if revlog:
-            card_store.append_revlog(slug, revlog)
+            card_store.commit_review(deck, revlog)
+        else:
+            card_store.save(deck)
         print(msg)
         return 0
 
@@ -389,14 +522,31 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
         session = _load_session_optional(session_store, slug)
         deck = card_store.load(slug, session=session)
         card = deck.get_card(args.card_id)
-        typed_mismatch = False
-        if args.typed and (card.audio or {}).get("pinyin"):
-            d = diff_pinyin(
-                str(card.audio["pinyin"]),
-                args.typed,
-                sandhi_pinyin=str(card.audio.get("sandhi_pinyin") or "") or None,
+        # --force lifts the daily caps only; like the web reviewer, it never unlocks staged or paused cards
+        if deck.is_staged(card):
+            raise ValueError(
+                f"Card '{card.id}' is staged for wave {card.wave} (active wave: {deck.active_wave}). "
+                f"Advance with './tutor cards pace {slug} --wave {card.wave}' first."
             )
-            typed_mismatch = not d["exact_match"]
+        today_key = study_day_key(datetime.now(timezone.utc))
+        if card in intraday_stuck_cards(deck, card_store.read_effective_revlog(slug), today_key):
+            raise ValueError(f"Card '{card.id}' is paused until tomorrow after repeated misses (see 'cards inbox').")
+        if not args.force:
+            q = build_daily_queue(session_store.state_dir, course_slug=slug)
+            if q["completed_today"] >= deck.daily_cap:
+                raise ValueError(
+                    f"Daily review cap reached for '{slug}' ({q['completed_today']}/{deck.daily_cap}). "
+                    "Pass --force to override."
+                )
+            if card.fsrs_state == "new" and q["completed_new_today"] >= deck.new_cap:
+                raise ValueError(
+                    f"Daily new-card cap reached for '{slug}' ({q['completed_new_today']}/{deck.new_cap}). "
+                    "Pass --force to override."
+                )
+        typed_mismatch = False
+        target, target_sandhi = typed_target(card)
+        if args.typed.strip() and target:
+            typed_mismatch = not diff_pinyin(target, args.typed, sandhi_pinyin=target_sandhi or None)["exact_match"]
         card, revlog = review_card(
             deck,
             args.card_id,
@@ -406,11 +556,97 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
             ms=args.ms,
             typed_mismatch=typed_mismatch,
         )
-        card_store.save(deck)
-        card_store.append_revlog(slug, revlog)
+        card_store.commit_review(deck, revlog)
         ivl = format_interval(card.scheduled_days)
         leech_txt = " [LEECH TRIGGERED]" if revlog.get("leech_triggered") else ""
         print(f"Reviewed {card.id} -> {RATING_LABELS[args.rating]} (next: {ivl}, S={card.stability:.2f}d){leech_txt}")
+        return 0
+
+    if action == "pace":
+        slug = sanitize_slug(args.slug)
+        session = _load_session_optional(session_store, slug)
+        deck = card_store.load(slug, session=session, create_if_missing=True)
+        updates = {
+            field: value
+            for field, value in {
+                "daily_cap": args.daily_cap,
+                "new_cap": args.new_cap,
+                "desired_retention": args.retention,
+                "daily_minutes_cap": args.minutes,
+                "active_wave": args.wave,
+            }.items()
+            if value is not None
+        }
+        if not 0.70 <= updates.get("desired_retention", 0.90) <= 0.99:
+            raise ValueError("--retention must be between 0.70 and 0.99.")
+        if updates:
+            for field, value in updates.items():
+                setattr(deck, field, value)
+            card_store.save(deck)
+        pace = {
+            "slug": slug,
+            "daily_cap": deck.daily_cap,
+            "new_cap": deck.new_cap,
+            "desired_retention": deck.desired_retention,
+            "daily_minutes_cap": deck.daily_minutes_cap,
+            "active_wave": deck.active_wave,
+            "forecast": forecast_daily_load(deck),
+        }
+        if args.json:
+            print(json.dumps(pace, indent=2, ensure_ascii=False))
+            return 0
+        fc = pace["forecast"]
+        print(
+            f"Pace for '{slug}': {deck.daily_cap} reviews/day, {deck.new_cap} new/day, "
+            f"{deck.daily_minutes_cap} min/day, retention {deck.desired_retention:.2f}, wave {deck.active_wave}"
+        )
+        print(
+            f"{fc['horizon_days']}-day forecast: ~{fc['reviews_per_day']} reviews/day (~{fc['minutes_per_day']} min) "
+            f"at {fc['new_per_day']} new/day"
+        )
+        if fc["exceeds_daily_cap"] or fc["exceeds_minutes_cap"]:
+            print("Forecast exceeds your daily limits: lower --new-cap or --retention.")
+        return 0
+
+    if action == "seed-anki":
+        if not args.approved_by_user:
+            raise ValueError(
+                "Seeding from Anki requires explicit user permission (--approved-by-user). "
+                "Ask the user first before reading their Anki database."
+            )
+        slug = sanitize_slug(args.slug)
+        if args.anki_db:
+            anki_path = Path(args.anki_db).expanduser()
+        else:
+            found = default_anki_db_candidates()
+            if not found:
+                raise FileNotFoundError("No Anki collection found; pass --anki-db <path>.")
+            if len(found) > 1:
+                raise ValueError("Multiple Anki profiles found; pass --anki-db with one of: " + ", ".join(map(str, found)))
+            anki_path = found[0]
+        deck = card_store.load(slug, create_if_missing=True)
+        summary = seed_from_anki(
+            deck,
+            anki_path,
+            deck_filter=args.deck,
+            min_ivl_days=args.min_ivl,
+            limit=args.limit,
+            dry_run=args.dry_run,
+        )
+        if summary["added_count"] and not args.dry_run:
+            card_store.save(deck)
+        if args.json:
+            print(json.dumps(summary, indent=2, ensure_ascii=False))
+            return 0
+        verb = "Would add" if args.dry_run else "Added"
+        print(
+            f"{verb} {summary['added_count']} known seeds to '{slug}' from {summary['scanned_mature']} mature Anki cards "
+            f"({summary['total_seeds']} seeds stored; no flashcards created)."
+        )
+        if summary["matched_decks"]:
+            print("Decks: " + ", ".join(summary["matched_decks"]))
+        if summary["sample"]:
+            print("Sample: " + ", ".join(s["text"] for s in summary["sample"]))
         return 0
 
     if action == "tts-status":
@@ -471,11 +707,17 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
 
     if action == "speak":
         slug = sanitize_slug(args.slug)
-        info = tts_status(session_store.state_dir, lang=args.lang)
+        session = _load_session_optional(session_store, slug)
+        try:
+            deck = card_store.load(slug, session=session, create_if_missing=True)
+        except (OSError, ValueError):
+            deck = None
+        lang = resolve_course_lang(session, deck, args.lang)
+        info = tts_status(session_store.state_dir, lang=lang)
         backend = info["active_backend"]
         if backend == "none":
             raise RuntimeError(info["onboarding_guidance"])
-        voices = pick_voices(args.lang, backend=backend, state_dir=session_store.state_dir)
+        voices = pick_voices(lang, backend=backend, state_dir=session_store.state_dir)
         chosen_voice = ""
         if args.voice and args.voice != "auto":
             chosen_voice = args.voice
@@ -487,7 +729,7 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
             session_store.state_dir,
             slug,
             text=args.text,
-            lang=args.lang,
+            lang=lang,
             voice=chosen_voice,
             rate=args.rate,
             backend=backend,
@@ -497,7 +739,7 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
         result = synthesize_wav(
             args.text,
             out,
-            lang=args.lang,
+            lang=lang,
             voice=chosen_voice or None,
             voice_index=args.voice_index,
             rate=args.rate,
@@ -507,7 +749,7 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
         )
         if result is None:
             raise RuntimeError(
-                f"Neural TTS backend '{backend}' failed to synthesize '{args.lang}'. "
+                f"Neural TTS backend '{backend}' failed to synthesize '{lang}'. "
                 "Run './tutor cards tts-status' to inspect or switch backends."
             )
         # Record a lightweight speak receipt so language advisor knows blind audio ran
@@ -558,7 +800,7 @@ def register_card_subcommands(sub: argparse._SubParsersAction) -> None:
     c_add.add_argument("--audio-text-b", default=None, help="Spoken target text synthesized for slot B (tone_pair)")
     c_add.add_argument("--audio-file", default=None, help="Import a local WAV/MP3/M4A clip into opaque cache (native speech or music ear drill)")
     c_add.add_argument("--audio-file-b", default=None, help="Import slot B local clip for A/B comparison")
-    c_add.add_argument("--lang", default="zh-CN", help="Audio locale (default: zh-CN)")
+    c_add.add_argument("--lang", default=None, help="Audio locale (default: the course's target language)")
     c_add.add_argument("--rate", type=float, default=1.0, help="Base audio speed multiplier (default: 1.0)")
     c_add.add_argument("--hanzi", default=None)
     c_add.add_argument("--pinyin", default=None)
@@ -569,8 +811,39 @@ def register_card_subcommands(sub: argparse._SubParsersAction) -> None:
     c_add.add_argument("--pinyin-b", default=None)
     c_add.add_argument("--english-b", default=None)
     c_add.add_argument("--tag", action="append", default=[])
-    c_add.add_argument("--force", action="store_true", help="Override per-sitting mint budget cap (explicit user request)")
+    c_add.add_argument("--anchor", default="", help="Timeframe cue for the prompt, e.g. '↧ 昨天 ↧'")
+    c_add.add_argument("--wave", type=_int_at_least(1), default=None, help="Curriculum wave number")
+    c_add.add_argument("--next-day", action="store_true", help="First review at the next study day (4 AM) instead of now")
+    c_add.add_argument(
+        "--force",
+        action="store_true",
+        help="Override per-sitting mint budget cap and card-quality lints (explicit user request)",
+    )
     c_add.add_argument("--json", action="store_true")
+
+    c_phr = csub.add_parser("phrase", help="Mint sibling listen/speak/cloze cards for one spoken phrase (language courses)")
+    c_phr.add_argument("slug")
+    c_phr.add_argument("subskill", nargs="?", default=None, help="Parent subskill id (optional)")
+    c_phr.add_argument("--text", required=True, help="Target phrase in native script or as spoken/romanized text")
+    c_phr.add_argument("--meaning", required=True, help="English meaning of the whole phrase")
+    c_phr.add_argument("--reading", default="", help="Pinyin/romanization when --text is native script")
+    c_phr.add_argument("--script", default="", help="Native script when --text is already romanized")
+    c_phr.add_argument("--gap", default="", help="Part of the spoken phrase to blank; adds a cloze card")
+    c_phr.add_argument("--cue", default="", help="Lexical cue for the gap, e.g. 'gehen' or 'Use qù (to go)'")
+    c_phr.add_argument("--anchor", default="", help="Timeframe cue on the cloze card, e.g. 'Gestern'")
+    c_phr.add_argument("--explanation", default="")
+    c_phr.add_argument(
+        "--kinds", default=None, help=f"Comma-separated subset of {','.join(PHRASE_KINDS)} (default: cloze only with --gap)"
+    )
+    c_phr.add_argument("--facet", default=None)
+    c_phr.add_argument("--misconception", default=None)
+    c_phr.add_argument("--origin-wrong", default="", help="Learner's original wrong answer that motivated this phrase")
+    c_phr.add_argument("--lang", default=None, help="Audio locale (default: the course's target language)")
+    c_phr.add_argument("--tag", action="append", default=[])
+    c_phr.add_argument("--wave", type=_int_at_least(1), default=None, help="Curriculum wave number")
+    c_phr.add_argument("--next-day", action="store_true", help="First review at the next study day (4 AM) instead of now")
+    c_phr.add_argument("--force", action="store_true", help="Override mint budget and card-quality lints (explicit user request)")
+    c_phr.add_argument("--json", action="store_true")
 
     c_ls = csub.add_parser("list", help="List cards for a course")
     c_ls.add_argument("slug")
@@ -591,7 +864,7 @@ def register_card_subcommands(sub: argparse._SubParsersAction) -> None:
     c_leech.add_argument("slug", nargs="?", default=None)
     c_leech.add_argument("--json", action="store_true")
 
-    c_inbox = csub.add_parser("inbox", help="Inspect flagged cards, leeches, and retirement candidates")
+    c_inbox = csub.add_parser("inbox", help="Inspect flagged, leech, stuck, and incomplete cards plus retirement candidates")
     c_inbox.add_argument("slug", nargs="?", default=None)
     c_inbox.add_argument("--json", action="store_true")
 
@@ -609,17 +882,24 @@ def register_card_subcommands(sub: argparse._SubParsersAction) -> None:
     c_edit.add_argument("--pinyin", default=None)
     c_edit.add_argument("--sandhi-pinyin", default=None)
     c_edit.add_argument("--english", default=None)
+    c_edit.add_argument("--hanzi-b", default=None, help="Update slot B script (tone_pair)")
+    c_edit.add_argument("--pinyin-b", default=None, help="Update slot B reading (tone_pair)")
+    c_edit.add_argument("--english-b", default=None, help="Update slot B meaning (tone_pair)")
     c_edit.add_argument("--left", default=None, help="Update contrast left side 'Label|Body[|RevealNote]'")
     c_edit.add_argument("--right", default=None, help="Update contrast right side 'Label|Body[|RevealNote]'")
+    c_edit.add_argument("--anchor", default=None, help="Update the timeframe cue (empty string clears it)")
+    c_edit.add_argument("--wave", type=_int_at_least(1), default=None)
     c_edit.add_argument("--resolve-flag", action="store_true")
     c_edit.add_argument("--clear-leech", action="store_true")
+    c_edit.add_argument("--force", action="store_true", help="Override card-quality lints on edit")
 
     c_split = csub.add_parser("split", help="Retire an overloaded card and mint 2+ focused child cards")
     c_split.add_argument("slug")
     c_split.add_argument("card_id")
     c_split.add_argument("--reason", required=True)
     c_split.add_argument("--child-kind", choices=list(CARD_KINDS), default=None, help="Optional explicit kind for child cards")
-    c_split.add_argument("--child", action="append", required=True, help="Child card 'front|back[|hint[|audio_text]]'")
+    c_split.add_argument("--child", action="append", required=True, help=f"Child card '{CHILD_SPEC}'")
+    c_split.add_argument("--force", action="store_true", help="Override card-quality lints on child cards")
 
     c_ret = csub.add_parser("retire", help="Retire a mastered or superseded card while keeping history")
     c_ret.add_argument("slug")
@@ -643,11 +923,31 @@ def register_card_subcommands(sub: argparse._SubParsersAction) -> None:
     c_rev.add_argument("--rating", type=int, choices=[1, 2, 3, 4], required=True)
     c_rev.add_argument("--typed", default="")
     c_rev.add_argument("--ms", type=int, default=0)
+    c_rev.add_argument("--force", action="store_true", help="Override daily/new review caps")
+
+    c_pace = csub.add_parser("pace", help="View or update daily caps and print a 30-day load forecast")
+    c_pace.add_argument("slug")
+    c_pace.add_argument("--daily-cap", type=_int_at_least(1), default=None)
+    c_pace.add_argument("--new-cap", type=_int_at_least(0), default=None)
+    c_pace.add_argument("--retention", type=float, default=None, help="Desired retention (0.70..0.99)")
+    c_pace.add_argument("--minutes", type=_int_at_least(1), default=None, help="Daily minutes budget")
+    c_pace.add_argument("--wave", type=_int_at_least(1), default=None, help="Active curriculum wave")
+    c_pace.add_argument("--json", action="store_true")
+
+    c_seed = csub.add_parser("seed-anki", help="Import mature Anki vocabulary as known seeds (read-only, never mints cards)")
+    c_seed.add_argument("slug")
+    c_seed.add_argument("--approved-by-user", action="store_true", help="Required: the user explicitly allowed reading Anki")
+    c_seed.add_argument("--anki-db", default=None, help="Path to a .anki2 collection or .apkg export")
+    c_seed.add_argument("--deck", default=None, help="Case-insensitive deck name substring, e.g. 'Chinese::HSK'")
+    c_seed.add_argument("--min-ivl", type=_int_at_least(1), default=90, help="Minimum interval in days")
+    c_seed.add_argument("--limit", type=_int_at_least(1), default=500)
+    c_seed.add_argument("--dry-run", action="store_true")
+    c_seed.add_argument("--json", action="store_true")
 
     c_spk = csub.add_parser("speak", help="Synthesize an opaque blind WAV clip for chat listening drills")
     c_spk.add_argument("slug")
     c_spk.add_argument("--text", required=True)
-    c_spk.add_argument("--lang", default="zh-CN")
+    c_spk.add_argument("--lang", default=None, help="Audio locale (default: the course's target language)")
     c_spk.add_argument("--voice", default="auto")
     c_spk.add_argument("--voice-index", type=int, default=0)
     c_spk.add_argument("--rate", type=float, default=1.0)

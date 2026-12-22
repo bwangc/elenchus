@@ -6,6 +6,7 @@ import json
 import re
 import socket
 import threading
+import unicodedata
 import webbrowser
 from datetime import datetime, timezone
 from http import HTTPStatus
@@ -31,62 +32,122 @@ from .audio import (
 )
 from .fsrs import RATING_LABELS, preview_intervals, study_day_key
 from .models import Card
-from .queue import build_daily_queue, is_card_eligible_now
-from .store import CLOZE_SPAN_RE, CardStore, flag_card, review_card, undo_last_review
+from .queue import build_daily_queue, intraday_stuck_cards, is_card_eligible_now
+from .store import (
+    CLOZE_SPAN_RE,
+    CardStore,
+    flag_card,
+    review_card,
+    tone_pair_swapped,
+    typed_target,
+    undo_last_review,
+)
 
 TEMPLATE_PATH = Path(__file__).resolve().parent / "reviewer_template.html"
+_TRUE_VALUES = ("1", "true", "yes")
+_CLOZE_BLANK_RE = re.compile(CLOZE_SPAN_RE.pattern + r"|___", CLOZE_SPAN_RE.flags)
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+_HAN_RE = re.compile(r"[\u3005\u3007\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")
+_WORD_RE = re.compile(r"[^\W_]+")
+_TONE_MARKS = "\u0300\u0301\u0304\u030c"
+# Keep in step with pinyinSyllableRe in reviewer_template.html.
+_PINYIN_SYLLABLE_RE = re.compile(
+    r"(?:zh|ch|sh|[bpmfdtnlgkhjqxrzcsyw])?"
+    r"(?:iao|iou|uai|uei|io(?=ng)|ia|ie|iu|ua|ue|ui|uo|üe|ai|ei|ao|ou|er|[aeiouü])"
+    r"(?:ng(?![aeiouü])|n(?![aeiouü]))?(?:r(?![aeiouü]))?",
+    re.IGNORECASE,
+)
 
 
-def _parse_cloze_segments(front: str) -> list[dict[str, Any]]:
-    """Split a cloze sentence into text / blank segments WITHOUT exposing the answer pre-reveal."""
-    if CLOZE_SPAN_RE.search(front):
-        segments: list[dict[str, Any]] = []
+def _parse_cloze_segments(front: str, *, back: Optional[str] = None) -> tuple[list[dict[str, str]], str]:
+    """Keep cues outside the sentence. Only a reveal supplies the back, which also fills legacy ___ gaps."""
+    segments: list[dict[str, str]] = []
+    cues = []
+    pos = 0
+    for match in _CLOZE_BLANK_RE.finditer(front):
+        if match.start() > pos:
+            segments.append({"type": "text", "value": front[pos : match.start()]})
+        answer, hint = match.groups()
+        if back is None:
+            segments.append({"type": "blank"})
+            cue = (hint or "").strip()
+            if cue:
+                cues.append(cue)
+        else:
+            segments.append({"type": "fill", "value": back if answer is None else answer})
+        pos = match.end()
+    if not segments:
+        # Never expose raw text from a malformed cloze.
+        segments.append({"type": "blank"} if back is None else {"type": "text", "value": back})
+    elif pos < len(front):
+        segments.append({"type": "text", "value": front[pos:]})
+    return segments, " · ".join(cues)
+
+
+def _strip_tones(text: str) -> str:
+    plain = "".join(ch for ch in unicodedata.normalize("NFD", text) if ch not in _TONE_MARKS)
+    return unicodedata.normalize("NFC", plain)
+
+
+def _split_pinyin_syllables(text: str) -> list[str]:
+    """Mirror splitPinyinWord in reviewer_template.html; a word that is not pinyin comes back whole."""
+    syllables: list[str] = []
+    for word in _WORD_RE.findall(unicodedata.normalize("NFC", text)):
+        plain = _strip_tones(word)
+        parts: list[str] = []
         pos = 0
-        for m in CLOZE_SPAN_RE.finditer(front):
-            if m.start() > pos:
-                segments.append({"type": "text", "value": front[pos : m.start()]})
-            hint_text = (m.group(2) or "").strip()
-            segments.append({"type": "blank", "hint": hint_text})
-            pos = m.end()
-        if pos < len(front):
-            segments.append({"type": "text", "value": front[pos:]})
-        return segments
-    if "___" in front:
-        parts = front.split("___")
-        segments = []
-        for idx, part in enumerate(parts):
-            if part:
-                segments.append({"type": "text", "value": part})
-            if idx < len(parts) - 1:
-                segments.append({"type": "blank", "hint": ""})
-        return segments
-    # Never fall through to raw text on a malformed cloze front
-    return [{"type": "blank", "hint": ""}]
+        while len(plain) == len(word) and pos < len(plain):
+            match = _PINYIN_SYLLABLE_RE.match(plain, pos)
+            if match is None:
+                break
+            end = match.end()
+            while end - pos > 1 and sum(ch in _TONE_MARKS for ch in unicodedata.normalize("NFD", word[pos:end])) > 1:
+                end -= 1
+            parts.append(word[pos:end])
+            pos = end
+        syllables.extend(parts if pos == len(word) else [word])
+    return syllables
 
 
-def _fill_cloze(front: str, back: str) -> list[dict[str, Any]]:
-    """Return revealed cloze segments with the filled span highlighted."""
-    if CLOZE_SPAN_RE.search(front):
-        segments: list[dict[str, Any]] = []
-        pos = 0
-        for m in CLOZE_SPAN_RE.finditer(front):
-            if m.start() > pos:
-                segments.append({"type": "text", "value": front[pos : m.start()]})
-            segments.append({"type": "fill", "value": m.group(1)})
-            pos = m.end()
-        if pos < len(front):
-            segments.append({"type": "text", "value": front[pos:]})
-        return segments
-    if "___" in front:
-        parts = front.split("___")
-        segments = []
-        for idx, part in enumerate(parts):
-            if part:
-                segments.append({"type": "text", "value": part})
-            if idx < len(parts) - 1:
-                segments.append({"type": "fill", "value": back})
-        return segments
-    return [{"type": "text", "value": back}]
+def _attach_cloze_hanzi(segments: list[dict[str, str]], *, full_front: str, back: str, hanzi: str) -> bool:
+    """Give each visible pinyin segment its own characters, or change nothing unless every one aligns.
+
+    SECURITY: blanks consume their characters here but never carry them.
+    """
+    chars = [ch for ch in unicodedata.normalize("NFC", hanzi) if ch.isalnum()]
+    filled, _ = _parse_cloze_segments(full_front, back=back)
+    if not chars or len(filled) != len(segments) or not all(_HAN_RE.match(ch) for ch in chars):
+        return False
+    slices = []
+    pos = 0
+    for seg in filled:
+        start = pos
+        for syllable in _split_pinyin_syllables(seg["value"]):
+            plain = _strip_tones(syllable).lower()
+            if not _PINYIN_SYLLABLE_RE.fullmatch(plain):
+                return False
+            erhua = plain != "er" and plain.endswith("r") and chars[pos + 1 : pos + 2] in (["儿"], ["兒"])
+            pos += 2 if erhua else 1
+        slices.append("".join(chars[start:pos]))
+    if pos != len(chars):
+        return False
+    for seg, sliced in zip(segments, slices):
+        if seg["type"] != "blank":
+            seg["hanzi"] = sliced
+    return True
+
+
+def _is_pinyin_cloze(card: Card, lang: str) -> bool:
+    return card.kind == "cloze" and lang.lower().startswith("zh") and not _CJK_RE.search(card.front)
+
+
+def _clean_anchor(raw: str) -> str:
+    return re.sub(r"^[\s↧⇠→⊙〰↫]+|[\s↧⇠→⊙〰↫]+$", "", raw)
+
+
+def _sentence_key(text: str) -> str:
+    norm = unicodedata.normalize("NFC", text)
+    return "".join(ch for ch in norm if not ch.isspace() and not unicodedata.category(ch).startswith("P"))
 
 
 def _revised_label(card: Card, now_dt: datetime) -> str:
@@ -114,43 +175,48 @@ def serialize_front_card(
     course_topic: str,
     subskill_name: str,
     now_dt: datetime,
+    is_language: bool = False,
 ) -> dict[str, Any]:
     """Serialize strictly unrevealed front payload.
 
     SECURITY / BLIND INVARIANT:
     For `audio_listen` and `tone_pair`, ZERO answer text, hanzi, pinyin, english,
-    spoiler filenames, or spoiler lineage are included here.
+    spoiler filenames, or spoiler lineage are included here. Language courses also
+    withhold authored blind prompts, `basic` audio, and the subskill context.
     """
     blind = card.is_blind_audio()
     audio_meta = card.audio or {}
     has_audio = bool(audio_meta.get("text") or audio_meta.get("file"))
     has_audio_b = bool(audio_meta.get("text_b") or audio_meta.get("file_b"))
-    lang = str(audio_meta.get("lang") or "zh-CN")
+    lang = str(audio_meta.get("lang") or "")
+    audio_lang = lang or "zh-CN"
     v_idx = _voice_index_for_card(card)
 
     audio_front: Optional[dict[str, Any]] = None
-    is_mandarin = lang.lower().startswith("zh")
-    if card.kind in ("audio_listen", "tone_pair") or (has_audio and card.kind in ("basic", "contrast")):
+    is_mandarin = audio_lang.lower().startswith("zh")
+    input_mode = "pinyin" if (is_mandarin and (is_language or not audio_meta.get("file"))) else "text"
+    front_audio_kinds = ("contrast",) if is_language else ("basic", "contrast")
+    if blind or (has_audio and card.kind in front_audio_kinds):
         slots = ["a", "b"] if (card.kind == "tone_pair" and has_audio_b) else (["a"] if has_audio else [])
         audio_front = {
             "available": has_audio,
             "slots": slots,
-            "autoplay": card.kind in ("audio_listen", "tone_pair"),
-            "allow_typed": card.kind in ("audio_listen", "tone_pair"),
-            "input_mode": "pinyin" if is_mandarin else "text",
-            "lang": lang,
+            "autoplay": blind,
+            "allow_typed": blind and (is_language or is_mandarin),
+            "input_mode": input_mode,
+            "lang": audio_lang,
             "url_a": f"/api/audio/{card.slug}/{card.id}?slot=a&v={v_idx}" if "a" in slots else None,
             "url_b": f"/api/audio/{card.slug}/{card.id}?slot=b&v={v_idx}" if "b" in slots else None,
         }
     elif card.kind == "audio_produce":
-        # Cold production cards MUST NOT expose target audio before reveal; allow typed recall only.
+        # Cold production cards MUST NOT expose target audio before reveal; the learner speaks instead.
         audio_front = {
             "available": False,
             "slots": [],
             "autoplay": False,
-            "allow_typed": True,
-            "input_mode": "pinyin" if is_mandarin else "text",
-            "lang": lang,
+            "allow_typed": False,
+            "input_mode": input_mode,
+            "lang": audio_lang,
             "url_a": None,
             "url_b": None,
         }
@@ -165,11 +231,31 @@ def serialize_front_card(
         }
 
     prompt_text = card.front
+    anchor = "" if blind else _clean_anchor(card.anchor)
+    cloze_segments = None
+    cloze_cue = ""
+    anchor_inline = False
+    translation = str(audio_meta.get("english") or "").strip() if card.kind == "cloze" else ""
     if card.kind == "cloze":
         # Never leak raw {{c1::answer}} spans in front.prompt; cloze_segments owns the masked view.
         prompt_text = ""
+        cloze_segments, cloze_cue = _parse_cloze_segments(card.front)
+        anchor_inline = bool(anchor) and any(
+            seg["type"] == "text" and anchor in seg["value"] for seg in cloze_segments
+        )
+    elif blind and is_language:
+        prompt_text = ""
     elif blind and not prompt_text:
         prompt_text = "Listen carefully" if card.kind == "audio_listen" else "Compare audio A and B"
+    hint_clean = card.hint.strip().casefold()
+    dup_hint = hint_clean and hint_clean in {cloze_cue.strip().casefold(), translation.casefold()}
+    hint = "" if blind or dup_hint else card.hint
+    if _is_pinyin_cloze(card, lang):
+        front_lang = "zh-Latn"
+        hanzi = str(audio_meta.get("hanzi") or "")
+        _attach_cloze_hanzi(cloze_segments or [], full_front=card.front, back=card.back, hanzi=hanzi)
+    else:
+        front_lang = lang or ("zh" if _CJK_RE.search(card.front) else "")
 
     return {
         "id": card.id,
@@ -179,6 +265,7 @@ def serialize_front_card(
         "subskill_id": card.subskill_id if not blind else None,
         "subskill_name": subskill_name if not blind else "",
         "fsrs_state": card.fsrs_state,
+        "reps": card.reps,
         "lapses": card.lapses,
         "leech": card.leech,
         "flagged": card.is_flagged(),
@@ -188,11 +275,17 @@ def serialize_front_card(
         "tags": [] if blind else list(card.tags),
         "front": {
             "prompt": prompt_text,
-            "hint": "" if blind else card.hint,
-            "cloze_segments": _parse_cloze_segments(card.front) if card.kind == "cloze" else None,
+            "lang": front_lang,
+            "anchor": anchor,
+            "anchor_inline": anchor_inline,
+            "translation": translation,
+            "hint": hint,
+            "cloze_segments": cloze_segments,
+            "cloze_cue": cloze_cue,
             "contrast": contrast_front,
             "audio": audio_front,
-            "allow_context_before_reveal": not blind,
+            "can_record": card.kind in ("audio_produce", "cloze") and has_audio,
+            "allow_context_before_reveal": not (blind or is_language),
         },
     }
 
@@ -204,18 +297,34 @@ def serialize_reveal_payload(
     subskill_name: str,
     typed: str = "",
     desired_retention: float = 0.90,
+    script_policy: str = "",
     now_dt: Optional[datetime] = None,
 ) -> dict[str, Any]:
     """Serialize full back payload, tone diff, lineage, and exact predicted FSRS intervals."""
     now_dt = now_dt or datetime.now(timezone.utc)
     audio_meta = card.audio or {}
     lang = str(audio_meta.get("lang") or "")
+    hanzi = str(audio_meta.get("hanzi") or "")
     pinyin = str(audio_meta.get("pinyin") or "")
     sandhi_pinyin = str(audio_meta.get("sandhi_pinyin") or "")
 
+    cloze_filled = None
+    cloze_matches_hanzi = False
+    cloze_matches_pinyin = False
+    cloze_inline_hanzi = False
+    if card.kind == "cloze":
+        cloze_filled, _ = _parse_cloze_segments(card.front, back=card.back)
+        sentence = "".join(seg["value"] for seg in cloze_filled)
+        cloze_matches_hanzi = bool(hanzi) and _sentence_key(hanzi) == _sentence_key(sentence)
+        cloze_matches_pinyin = bool(pinyin) and _sentence_key(pinyin).casefold() == _sentence_key(sentence).casefold()
+        cloze_inline_hanzi = _is_pinyin_cloze(card, lang) and _attach_cloze_hanzi(
+            cloze_filled, full_front=card.front, back=card.back, hanzi=hanzi
+        )
+
     typed_diff = None
-    if typed.strip() and pinyin and (lang.lower().startswith("zh") or not lang):
-        typed_diff = diff_pinyin(pinyin, typed, sandhi_pinyin=sandhi_pinyin or None)
+    target, target_sandhi = typed_target(card)
+    if typed.strip() and target and (lang.lower().startswith("zh") or not lang):
+        typed_diff = diff_pinyin(target, typed, sandhi_pinyin=target_sandhi or None)
 
     contrast_reveal = None
     if card.kind == "contrast" and card.contrast:
@@ -240,6 +349,8 @@ def serialize_reveal_payload(
                 "english": audio_meta.get("english_b") or "",
             },
         }
+        if tone_pair_swapped(card):
+            tone_pair_reveal = {"a": tone_pair_reveal["b"], "b": tone_pair_reveal["a"]}
 
     v_idx = _voice_index_for_card(card)
     has_audio_a = bool(audio_meta.get("text") or audio_meta.get("file"))
@@ -248,14 +359,19 @@ def serialize_reveal_payload(
     return {
         "back": {
             "answer": card.back,
-            "hanzi": str(audio_meta.get("hanzi") or ""),
+            "anchor": _clean_anchor(card.anchor),
+            "hanzi": hanzi,
             "pinyin": pinyin,
             "sandhi_pinyin": sandhi_pinyin,
             "english": str(audio_meta.get("english") or ""),
             "literal": str(audio_meta.get("literal") or ""),
             "explanation": card.explanation,
             "hint": card.hint,
-            "cloze_filled": _fill_cloze(card.front, card.back) if card.kind == "cloze" else None,
+            "cloze_filled": cloze_filled,
+            "cloze_matches_hanzi": cloze_matches_hanzi,
+            "cloze_matches_pinyin": cloze_matches_pinyin,
+            "cloze_inline_hanzi": cloze_inline_hanzi,
+            "script_policy": script_policy,
             "contrast_reveal": contrast_reveal,
             "tone_pair": tone_pair_reveal,
             "typed": typed.strip(),
@@ -288,10 +404,10 @@ class ReviewerApp:
         self.card_store = CardStore(self.state_dir)
         self.session_store = SessionStore(self.state_dir)
         self._lock = threading.Lock()
-        self._session_completed = 0
         self._session_flagged = 0
         self._session_leeches = 0
         self._last_undo_slug: Optional[str] = None
+        self._last_undo_card_id: Optional[str] = None
         self._last_undo_leech = False
         self._skipped_courses: set[str] = set()
         self._worker_lock = threading.Lock()
@@ -330,7 +446,20 @@ class ReviewerApp:
             pass
         return topic, sub_name
 
-    def get_state(self, *, course: Optional[str] = None, overflow: bool = False) -> dict[str, Any]:
+    def _is_language(self, slug: str) -> bool:
+        try:
+            return self.session_store.load(slug).strategy == "language"
+        except (FileNotFoundError, ValueError):
+            # If the session file is absent, still protect persisted language decks from blind-prompt leaks.
+            try:
+                deck = self.card_store.load(slug)
+                return bool(deck.default_lang or deck.script_policy)
+            except (FileNotFoundError, ValueError):
+                return False
+
+    def get_state(
+        self, *, course: Optional[str] = None, overflow: bool = False, ignore_collapse: bool = False
+    ) -> dict[str, Any]:
         with self._lock:
             now_dt = datetime.now(timezone.utc)
             selected = course or self.default_course
@@ -339,11 +468,12 @@ class ReviewerApp:
                 course_slug=None if selected == "all" else selected,
                 exclude_slugs=self._skipped_courses if selected == "all" else None,
                 include_overflow=overflow,
+                ignore_collapse_guard=ignore_collapse,
                 now=now_dt,
             )
             cards = q["cards"]
             current_payload = None
-            if cards:
+            if cards and not q["collapse_guard"]:
                 top = cards[0]
                 topic = q["course_topics"].get(top.slug, top.slug)
                 sub_name = q["subskill_names"].get((top.slug, top.subskill_id or ""), top.subskill_id or "")
@@ -352,6 +482,7 @@ class ReviewerApp:
                     course_topic=topic,
                     subskill_name=sub_name,
                     now_dt=now_dt,
+                    is_language=self._is_language(top.slug),
                 )
 
             return {
@@ -367,7 +498,10 @@ class ReviewerApp:
                     "overflow_available": q["overflow_available"],
                     "overflow_minutes": q["overflow_minutes"],
                     "est_minutes": q["est_minutes"],
-                    "completed_today": self._session_completed,
+                    "completed_today": q["completed_today"],
+                    "reentry_mode": q["reentry_mode"],
+                    "collapse_guard": q["collapse_guard"],
+                    "intraday_stuck": q["intraday_stuck"],
                     "retention_30d": q["retention_30d"],
                     "retention_samples": q["retention_samples"],
                     "flagged_in_session": self._session_flagged,
@@ -396,12 +530,16 @@ class ReviewerApp:
             deck = self.card_store.load(clean, session=session)
             card = deck.get_card(card_id)
             topic, sub_name = self._course_and_subskill(clean, card.subskill_id)
+            policy = deck.script_policy or (
+                str((session.language_plan or {}).get("script_policy") or "") if session is not None else ""
+            )
             return serialize_reveal_payload(
                 card,
                 course_topic=topic,
                 subskill_name=sub_name,
                 typed=typed,
                 desired_retention=deck.desired_retention,
+                script_policy=policy,
             )
 
     def rate(
@@ -413,8 +551,10 @@ class ReviewerApp:
         typed: str = "",
         ms: int = 0,
         audio_replays: int = 0,
+        expected_reps: Optional[int] = None,
         course: Optional[str] = None,
         overflow: bool = False,
+        ignore_collapse: bool = False,
     ) -> dict[str, Any]:
         with self._lock:
             clean = sanitize_slug(slug)
@@ -425,18 +565,19 @@ class ReviewerApp:
                 pass
             deck = self.card_store.load(clean, session=session)
             card = deck.get_card(card_id)
+            if expected_reps is not None and card.reps != expected_reps:
+                raise RuntimeError(f"Card '{card_id}' was already rated (stale duplicate submission).")
             now_dt = datetime.now(timezone.utc)
             today_key = study_day_key(now_dt)
             if not is_card_eligible_now(card, now_dt, today_key):
                 raise RuntimeError(f"Card '{card_id}' is not currently due (duplicate or already scheduled).")
+            stuck = intraday_stuck_cards(deck, self.card_store.read_effective_revlog(clean), today_key)
+            if any(c.id == card.id for c in stuck):
+                raise RuntimeError(f"Card '{card_id}' is paused for the rest of today.")
             typed_mismatch = False
-            audio_meta = card.audio or {}
-            if typed.strip() and audio_meta.get("pinyin"):
-                d = diff_pinyin(
-                    str(audio_meta["pinyin"]),
-                    typed,
-                    sandhi_pinyin=str(audio_meta.get("sandhi_pinyin") or "") or None,
-                )
+            target, target_sandhi = typed_target(card)
+            if typed.strip() and target:
+                d = diff_pinyin(target, typed, sandhi_pinyin=target_sandhi or None)
                 typed_mismatch = not d["exact_match"]
 
             updated_card, revlog = review_card(
@@ -450,16 +591,15 @@ class ReviewerApp:
                 typed_mismatch=typed_mismatch,
                 now=now_dt,
             )
-            self.card_store.save(deck)
-            self.card_store.append_revlog(clean, revlog)
-            self._session_completed += 1
+            self.card_store.commit_review(deck, revlog)
             leech_hit = bool(revlog.get("leech_triggered"))
             if leech_hit:
                 self._session_leeches += 1
             self._last_undo_slug = clean
+            self._last_undo_card_id = updated_card.id
             self._last_undo_leech = leech_hit
 
-        state = self.get_state(course=course, overflow=overflow)
+        state = self.get_state(course=course, overflow=overflow, ignore_collapse=ignore_collapse)
         state["last_action"] = {
             "card_id": updated_card.id,
             "slug": clean,
@@ -481,24 +621,33 @@ class ReviewerApp:
                 self._session_flagged += 1
             return {"ok": True, "card_id": card.id, "flagged": True, "note": (card.flag or {}).get("note", "")}
 
-    def undo(self, *, course: Optional[str] = None, overflow: bool = False) -> dict[str, Any]:
+    def undo(
+        self, *, course: Optional[str] = None, overflow: bool = False, ignore_collapse: bool = False
+    ) -> dict[str, Any]:
         with self._lock:
             slug = self._last_undo_slug
+            expected_id = self._last_undo_card_id
             if not slug:
                 raise ValueError("Nothing to undo.")
             deck = self.card_store.load(slug)
-            entry = undo_last_review(deck)
+            try:
+                entry = undo_last_review(deck, expected_card_id=expected_id)
+            except ValueError:
+                self._last_undo_slug = None
+                self._last_undo_card_id = None
+                self._last_undo_leech = False
+                raise
             if entry is None:
                 self._last_undo_slug = None
+                self._last_undo_card_id = None
                 raise ValueError("Nothing to undo.")
-            self.card_store.save(deck)
-            self.card_store.append_revlog(slug, entry)
-            self._session_completed = max(0, self._session_completed - 1)
+            self.card_store.commit_review(deck, entry)
             if self._last_undo_leech:
                 self._session_leeches = max(0, self._session_leeches - 1)
             self._last_undo_slug = None
+            self._last_undo_card_id = None
             self._last_undo_leech = False
-        state = self.get_state(course=course, overflow=overflow)
+        state = self.get_state(course=course, overflow=overflow, ignore_collapse=ignore_collapse)
         state["undone"] = True
         return state
 
@@ -508,6 +657,8 @@ class ReviewerApp:
         clean = sanitize_slug(slug)
         deck = self.card_store.load(clean)
         card = deck.get_card(card_id)
+        if tone_pair_swapped(card):
+            slot = "b" if slot == "a" else "a"
         audio_meta = card.audio or {}
         # Prefer pre-recorded opaque clip (native language clip or music ear-training audio)
         clip_name = str((audio_meta.get("file_b") if slot == "b" else audio_meta.get("file")) or "").strip()
@@ -635,8 +786,9 @@ def _make_handler(app: ReviewerApp):
 
                 if path == "/api/state":
                     course = (qs.get("course") or [None])[0]
-                    overflow = (qs.get("overflow") or ["0"])[0] in ("1", "true", "yes")
-                    self._send_json(app.get_state(course=course, overflow=overflow))
+                    overflow = (qs.get("overflow") or ["0"])[0] in _TRUE_VALUES
+                    ignore_collapse = (qs.get("ignore_collapse") or ["0"])[0] in _TRUE_VALUES
+                    self._send_json(app.get_state(course=course, overflow=overflow, ignore_collapse=ignore_collapse))
                     return
 
                 if path.startswith("/api/audio/"):
@@ -675,10 +827,11 @@ def _make_handler(app: ReviewerApp):
                 return
             try:
                 body = self._read_json()
+                ignore_collapse = str(body.get("ignore_collapse")).lower() in _TRUE_VALUES
                 if path == "/api/undo":
                     course = body.get("course")
                     overflow = bool(body.get("overflow", False))
-                    self._send_json(app.undo(course=course, overflow=overflow))
+                    self._send_json(app.undo(course=course, overflow=overflow, ignore_collapse=ignore_collapse))
                     return
 
                 if path == "/api/skip-course":
@@ -702,8 +855,11 @@ def _make_handler(app: ReviewerApp):
                             raise ValueError("Rating must be an integer 1..4.")
                         raw_ms = body.get("ms", 0)
                         raw_replays = body.get("audio_replays", 0)
-                        if isinstance(raw_ms, bool) or isinstance(raw_replays, bool):
+                        raw_reps = body.get("expected_reps")
+                        if isinstance(raw_ms, bool) or isinstance(raw_replays, bool) or isinstance(raw_reps, bool):
                             raise ValueError("Numeric telemetry fields cannot be boolean.")
+                        if raw_reps is not None and not isinstance(raw_reps, int):
+                            raise ValueError("expected_reps must be an integer.")
                         self._send_json(
                             app.rate(
                                 slug,
@@ -712,8 +868,10 @@ def _make_handler(app: ReviewerApp):
                                 typed=str(body.get("typed") or ""),
                                 ms=int(raw_ms or 0),
                                 audio_replays=int(raw_replays or 0),
+                                expected_reps=raw_reps,
                                 course=body.get("course"),
                                 overflow=bool(body.get("overflow", False)),
+                                ignore_collapse=ignore_collapse,
                             )
                         )
                         return
