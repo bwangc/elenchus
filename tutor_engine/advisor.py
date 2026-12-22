@@ -3,28 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Optional
 
 from .assessment import missing_promotion_requirements
-from .cards.audio import tts_status
-from .cards.signals import course_card_signals, triage_card_ids
 from .curriculum import facet_coverage_summary, select_default_focus, unmet_prereqs
 from .graph import suggest_diagnostic_node, weakest_ancestor_for_remediation
-from .language_plan import plan_summary, resolve_course_lang
-from .models import LEVEL_LABELS, STRATEGY_PLAYBOOKS, Misconception, Session
+from .models import LEVEL_LABELS, Misconception, Session
 from .spaced_review import due_reviews
-
-
-INTERRUPT_PRIORITY = (
-    "TTS_SETUP_REQUIRED",
-    "CARD_TRIAGE",
-    "LISTEN_DUE",
-    "PLAN_MISSING",
-    "SCENE_DUE",
-    "PHASE_GATE_READY",
-    "LADDERING_ALERT",
-)
 
 
 def skepticism_tier(level: int, mode: str, difficulty: str) -> tuple[str, str]:
@@ -142,34 +127,22 @@ def discipline_pulse(session: Session) -> Optional[list[str]]:
         active_ids = {s.id for s in session.active_subskills()}
         done = sum(1 for d in session.diagnostic_log if d.get("subskill_id") in active_ids)
         if done == 0 or done % 3 == 0:
-            pulse = [
+            return [
                 "DIAGNOSTIC ONLY: Do not teach, hint, or explain anything until placement is done.",
                 "ONE QUESTION: Ask one question at a time (don't bundle two separate tasks with 'and'); end immediately after '?'.",
                 "STRICT GRADING: Vague or partial = 'partial', never 'pass'; never credit unexpressed insight.",
             ]
-            if session.strategy == "language":
-                pulse.append(
-                    "LANGUAGE DIAGNOSTIC: Test listening (blind audio if available) and cold production separately; "
-                    "passive text recognition is L1-L2, not L3-L4."
-                )
-            return pulse
         return None
     if session.phase not in ("teaching", "final_assessment"):
         return None
     if len(session.checks) == 0 or (session.turn > 0 and session.turn % 3 == 0):
-        pulse = [
+        return [
             "SOCRATIC METHOD: teach primarily by asking questions that force the user to reason, predict, and explain — not by lecturing.",
             "ONE QUESTION: Ask one question at a time (don't bundle two separate tasks with 'and'); end immediately after '?'.",
             "ON A MISS: Narrow with a sharper question instead of giving the answer; explain briefly only after 2-3 misses or for underivable material, then re-test fresh.",
             "STRICT GRADING: Vague or partial = 'partial', never 'pass'; never credit unexpressed insight.",
             "EARN LEVELS: Judge holistic competence, don't flatter, and occasionally play devil's advocate on right answers.",
         ]
-        if session.strategy == "language":
-            pulse.extend([
-                "LANGUAGE LOOP: Match target-language floor to stage (A0 >=30%, A1 >=50%, A2+ >=70%); micro-seed at most 3-5 items, test novel recombination, and cap card minting at <=3 per sitting.",
-                "AUDIO & ACCURACY: Use `./tutor cards speak` for blind audio before text spoilers; require explicit tone/phonetic markers on typed output; grade L1 calques or missing tones as partial/fail.",
-            ])
-        return pulse
     return None
 
 
@@ -305,9 +278,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         focus_id = select_default_focus(session)
     assert focus_id is not None
     sub = session.get_subskill(focus_id)
-    missing = missing_promotion_requirements(
-        sub, mode=session.mode, embodied=session.embodied, strategy=session.strategy
-    )
+    missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
     covered_facets, uncovered_facets = facet_coverage_summary(sub)
     weak_prereqs = unmet_prereqs(session, sub)
     sub_open_mcs = [m for m in open_mcs if m.subskill_id == sub.id]
@@ -364,14 +335,6 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
             f"Target open misconception [{sub_open_mcs[0].id}]: {sub_open_mcs[0].description}. "
             "Ask a concrete prediction or flaw-finding question that tests whether it's truly resolved."
         )
-        if session.strategy == "language":
-            move += " Consider minting 1 targeted contrast/audio card (`./tutor cards add --misconception ... --origin-wrong ...`) if this error recurs."
-        elif session.embodied:
-            move += " If a recurring behavioral/technique trigger keeps firing, consider minting 1 Trigger -> Micro-Protocol card (`./tutor cards add --tag cue`)."
-        elif session.mode == "open":
-            move += " If a key causal mechanism or rival crux keeps slipping, consider minting 1 `contrast` card (`./tutor cards add --kind contrast`)."
-        else:
-            move += " If this flaw keeps recurring, consider minting 1 targeted boundary-case or `contrast` card (`./tutor cards add --misconception ... --origin-wrong ...`)."
     else:
         if sub.level <= 1 and session.difficulty != "harder":
             style_hint = (
@@ -448,23 +411,19 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
     }
 
 
-def next_action(
-    session: Session,
-    now: Optional[datetime] = None,
-    *,
-    state_dir: Optional[Path | str] = None,
-) -> dict[str, Any]:
+def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, Any]:
     """Compute the single highest-value next pedagogical move for the tutor."""
     now = now or datetime.now(timezone.utc)
     open_mcs = [m for m in session.misconceptions if m.status == "open"]
 
     if session.phase == "diagnostic":
-        plan = _next_diagnostic_action(session)
-    elif session.phase == "completed":
+        return _next_diagnostic_action(session)
+
+    if session.phase == "completed":
         other_branches = [
             bid for bid in session.branches if bid not in session.completed_branches and bid != session.active_branch
         ]
-        plan = {
+        return {
             "action": "COMPLETED",
             "phase": "completed",
             "other_branches": other_branches,
@@ -478,81 +437,8 @@ def next_action(
                 )
             ),
         }
-    elif session.phase == "final_assessment":
-        plan = _next_final_assessment_action(session)
-    else:
-        plan = _next_teaching_action(session, now, open_mcs)
 
-    if session.strategy:
-        plan["strategy"] = session.strategy
-        playbook = STRATEGY_PLAYBOOKS.get(session.strategy)
-        if playbook:
-            plan["playbook"] = playbook
+    if session.phase == "final_assessment":
+        return _next_final_assessment_action(session)
 
-    # At most one interrupt banner reaches the recommendation; structured keys always carry every signal.
-    interrupts: dict[str, str] = {}
-
-    # Read-only flashcard triage, known-chunk, and language audio-receipt signals (NEVER mutates Session levels)
-    card_signals = course_card_signals(state_dir, session, now=now) if state_dir is not None else None
-    if card_signals:
-        plan["cards"] = card_signals
-        if session.phase == "teaching" and card_signals["triage_recommended"]:
-            ids = triage_card_ids(card_signals)
-            plan["card_triage"] = ids
-            unreadable = [c for c in card_signals.get("incomplete", []) if "unreadable_front" in c.get("missing", [])]
-            counts = ", ".join(
-                f"{len(items)} {label}"
-                for items, label in (
-                    (card_signals["flagged"], "flagged"),
-                    (card_signals["leeches"], "leech(es)"),
-                    (card_signals["intraday_stuck"], "stuck today"),
-                    (unreadable, "unreadable front(s)"),
-                )
-                if items
-            )
-            interrupts["CARD_TRIAGE"] = (
-                f"CARD_TRIAGE: {counts} "
-                f"({', '.join(ids)}) — run './tutor cards inbox {session.slug}' to diagnose/edit/split."
-            )
-        if session.phase == "teaching" and (card_signals["scene"] or {}).get("due"):
-            interrupts["SCENE_DUE"] = (
-                "SCENE_DUE: no unheard conversation is waiting — write one from KNOWN CHUNKS with "
-                f"'./tutor cards scene {session.slug} --file -' to follow their next review."
-            )
-    if session.language_plan:
-        lp = plan_summary(session, card_signals=card_signals, now=now)
-        if lp:
-            plan["language_plan"] = lp
-            gate = lp.get("gate")
-            if gate and gate.get("ready") and gate.get("next_phase"):
-                interrupts["PHASE_GATE_READY"] = (
-                    f"PHASE_GATE_READY: {gate['phase']} -> {gate['next_phase']} criteria met — "
-                    f"run './tutor plan {session.slug} --advance-phase'."
-                )
-            if lp.get("laddering_alert"):
-                interrupts["LADDERING_ALERT"] = lp["laddering_alert"]
-    if state_dir is not None:
-        if session.strategy == "language":
-            lang = resolve_course_lang(session)
-            tinfo = tts_status(state_dir, lang=lang)
-            if tinfo["needs_onboarding"]:
-                plan["tts_setup_required"] = tinfo
-                interrupts["TTS_SETUP_REQUIRED"] = tinfo["onboarding_guidance"]
-        if session.strategy == "language" and session.phase == "teaching" and not session.language_plan:
-            interrupts["PLAN_MISSING"] = (
-                "PLAN_MISSING: no study plan, so card pace and phases are off. Ask for a goal and minutes a day, then run "
-                f"'./tutor plan {session.slug} --goal full_plan|tutor|deadline|maintain --minutes 15|30|60'."
-            )
-        if session.strategy == "language" and session.phase == "teaching" and session.turn >= 4:
-            last_speak = (card_signals or {}).get("last_speak_turn")
-            turns_without_audio = session.turn if last_speak is None else max(0, session.turn - int(last_speak))
-            if turns_without_audio >= 4:
-                plan["listen_due"] = True
-                interrupts["LISTEN_DUE"] = (
-                    f"LISTEN_DUE: {turns_without_audio} turns without a blind audio clip — "
-                    f"generate one now via './tutor cards speak {session.slug} --text \"...\" --lang {lang}' before showing text."
-                )
-    top = next((interrupts[k] for k in INTERRUPT_PRIORITY if k in interrupts), None)
-    if top:
-        plan["recommendation"] += f" {top}"
-    return plan
+    return _next_teaching_action(session, now, open_mcs)

@@ -865,28 +865,6 @@ class TestSocraticRules(unittest.TestCase):
         record_check(s, "s1", outcome="pass", kind="exercise", recall="unprompted")
         self.assertEqual(promote_subskill(s, "s1", reason="High-load field transfer + crucible + teach-back")["new_level"], 5)
 
-    def test_language_strategy_pulse_and_playbook_metadata(self) -> None:
-        s = make_session()
-        s.strategy = "language"
-
-        diag_plan = next_action(s)
-        self.assertEqual(diag_plan["strategy"], "language")
-        self.assertIn("language-learning.md", diag_plan["playbook"])
-        self.assertTrue(any("LANGUAGE DIAGNOSTIC" in line for line in diag_plan["discipline_pulse"]))
-
-        apply_diagnostic_placement(s, {"s1": 1, "s2": 0, "s3": 0}, focus_id="s1")
-        teach_plan = next_action(s)
-        self.assertEqual(teach_plan["strategy"], "language")
-        self.assertTrue(any("LANGUAGE LOOP" in line for line in teach_plan["discipline_pulse"]))
-        self.assertTrue(any("AUDIO & ACCURACY" in line for line in teach_plan["discipline_pulse"]))
-
-        # Plain sessions without a strategy do not receive language pulse lines
-        plain = make_session()
-        apply_diagnostic_placement(plain, {"s1": 1, "s2": 0, "s3": 0}, focus_id="s1")
-        plain_plan = next_action(plain)
-        self.assertNotIn("strategy", plain_plan)
-        self.assertFalse(any("LANGUAGE" in line for line in plain_plan["discipline_pulse"]))
-
 
 if __name__ == "__main__":
     unittest.main()

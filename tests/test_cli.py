@@ -1037,41 +1037,6 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("promoted 2 -> 3", out)
 
-    def test_strategy_cli_init_resume_and_toggle(self) -> None:
-        code, out, err = self.run_cli(
-            "init", "mandarin", "--topic", "Spoken Mandarin", "--mode", "exact", "--embodied",
-            "--strategy", "language", "--subskill", "tones:Tones and Tone Pairs|Tones",
-        )
-        self.assertEqual(code, 0, err)
-        self.assertIn("Strategy: language", out)
-        self.assertIn("Playbook: read .agents/skills/socratic-tutor/references/language-learning.md", out)
-        self.assertIn("LANGUAGE DIAGNOSTIC", out)
-
-        code, out, _ = self.run_cli("list")
-        self.assertEqual(code, 0)
-        self.assertIn("[embodied language]", out)
-
-        code, out, _ = self.run_cli("resume", "mandarin")
-        self.assertEqual(code, 0)
-        self.assertEqual(out.count("language-learning.md"), 1)
-        self.assertIn("strategy=language", out)
-
-        code, _, err = self.run_cli("place", "mandarin", "tones=1")
-        self.assertEqual(code, 0, err)
-        code, out, _ = self.run_cli("map", "mandarin", "--verbose")
-        self.assertEqual(code, 0)
-        self.assertIn("Strategy: language", out)
-        self.assertEqual(out.count("language-learning.md"), 1)
-        self.assertIn("LANGUAGE LOOP", out)
-
-        code, out, _ = self.run_cli("strategy", "mandarin", "none")
-        self.assertEqual(code, 0)
-        self.assertIn("'none'", out)
-        code, out, _ = self.run_cli("resume", "mandarin")
-        self.assertEqual(code, 0)
-        self.assertNotIn("language-learning.md", out)
-        self.assertNotIn("LANGUAGE LOOP", out)
-
 
 if __name__ == "__main__":
     unittest.main()
