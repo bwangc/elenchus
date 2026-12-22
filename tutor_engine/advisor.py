@@ -16,7 +16,7 @@ from .models import LEVEL_LABELS, STRATEGY_PLAYBOOKS, Misconception, Session
 from .spaced_review import due_reviews
 
 
-INTERRUPT_PRIORITY = ("TTS_SETUP_REQUIRED", "CARD_TRIAGE", "LISTEN_DUE", "PHASE_GATE_READY", "LADDERING_ALERT")
+INTERRUPT_PRIORITY = ("TTS_SETUP_REQUIRED", "CARD_TRIAGE", "LISTEN_DUE", "SCENE_DUE", "PHASE_GATE_READY", "LADDERING_ALERT")
 
 
 def skepticism_tier(level: int, mode: str, difficulty: str) -> tuple[str, str]:
@@ -505,6 +505,11 @@ def next_action(
             interrupts["CARD_TRIAGE"] = (
                 f"CARD_TRIAGE: {counts} "
                 f"({', '.join(ids)}) — run './tutor cards inbox {session.slug}' to diagnose/edit/split."
+            )
+        if session.phase == "teaching" and (card_signals["scene"] or {}).get("due"):
+            interrupts["SCENE_DUE"] = (
+                "SCENE_DUE: no unheard conversation is waiting — write one from KNOWN CHUNKS with "
+                f"'./tutor cards scene {session.slug} --file -' to follow their next review."
             )
     if session.language_plan:
         lp = plan_summary(session, card_signals=card_signals, now=now)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -29,6 +30,7 @@ from .audio import (
 from .fsrs import RATING_LABELS, format_interval, study_day_key
 from .models import CARD_KINDS
 from .queue import build_daily_queue, forecast_daily_load, intraday_stuck_cards, is_card_eligible_now
+from .scenes import add_scene, waiting_scene
 from .server import serve_reviewer
 from .signals import card_summary, course_card_signals
 from .store import (
@@ -705,6 +707,31 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
             print(f"Voices ({args.lang}): {', '.join(info['voices'])}")
         return 0
 
+    if action == "scene":
+        slug = sanitize_slug(args.slug)
+        session = _load_session_optional(session_store, slug)
+        if session is None or session.strategy != "language":
+            raise ValueError("Scenes need a language course.")
+        deck = card_store.load(slug, session=session, create_if_missing=True)
+        if args.file is None:
+            print(json.dumps(waiting_scene(deck), indent=2, ensure_ascii=False))
+            return 0
+        raw = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+        spec = json.loads(raw)
+        if not isinstance(spec, dict):
+            raise ValueError("The scene file must be a JSON object with situation and turns.")
+        scene = add_scene(
+            deck,
+            situation=str(spec.get("situation") or ""),
+            turns=spec.get("turns"),
+            taught=args.taught,
+            replace=args.replace,
+        )
+        card_store.save(deck)
+        new = f" New words: {' '.join(scene['new_words'])}." if scene["new_words"] else ""
+        print(f"Conversation {scene['id']} will follow the next review of '{slug}' ({len(scene['turns'])} turns).{new}")
+        return 0
+
     if action == "speak":
         slug = sanitize_slug(args.slug)
         session = _load_session_optional(session_store, slug)
@@ -844,6 +871,17 @@ def register_card_subcommands(sub: argparse._SubParsersAction) -> None:
     c_phr.add_argument("--next-day", action="store_true", help="First review at the next study day (4 AM) instead of now")
     c_phr.add_argument("--force", action="store_true", help="Override mint budget and card-quality lints (explicit user request)")
     c_phr.add_argument("--json", action="store_true")
+
+    c_scn = csub.add_parser("scene", help="Queue a short unheard conversation after the next review (language courses)")
+    c_scn.add_argument("slug")
+    c_scn.add_argument(
+        "--file",
+        default=None,
+        help="JSON file, or - for stdin: {situation, turns: [{them: {text, reading, meaning}, reply: {...}}]}. "
+        "Omit to show the waiting scene.",
+    )
+    c_scn.add_argument("--taught", default="", help="Words already taught in chat that no reviewed card shows yet")
+    c_scn.add_argument("--replace", action="store_true", help="Replace the conversation that is still waiting")
 
     c_ls = csub.add_parser("list", help="List cards for a course")
     c_ls.add_argument("slug")

@@ -128,6 +128,7 @@ class CardDeck:
     default_lang: str = ""
     script_policy: str = ""
     known_seeds: list[dict[str, Any]] = field(default_factory=list)
+    scenes: list[dict[str, Any]] = field(default_factory=list)
     _loaded_digest: Optional[bytes] = field(default=None, init=False, repr=False, compare=False)
 
     def get_card(self, card_id: str) -> Card:
@@ -169,6 +170,7 @@ class CardDeck:
             "default_lang": self.default_lang,
             "script_policy": self.script_policy,
             "known_seeds": self.known_seeds,
+            "scenes": self.scenes,
         }
 
     @classmethod
@@ -192,4 +194,5 @@ class CardDeck:
             default_lang=str(data.get("default_lang") or ""),
             script_policy=str(data.get("script_policy") or ""),
             known_seeds=list(data.get("known_seeds") or []),
+            scenes=list(data.get("scenes") or []),
         )

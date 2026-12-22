@@ -438,6 +438,13 @@ def _print_next_action(
             print(f"CARD SEEDS (weave into drills): {seeds}")
         if session.strategy == "language" and cards_sig.get("known_chunks"):
             print("KNOWN CHUNKS: " + ", ".join(cards_sig["known_chunks"][:15]))
+        if last_scene := (cards_sig.get("scene") or {}).get("last"):
+            line = f"LAST CONVERSATION: {last_scene['situation']} ({last_scene['ok']}/{last_scene['total']})"
+            if last_scene["not_caught"]:
+                line += " | heard but not understood: " + " / ".join(last_scene["not_caught"])
+            if last_scene["no_answer"]:
+                line += " | understood but couldn't say: " + " / ".join(last_scene["no_answer"])
+            print(line)
     if plan.get("discipline_pulse"):
         print("DISCIPLINE PULSE (anti-drift):")
         for line in plan["discipline_pulse"]:

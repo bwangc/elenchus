@@ -33,6 +33,7 @@ from .audio import (
 from .fsrs import RATING_LABELS, preview_intervals, study_day_key
 from .models import Card
 from .queue import build_daily_queue, intraday_stuck_cards, is_card_eligible_now
+from .scenes import answer_scene_turn, get_scene_turn, waiting_scene
 from .store import (
     CLOZE_SPAN_RE,
     CardStore,
@@ -509,7 +510,72 @@ class ReviewerApp:
                     "can_undo": self._last_undo_slug is not None,
                 },
                 "current": current_payload,
+                # The conversation comes after the cards, never instead of them.
+                "scene": None if cards or q["collapse_guard"] else self._scene_front(q),
             }
+
+    def _scene_front(self, q: dict[str, Any]) -> Optional[dict[str, Any]]:
+        """Serialize the open turn of a waiting scene. Only the situation is visible; the line itself is audio."""
+        selected = q["selected_course"]
+        for course in q["courses"]:
+            slug = course["slug"]
+            hidden = slug in self._skipped_courses if selected == "all" else slug != selected
+            if hidden:
+                continue
+            scene = waiting_scene(self.card_store.load(slug))
+            if scene is None:
+                continue
+            turn = len(scene["results"])
+            return {
+                "slug": slug,
+                "id": scene["id"],
+                "course_topic": course["topic"],
+                "situation": scene["situation"],
+                "turn": turn,
+                "total": len(scene["turns"]),
+                "lang": scene["lang"],
+                "audio_url": f"/api/scene-audio/{slug}/{scene['id']}?turn={turn}&side=them",
+            }
+        return None
+
+    def reveal_scene(self, slug: str, scene_id: str, *, turn: int) -> dict[str, Any]:
+        with self._lock:
+            clean = sanitize_slug(slug)
+            deck = self.card_store.load(clean)
+            scene, lines = get_scene_turn(deck, scene_id, turn)
+            return {
+                side: {
+                    "hanzi": line["text"] if line["reading"] else "",
+                    "pinyin": line["reading"] or line["text"],
+                    "english": line["meaning"],
+                    "lang": scene["lang"],
+                    "script_policy": deck.script_policy,
+                    "audio_url": f"/api/scene-audio/{clean}/{scene_id}?turn={turn}&side={side}",
+                }
+                for side, line in lines.items()
+            }
+
+    def answer_scene(
+        self, slug: str, scene_id: str, *, turn: int, result: str, course: Optional[str] = None
+    ) -> dict[str, Any]:
+        with self._lock:
+            clean = sanitize_slug(slug)
+            deck = self.card_store.load(clean)
+            scene = answer_scene_turn(deck, scene_id, turn, result)
+            self.card_store.save(deck)
+        state = self.get_state(course=course)
+        if scene["finished_at"]:
+            state["scene_done"] = {"ok": scene["results"].count("ok"), "total": len(scene["turns"])}
+        return state
+
+    def scene_audio(self, slug: str, scene_id: str, *, turn: int, side: str) -> Optional[bytes]:
+        """Two steady voices per scene: one for them, another for the reply."""
+        clean = sanitize_slug(slug)
+        scene = next((s for s in self.card_store.load(clean).scenes if s["id"] == scene_id), None)
+        if scene is None or side not in ("them", "reply") or not 0 <= turn < len(scene["turns"]):
+            raise ValueError("Invalid scene audio path.")
+        voice = int(scene_id.split("-")[1]) + (side == "reply")
+        return self._synthesize(clean, scene["turns"][turn][side]["text"], lang=scene["lang"], voice_index=voice)
 
     def toggle_skip_course(self, slug: str) -> None:
         clean = sanitize_slug(slug)
@@ -674,7 +740,27 @@ class ReviewerApp:
         text = str((audio_meta.get("text_b") if slot == "b" else audio_meta.get("text")) or "").strip()
         if not text:
             return None
-        lang = str(audio_meta.get("lang") or "zh-CN")
+        return self._synthesize(
+            clean,
+            text,
+            lang=str(audio_meta.get("lang") or "zh-CN"),
+            voice_index=voice_index,
+            custom_voices=audio_meta.get("voices"),
+            rate=float(audio_meta.get("rate") or 1.0),
+            context=str(audio_meta.get("context") or ""),
+        )
+
+    def _synthesize(
+        self,
+        slug: str,
+        text: str,
+        *,
+        lang: str,
+        voice_index: int,
+        custom_voices: Any = None,
+        rate: float = 1.0,
+        context: str = "",
+    ) -> Optional[bytes]:
         backend = active_tts_backend(lang, state_dir=self.state_dir)
         if backend == "none":
             return None
@@ -685,17 +771,14 @@ class ReviewerApp:
             else (DEFAULT_QWEN_MODEL if backend == "mlx_qwen" else "")
         )
         model_id = str(cfg.get("model") or default_model)
-        custom_voices = audio_meta.get("voices")
         if isinstance(custom_voices, list) and custom_voices:
             voice = str(custom_voices[voice_index % len(custom_voices)])
         else:
             avail = pick_voices(lang, backend=backend, state_dir=self.state_dir)
             voice = avail[voice_index % len(avail)] if avail else ""
-        rate = float(audio_meta.get("rate") or 1.0)
-        context = str(audio_meta.get("context") or "")
         wav_path = audio_cache_path(
             self.state_dir,
-            clean,
+            slug,
             text=text,
             lang=lang,
             voice=voice,
@@ -791,15 +874,18 @@ def _make_handler(app: ReviewerApp):
                     self._send_json(app.get_state(course=course, overflow=overflow, ignore_collapse=ignore_collapse))
                     return
 
-                if path.startswith("/api/audio/"):
-                    parts = [unquote(p) for p in path[len("/api/audio/") :].split("/") if p]
+                if path.startswith(("/api/audio/", "/api/scene-audio/")):
+                    parts = [unquote(p) for p in path.split("/")[3:] if p]
                     if len(parts) != 2:
                         self._send_json({"error": "Invalid audio path."}, status=400)
                         return
-                    slug, card_id = parts
-                    slot = (qs.get("slot") or ["a"])[0]
-                    v_idx = int((qs.get("v") or ["0"])[0])
-                    wav = app.audio_bytes(slug, card_id, slot=slot, voice_index=v_idx)
+                    slug, item_id = parts
+                    if path.startswith("/api/scene-audio/"):
+                        side = (qs.get("side") or [""])[0]
+                        wav = app.scene_audio(slug, item_id, turn=int((qs.get("turn") or ["-1"])[0]), side=side)
+                    else:
+                        slot = (qs.get("slot") or ["a"])[0]
+                        wav = app.audio_bytes(slug, item_id, slot=slot, voice_index=int((qs.get("v") or ["0"])[0]))
                     if wav is None:
                         self._send_json({"error": "Audio unavailable on this host."}, status=404)
                         return
@@ -839,6 +925,22 @@ def _make_handler(app: ReviewerApp):
                     app.toggle_skip_course(slug)
                     self._send_json(app.get_state(course=body.get("course"), overflow=bool(body.get("overflow", False))))
                     return
+
+                if path.startswith("/api/scenes/"):
+                    parts = [unquote(p) for p in path[len("/api/scenes/") :].split("/") if p]
+                    turn = body.get("turn")
+                    if len(parts) != 3 or isinstance(turn, bool) or not isinstance(turn, int):
+                        raise ValueError("Invalid scene request.")
+                    slug, scene_id, action = parts
+                    if action == "reveal":
+                        self._send_json(app.reveal_scene(slug, scene_id, turn=turn))
+                        return
+                    if action == "answer":
+                        result = str(body.get("result") or "")
+                        self._send_json(
+                            app.answer_scene(slug, scene_id, turn=turn, result=result, course=body.get("course"))
+                        )
+                        return
 
                 if path.startswith("/api/cards/"):
                     parts = [unquote(p) for p in path[len("/api/cards/") :].split("/") if p]

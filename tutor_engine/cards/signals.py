@@ -14,6 +14,7 @@ from ..models import Session, parse_utc_iso
 from .fsrs import RATING_AGAIN, study_day_key
 from .models import RETIRE_MIN_STABILITY_DAYS, RETIRE_MIN_SUBSKILL_LEVEL, Card, CardDeck
 from .queue import due_cards_now, intraday_stuck_cards, pass_rate_window
+from .scenes import scene_signals
 from .store import (
     CardStore,
     fill_cloze_text,
@@ -185,6 +186,7 @@ def course_card_signals(
         seed_pool = [c for c in unlocked if c.subskill_id in active_branch_ids]
     seed_pool.sort(key=lambda c: (not c.leech, not c.is_due(now_dt), -c.lapses, -c.difficulty))
     context_seeds = seed_pool[:4]
+    known_chunks = _known_chunks(deck, reviews)
 
     return {
         "total_active": len(active),
@@ -195,7 +197,8 @@ def course_card_signals(
         "context_seeds": [card_summary(c) for c in context_seeds],
         "intraday_stuck": [card_summary(c) for c in stuck],
         "incomplete": incomplete,
-        "known_chunks": _known_chunks(deck, reviews),
+        "known_chunks": known_chunks,
+        "scene": scene_signals(deck, known_count=len(known_chunks), now=now_dt) if session.strategy == "language" else None,
         "known_seeds_count": len(deck.known_seeds),
         "pass_rate_14d": pass_rate,
         "pass_samples_14d": pass_samples,
