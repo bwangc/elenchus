@@ -15,6 +15,7 @@ from ..files import atomic_write, exclusive_lock
 from ..language_plan import default_script_policy, infer_target_lang, recommended_card_pace, resolve_course_lang
 from ..models import Session, parse_utc_iso, utc_now_iso
 from ..storage import DEFAULT_STATE_DIR, sanitize_slug
+from .audio import parse_pinyin_syllable, split_pinyin_tokens
 from .fsrs import (
     MAX_DIFFICULTY,
     MIN_DIFFICULTY,
@@ -40,6 +41,10 @@ _GRAMMAR_SPOILER_RE = re.compile(
     r"|negation|aspect|particle|plural|passive|dative|accusative|genitive|nominative|conjugation|infinitive)(?!\w)",
     re.IGNORECASE,
 )
+_CLAUSE_RE = re.compile(r"[，。！？；：、,.!?;:…]+")
+# 一 keeps its first tone in dates, floors and digits, so only check it before these.
+_YI_CHANGES_BEFORE = frozenset("个杯点些下次位块件张本瓶碗口条只家天年样起定直会")
+_YI_ORDINAL_AFTER = frozenset("第十百千零二三四五六七八九周期")
 _ANCHOR_MARKS = " \t\n↧⇠→⊙〰↫"
 STUDY_DAY_START = time(4)  # matches the study_day_key rollover
 PHRASE_KINDS = {"listen": "audio_listen", "speak": "audio_produce", "cloze": "cloze"}
@@ -191,6 +196,42 @@ def lint_language_card_completeness(kind: str, audio: Optional[dict[str, Any]]) 
     if kind != "audio_produce" and not str(meta.get("english") or "").strip():
         missing.append("english")
     return missing
+
+
+def lint_mandarin_line(text: str, reading: str) -> list[str]:
+    """Check that a spoken Mandarin line has characters to show and a reading that matches how it is said."""
+    if not _CJK_CHAR_RE.search(text):
+        return ["needs its Chinese characters (--text or --script), for the voice and for reading exposure"]
+    if re.search(r"[0-9]", text):
+        return ["writes numbers as digits; write them as characters so each one lines up with its pinyin"]
+    problems: list[str] = []
+    clauses, readings = (list(filter(str.strip, _CLAUSE_RE.split(raw))) for raw in (text, reading))
+    for clause, spoken in zip(clauses, readings) if len(clauses) == len(readings) else ():
+        chars = _CJK_CHAR_RE.findall(clause)
+        syllables = [parse_pinyin_syllable(tok) for tok in split_pinyin_tokens(spoken)]
+        if len(chars) != len(syllables):
+            continue
+        for i in range(len(chars) - 1):
+            before, char, after = chars[i - 1] if i else "", chars[i], chars[i + 1]
+            tone, next_tone = syllables[i][1], syllables[i + 1][1]
+            if char == "不" and before != after and next_tone:
+                said = 2 if next_tone == 4 else 4
+            elif char == "一" and after in _YI_CHANGES_BEFORE and before not in _YI_ORDINAL_AFTER and before != after:
+                said = 2 if next_tone == 4 or after == "个" else 4 if next_tone in (1, 2, 3) else tone
+            else:
+                continue
+            if tone not in (0, 5, said):
+                marked = {("不", 2): "bú", ("不", 4): "bù", ("一", 2): "yí", ("一", 4): "yì"}[(char, said)]
+                problems.append(f"is said {marked} in {char}{after}; write the reading the way it sounds")
+    return problems
+
+
+def enforce_spoken_line(deck: CardDeck, text: str, reading: str, *, where: str = "This phrase") -> None:
+    if not resolve_course_lang(None, deck).lower().startswith("zh"):
+        return
+    problems = lint_mandarin_line(text, reading)
+    if problems:
+        raise ValueError(f"{where} {'; '.join(problems)}.")
 
 
 def spoken_text(audio: Optional[dict[str, Any]]) -> str:
@@ -710,6 +751,8 @@ def mint_phrase(
             f"Spoken-first course ('{deck.slug}') needs a romanized --reading for speak and cloze cards "
             '(e.g. --reading "zuótiān wǒ qù le Běijīng.").'
         )
+    if enforce_limits and deck.script_policy == "spoken_first":
+        enforce_spoken_line(deck, audio_text, spoken_text)
     audio = {
         "text": audio_text,
         "lang": resolve_course_lang(None, deck, lang),

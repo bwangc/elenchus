@@ -438,6 +438,11 @@ def _print_next_action(
             print(f"CARD SEEDS (weave into drills): {seeds}")
         if session.strategy == "language" and cards_sig.get("known_chunks"):
             print("KNOWN CHUNKS: " + ", ".join(cards_sig["known_chunks"][:15]))
+        if cards_sig.get("recent_misses"):
+            misses = ", ".join(f"{c['id']}:{c['front'][:32]} (x{c['misses']})" for c in cards_sig["recent_misses"][:5])
+            print(f"RECENT MISSES: {misses}")
+        if rates := cards_sig.get("skill_pass_rates"):
+            print(f"FIRST-TRY RECALL (14d): listen {rates['listen']:.0%} | speak {rates['speak']:.0%}")
         if last_scene := (cards_sig.get("scene") or {}).get("last"):
             line = f"LAST CONVERSATION: {last_scene['situation']} ({last_scene['ok']}/{last_scene['total']})"
             if last_scene["not_caught"]:

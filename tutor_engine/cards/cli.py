@@ -32,7 +32,7 @@ from .models import CARD_KINDS
 from .queue import build_daily_queue, forecast_daily_load, intraday_stuck_cards, is_card_eligible_now
 from .scenes import add_scene, waiting_scene
 from .server import serve_reviewer
-from .signals import card_summary, course_card_signals
+from .signals import card_label, card_summary, course_card_signals
 from .store import (
     PHRASE_KINDS,
     CardStore,
@@ -287,7 +287,7 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
             tag_s = f" [{' '.join(flags)}]" if flags else ""
             print(
                 f"  {c.id}  {c.kind:<13} {c.status:<7} {c.fsrs_state:<10} "
-                f"S={c.stability:<5.1f} laps={c.lapses:<2} {c.subskill_id or '-':<18}{tag_s}  {c.front[:48]}"
+                f"S={c.stability:<5.1f} laps={c.lapses:<2} {c.subskill_id or '-':<18}{tag_s}  {card_label(c)[:48]}"
             )
         return 0
 
@@ -340,7 +340,7 @@ def _cmd_cards(args: argparse.Namespace, session_store: SessionStore) -> int:
             + ")"
         )
         for c in cards:
-            print(f"  {c.slug}/{c.id}  ({c.kind}, {c.fsrs_state}, laps={c.lapses})  {c.front[:60]}")
+            print(f"  {c.slug}/{c.id}  ({c.kind}, {c.fsrs_state}, laps={c.lapses})  {card_label(c)[:60]}")
         return 0
 
     if action in ("leeches", "inbox"):

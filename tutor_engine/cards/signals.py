@@ -6,7 +6,8 @@ This module strictly reads `state/<slug>-cards.json` and returns advisory mentor
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -26,6 +27,18 @@ from .store import (
 MAX_KNOWN_CHUNKS = 30
 MAX_CHUNK_CHARS = 40
 MIN_KNOWN_PASS_DAYS = 2
+RECENT_MISS_DAYS = 3
+MIN_SKILL_SAMPLES = 8
+
+
+def card_label(card: Card) -> str:
+    """Name a card for the tutor. Audio fronts are blank for the learner, so show what the card plays."""
+    if card.kind == "audio_listen" and spoken_text(card.audio):
+        return f"Listen: {spoken_text(card.audio)}"
+    if card.kind == "tone_pair":
+        audio = card.audio or {}
+        return f"Tone pair: {spoken_text(audio)} / {audio.get('hanzi_b') or audio.get('text_b') or '?'}"
+    return card.front
 
 
 def card_summary(card: Card) -> dict[str, Any]:
@@ -34,7 +47,7 @@ def card_summary(card: Card) -> dict[str, Any]:
         "kind": card.kind,
         "subskill_id": card.subskill_id,
         "subskill_unlinked": card.subskill_unlinked,
-        "front": card.front[:100],
+        "front": card_label(card)[:100],
         "lapses": card.lapses,
         "stability": round(card.stability, 1),
         "leech": card.leech,
@@ -92,8 +105,11 @@ def _known_chunks(deck: CardDeck, reviews: list[dict[str, Any]]) -> list[str]:
 
     entries: list[tuple[str, str]] = []
     unproven: set[str] = set()
+    failing: set[str] = set()
     for card in sorted(deck.active_cards(), key=lambda c: (-c.stability, -c.reps)):
         text, reading = _target_text(card)
+        if last_review_failed(card):
+            failing.add(text)
         if card.fsrs_state == "review" and not card.leech and not last_review_failed(card):
             if recalled_across_days(card):
                 entries.append((text, reading))
@@ -106,11 +122,41 @@ def _known_chunks(deck: CardDeck, reviews: list[dict[str, Any]]) -> list[str]:
 
     chunks: dict[str, str] = {}
     for text, reading in entries:
-        if text and len(text) <= MAX_CHUNK_CHARS and text not in chunks:
+        if text and len(text) <= MAX_CHUNK_CHARS and text not in chunks and text not in failing:
             chunks[text] = f"{text} ({reading})" if reading else text
         if len(chunks) >= MAX_KNOWN_CHUNKS:
             break
     return list(chunks.values())
+
+
+def _recent_misses(deck: CardDeck, reviews: list[dict[str, Any]], today_key: str) -> list[dict[str, Any]]:
+    """Cards missed in the last few study days, most-missed first, including ones recovered since."""
+    since = (date.fromisoformat(today_key) - timedelta(days=RECENT_MISS_DAYS - 1)).isoformat()
+    misses = Counter(
+        e.get("card_id")
+        for e in reviews
+        if e["rating"] == RATING_AGAIN and (ts := parse_utc_iso(e.get("ts"))) and study_day_key(ts) >= since
+    )
+    by_id = {c.id: c for c in deck.active_cards()}
+    return [{**card_summary(by_id[cid]), "misses": n} for cid, n in misses.most_common() if cid in by_id]
+
+
+def _skill_pass_rates(deck: CardDeck, reviews: list[dict[str, Any]], now: datetime) -> dict[str, float]:
+    """First-try pass rate per day over 14 days for hearing and for speaking, once both have enough reviews."""
+    kind_of = {c.id: c.kind for c in deck.cards}
+    cutoff = now - timedelta(days=14)
+    first: dict[tuple[Any, str], bool] = {}
+    for e in reviews:
+        ts = parse_utc_iso(e.get("ts"))
+        if ts is not None and ts >= cutoff and e.get("source") != "chat_credit":
+            first.setdefault((e.get("card_id"), study_day_key(ts)), e["rating"] > RATING_AGAIN)
+    rates: dict[str, float] = {}
+    for skill, kind in (("listen", "audio_listen"), ("speak", "audio_produce")):
+        tries = [ok for (cid, _), ok in first.items() if kind_of.get(cid) == kind]
+        if len(tries) < MIN_SKILL_SAMPLES:
+            return {}
+        rates[skill] = round(sum(tries) / len(tries), 2)
+    return rates
 
 
 def _incomplete_cards(cards: list[Card], script_policy: str = "") -> list[dict[str, Any]]:
@@ -152,7 +198,7 @@ def course_card_signals(
     now_dt = now or datetime.now(timezone.utc)
     today_key = study_day_key(now_dt)
     active = deck.active_cards()
-    if not active and not deck.known_seeds:
+    if not active and not deck.known_seeds and deck.last_speak_turn is None:
         return None
 
     sub_by_id = {s.id: s for s in session.subskills}
@@ -198,6 +244,8 @@ def course_card_signals(
         "intraday_stuck": [card_summary(c) for c in stuck],
         "incomplete": incomplete,
         "known_chunks": known_chunks,
+        "recent_misses": _recent_misses(deck, reviews, today_key),
+        "skill_pass_rates": _skill_pass_rates(deck, reviews, now_dt),
         "scene": scene_signals(deck, known_count=len(known_chunks), now=now_dt) if session.strategy == "language" else None,
         "known_seeds_count": len(deck.known_seeds),
         "pass_rate_14d": pass_rate,
@@ -212,7 +260,7 @@ def course_card_signals(
 
 def format_signals_line(signals: Optional[dict[str, Any]]) -> Optional[str]:
     """One-line mentor digest for `map --verbose` / `resume` / `next`."""
-    if not signals:
+    if not signals or not (signals["total_active"] or signals["known_seeds_count"]):
         return None
     parts = [f"{signals['total_active']} active", f"{signals['due_count']} due"]
     if signals["flagged"]:

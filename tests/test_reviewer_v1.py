@@ -490,7 +490,8 @@ class TestReviewerV1(unittest.TestCase):
                 self.assertEqual(front["can_record"], kind in ("cloze", "audio_produce"))
                 self.assertEqual(front["prompt"], "PROMPT" if kind in ("basic", "audio_produce") else "")
                 if kind in ("audio_listen", "tone_pair"):
-                    self.assertTrue(front["audio"]["allow_typed"])
+                    # Listen asks for meaning, so only tone pairs take typed pinyin.
+                    self.assertEqual(front["audio"]["allow_typed"], kind == "tone_pair")
                     self.assertEqual(front["audio"]["input_mode"], "pinyin")
                 elif kind == "audio_produce":
                     self.assertFalse(front["audio"]["allow_typed"])
@@ -511,7 +512,7 @@ class TestReviewerV1(unittest.TestCase):
                 front = self.front_of(listen)
                 self.assertEqual(front["prompt"], "Name the interval")
                 self.assertEqual(front["audio"]["input_mode"], "text")
-                self.assertEqual(front["audio"]["allow_typed"], lang != "en-US")
+                self.assertFalse(front["audio"]["allow_typed"])
                 basic = add_card(self.deck, kind="basic", front="Hear it", back="M3", audio=dict(clip), now=self.NOW)
                 front = self.front_of(basic)
                 self.assertTrue(front["audio"]["available"])

@@ -14,7 +14,7 @@ from typing import Any, Optional
 
 from .fsrs import study_day_key
 from .models import CardDeck
-from .store import _NON_LATIN_SCRIPT_RE, spoken_text
+from .store import _NON_LATIN_SCRIPT_RE, enforce_spoken_line, spoken_text
 from ..language_plan import resolve_course_lang
 from ..models import parse_utc_iso
 
@@ -60,14 +60,16 @@ def waiting_scene(deck: CardDeck) -> Optional[dict[str, Any]]:
     return next((s for s in deck.scenes if not is_finished(s)), None)
 
 
-def _clean_line(raw: Any, *, where: str, script_policy: str) -> dict[str, str]:
+def _clean_line(raw: Any, *, where: str, deck: CardDeck) -> dict[str, str]:
     if not isinstance(raw, dict):
         raise ValueError(f"{where} must be an object with text, reading, and meaning.")
     line = {k: unicodedata.normalize("NFC", str(raw.get(k) or "")).strip() for k in ("text", "reading", "meaning")}
     if not line["text"] or not line["meaning"]:
         raise ValueError(f"{where} needs text and meaning.")
-    if script_policy == "spoken_first" and _NON_LATIN_SCRIPT_RE.search(line["reading"] or line["text"]):
-        raise ValueError(f"{where} needs a romanized reading in a spoken-first course.")
+    if deck.script_policy == "spoken_first":
+        if _NON_LATIN_SCRIPT_RE.search(line["reading"] or line["text"]):
+            raise ValueError(f"{where} needs a romanized reading in a spoken-first course.")
+        enforce_spoken_line(deck, line["text"], line["reading"], where=where)
     return line
 
 
@@ -101,7 +103,7 @@ def add_scene(
             raise ValueError(f"Turn {n} must be an object with them and reply.")
         lines.append(
             {
-                side: _clean_line(turn.get(side), where=f"Turn {n} {side}", script_policy=deck.script_policy)
+                side: _clean_line(turn.get(side), where=f"Turn {n} {side}", deck=deck)
                 for side in ("them", "reply")
             }
         )

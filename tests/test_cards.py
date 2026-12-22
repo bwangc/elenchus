@@ -1397,7 +1397,7 @@ class TestPhraseMint(LanguageDeckCase):
             self.assertEqual(self.mint(text=text, gap=gap, kinds=["cloze"])[0].front, front)
 
     def test_rejected_phrases_leave_the_deck_untouched(self) -> None:
-        self.deck.script_policy = "spoken_first"
+        self.deck.script_policy, self.deck.default_lang = "spoken_first", "de-DE"
         for kwargs, reason in (
             ({"gap": "nach"}, "does not appear"),
             ({"gap": "in", "cue": "dative"}, "grammar spoiler"),

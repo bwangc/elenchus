@@ -53,6 +53,7 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
 ./tutor explain <slug> <subskill> --reason after_failures|user_override|new_material --note "..."
 ./tutor focus <slug> <subskill>                       # Override current focus
 ./tutor branch <slug> <branch_id>                     # Switch branch in a 2-level topic tree
+./tutor branch <slug> --flatten                       # Merge every branch into one course, keeping levels and history
 ./tutor subskill add <slug> <id> "Full Name" [--short-name "Punchy"] [--level 0-5] [--position start|end] [--prereq <id>]
 ./tutor subskill remove <slug> <id>                   # Remove a subskill mid-session
 ./tutor prereq add|remove <slug> <subskill> <prereq>  # Wire/remove DAG prerequisite edges (cycle-checked)
@@ -112,6 +113,8 @@ Cards live in `state/cards/<slug>.json` (+ append-only `state/cards/<slug>-revlo
 ./tutor cards phrase <slug> [subskill] --text "昨天我去了北京。" --reading "zuótiān wǒ qù le Běijīng." --meaning "I went to Beijing yesterday." \
   [--gap "qù le" [--cue "Use qù (to go)"] [--anchor "zuótiān"]] [--kinds listen,speak,cloze] [--script "<native script if --text is romanized>"] \
   [--explanation "..."] [--origin-wrong "..."] [--facet <id>] [--misconception <id>] [--wave 1] [--lang zh-CN] [--tag <t>] [--next-day] [--force] [--json]
+./tutor cards scene <slug> --file - [--taught "你 吗"] [--replace]   # Queue an unheard 2-4 turn conversation after the next review (JSON on stdin)
+./tutor cards scene <slug>                                           # Show the conversation still waiting
 # Standard way to mint language cards: linked Listen + Speak (+ Cloze with --gap), one card per phrase per day, counted as 1 mint.
 ./tutor cards add <slug> [subskill] --kind basic|cloze|contrast|audio_listen|audio_produce|tone_pair \
   --front "..." --back "..." [--anchor "zuótiān"] [--wave 1] [--facet <id>] [--misconception <id>] [--sibling-group <key>] \

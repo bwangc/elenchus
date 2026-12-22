@@ -16,7 +16,15 @@ from .models import LEVEL_LABELS, STRATEGY_PLAYBOOKS, Misconception, Session
 from .spaced_review import due_reviews
 
 
-INTERRUPT_PRIORITY = ("TTS_SETUP_REQUIRED", "CARD_TRIAGE", "LISTEN_DUE", "SCENE_DUE", "PHASE_GATE_READY", "LADDERING_ALERT")
+INTERRUPT_PRIORITY = (
+    "TTS_SETUP_REQUIRED",
+    "CARD_TRIAGE",
+    "LISTEN_DUE",
+    "PLAN_MISSING",
+    "SCENE_DUE",
+    "PHASE_GATE_READY",
+    "LADDERING_ALERT",
+)
 
 
 def skepticism_tier(level: int, mode: str, difficulty: str) -> tuple[str, str]:
@@ -530,6 +538,11 @@ def next_action(
             if tinfo["needs_onboarding"]:
                 plan["tts_setup_required"] = tinfo
                 interrupts["TTS_SETUP_REQUIRED"] = tinfo["onboarding_guidance"]
+        if session.strategy == "language" and session.phase == "teaching" and not session.language_plan:
+            interrupts["PLAN_MISSING"] = (
+                "PLAN_MISSING: no study plan, so card pace and phases are off. Ask for a goal and minutes a day, then run "
+                f"'./tutor plan {session.slug} --goal full_plan|tutor|deadline|maintain --minutes 15|30|60'."
+            )
         if session.strategy == "language" and session.phase == "teaching" and session.turn >= 4:
             last_speak = (card_signals or {}).get("last_speak_turn")
             turns_without_audio = session.turn if last_speak is None else max(0, session.turn - int(last_speak))

@@ -203,7 +203,7 @@ def serialize_front_card(
             "available": has_audio,
             "slots": slots,
             "autoplay": blind,
-            "allow_typed": blind and (is_language or is_mandarin),
+            "allow_typed": card.kind == "tone_pair" and (is_language or is_mandarin),
             "input_mode": input_mode,
             "lang": audio_lang,
             "url_a": f"/api/audio/{card.slug}/{card.id}?slot=a&v={v_idx}" if "a" in slots else None,

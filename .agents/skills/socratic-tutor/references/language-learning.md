@@ -47,6 +47,8 @@ Lock these parameters and persist the plan right after `./tutor init` via `./tut
    - If the user declines TTS setup, state clearly that listening drills require external audio clips (`--audio-file`) and never fake listening comprehension with text.
 5. **Modality, script policy & variety:** Lock understanding/speaking (`--script spoken_first`, automatic default for non-Latin languages like Mandarin/Japanese/Korean/Russian/Arabic) vs. 4-skill literacy (`--script literacy`), plus one production variety/register (e.g., Mainland Simplified Mandarin `zh-CN`, Mexican Spanish `es-MX`). Name courses cleanly (`--topic "Mandarin"`, `--topic "German"`, not awkward `"German Spoken"`). Never mix distinct spoken languages (e.g., Cantonese `zh-HK`) into a Mandarin audio pool.
 
+**Older branched courses:** if speaking skills sit in a branch the learner has not reached, offer `./tutor branch <slug> --flatten` once so they can start speaking now.
+
 **One DAG, no separate tracks:** Run one strict 5-minute diagnostic to set starting 0–5 levels on the same DAG rather than creating separate beginner/heritage curricula.
 
 ## 3. Full Plan Phases & Deterministic Graduation Gates
@@ -70,13 +72,14 @@ In `--goal full_plan`, phase (`P1`–`P4`) is deterministic engine state. Weight
   - **Never put individual vocabulary words into `./tutor` subskills.** Keep chunks, tone pairs, and atomic clozes in `./tutor cards`.
   - **Cards never change subskill levels** or count as promotion evidence.
 
-### Standard 6-Step Sitting Template
-1. **Warmup / triage (<= 5 min):** Check `Plan:` and `Cards:` / `CARD_TRIAGE` from `./tutor resume` or `./tutor next`. If cards were flagged, hit leech, or paused by the intraday 2-fail circuit breaker, run `./tutor cards inbox <slug>` and fix/split them first.
+### Standard Sitting Template
+1. **Warmup / triage (<= 5 min):** Start from `RECENT MISSES` and `LAST CONVERSATION` in `./tutor next`. If `FIRST-TRY RECALL` shows speaking well behind listening, spend the sitting on speaking. Check `Plan:` and `Cards:` / `CARD_TRIAGE` from `./tutor resume` or `./tutor next`. If cards were flagged, hit leech, or paused by the intraday 2-fail circuit breaker, run `./tutor cards inbox <slug>` and fix/split them first.
 2. **1 sound/prosody item:** Minimal contrast or tone-pair ear check (blind audio first).
 3. **1 chunk or frame item:** Micro-seed at most 3–5 new chunks in natural sentences (drawing from the current P2 wave when in `full_plan`), then test novel recombination immediately.
 4. **Blind listening clip:** Generate an opaque WAV with `./tutor cards speak <slug> --text "..."` built from `KNOWN CHUNKS` (recalled on 2+ separate days) + 1 target element; play/embed with zero text spoilers before their answer.
 5. **Cold spoken production:** Prompt in English or a live situation (never read out the target answer first). Test mature cloze items cold in fresh contexts (without their card's time anchor) to catch cloze-cue illusions.
-6. **Mint selectively:** Run `./tutor cards phrase ... --next-day` only on misses, confusion pairs, or high-value wave anchors. Narrow with `--kinds listen` or `--kinds speak` when one skill is already solid. Pass `--origin-wrong` when the card comes from a miss.
+6. **Queue tomorrow's conversation:** When `./tutor next` says `SCENE_DUE`, write one (section 6). Open the next sitting from `LAST CONVERSATION`.
+7. **Mint selectively:** Run `./tutor cards phrase ... --next-day` only on misses, confusion pairs, or high-value wave anchors. Narrow with `--kinds listen` or `--kinds speak` when one skill is already solid. Pass `--origin-wrong` when the card comes from a miss.
 
 ## 5. Diagnostic Placement (Anti-Illusion Rules)
 
@@ -113,9 +116,27 @@ Your judgment covers what the engine cannot check:
 - **One unknown per card.** Keep A0/A1 clozes to 7 words or fewer and test one missing piece. Put any other new word in the cue, or teach it first.
 - **Cue the word, not the grammar.** `Use qù (to go)` and `gehen` tell the learner what to say. A tense or aspect label gives away the answer.
 - **Use real spoken language.** For spoken German, drill `Gestern bin ich nach Hause gegangen.`, not the literary `Gestern ging ich nach Hause.`
-- **Give Mandarin its Hanzi.** Pass it as `--text` or `--script` so the voice reads native text instead of Pinyin.
+- **Write Mandarin the way it is said.** Pass the Hanzi as `--text` or `--script`, and spell changed tones in the reading: `bú qù`, `yì bēi`. The engine rejects `bù qù`.
 - **Use `--next-day` for phrases just drilled in chat.** A review two minutes later only tests short-term memory.
 - **Fade the anchor in chat.** Later, test the same distinction in cold conversation without the time word.
+
+### Unheard Conversations: `./tutor cards scene`
+Cards replay fixed sentences, so a learner can pass them by remembering the recording. A scene plays after the day's cards: someone says something they have never heard, made of words they have met, and they answer out loud.
+
+```bash
+./tutor cards scene mandarin --taught "你 吗" --file - <<'JSON'
+{"situation": "You walk into a tea shop.", "turns": [
+  {"them": {"text": "你想喝茶吗？", "reading": "nǐ xiǎng hē chá ma?", "meaning": "Would you like some tea?"},
+   "reply": {"text": "我想喝茶。", "reading": "wǒ xiǎng hē chá.", "meaning": "I'd like some tea."}},
+  {"them": {"text": "你买一杯吗？", "reading": "nǐ mǎi yì bēi ma?", "meaning": "Just one cup?"},
+   "reply": {"text": "我买一杯。", "reading": "wǒ mǎi yì bēi.", "meaning": "Just one."}}]}
+JSON
+```
+
+- The engine rejects lines they have already heard and more than 2 unmet words. `--taught` is for words you taught in chat; never use it to get past the check.
+- Write what a person would say next, not a grammar drill. Each line should follow from the last reply, whichever way they answered.
+- Tomorrow, act on the result. `heard but not understood` needs more listening to those words in new sentences. `understood but couldn't say` needs cold production. Do not mint the scene's own lines as cards first; that turns them back into recordings.
+- Results are self-graded, so they never count as mastery evidence.
 
 Use `./tutor cards add` for `contrast`, `tone_pair`, `basic`, and imported audio clips.
 
