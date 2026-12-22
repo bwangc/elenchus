@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from tutor_engine.cards.fsrs import RATING_AGAIN, RATING_GOOD
 from tutor_engine.cards.models import Card
+from tutor_engine.cards.scenes import add_scene
 from tutor_engine.cards.server import ReviewerApp, _attach_cloze_hanzi, _make_handler, _split_pinyin_syllables
 from tutor_engine.cards.store import add_card, review_card
 from tutor_engine.cli import main
@@ -554,6 +555,39 @@ class TestReviewerV1(unittest.TestCase):
         self.request("/api/undo", {}, status=400)
         self.assertEqual(self.store.load("zh").get_card(second.id).reps, 1)
 
+    def test_scene_front_built_by_the_template_reaches_the_api_without_leaking(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        def line(text: str, meaning: str) -> dict:
+            return {"text": text, "reading": "", "meaning": meaning}
+
+        turns = [
+            {"them": line("Ist das Tee?", "Is that tea?"), "reply": line("Das ist Kaffee.", "That is coffee.")},
+            {"them": line("Kaffee?", "Coffee?"), "reply": line("Tee.", "Tea.")},
+        ]
+        add_scene(self.deck, situation="At a cafe", turns=turns, taught="ist das Tee Kaffee", now=self.NOW)
+        self.store.save(self.deck)
+        scene = self.request("/api/state?course=zh")["scene"]
+        html = self.request("/")
+        source = "".join(
+            html[html.index(start):html.index(end)]
+            for start, end in (("function cardPath", "function queueParams"), ("function sceneCard", "function focusText"))
+        )
+        script = f"""{source}
+        const card = sceneCard({json.dumps(scene)});
+        console.log(JSON.stringify([card, cardPath(card, "reveal"), cardPath(card, "answer"), cardPath({{slug: "zh", id: "c"}}, "rate")]));"""
+        out = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=True, timeout=5).stdout
+        card, reveal, answer, rate = json.loads(out)
+        self.assertEqual(rate, "/api/cards/zh/c/rate")
+        self.assertEqual((card["front"]["prompt"], card["turn"], card["total"]), ("At a cafe", 0, 2))
+        for secret in ("Ist das", "Kaffee", "tea", "side=reply"):
+            self.assertNotIn(secret, out)
+        self.assertEqual(self.request(reveal, {"typed": "", "turn": card["turn"]})["reply"]["pinyin"], "Das ist Kaffee.")
+        body = {"turn": 0, "result": "not_caught", "course": "zh", "overflow": 0, "ignore_collapse": 0}
+        self.assertEqual(self.request(answer, body)["scene"]["turn"], 1)
+        self.request(answer, body, status=409)
+
     def test_template_controls_and_inline_script(self) -> None:
         html = self.request("/")
         for control in (
@@ -561,11 +595,13 @@ class TestReviewerV1(unittest.TestCase):
             "reveal-listen", "collapse-guard", "Time for a break?", "stop-today", "continue-anyway",
             "course-select", "theme-toggle", "slow-toggle", "record-toggle", "play-self", "play-comparison",
             '"Compare"', "Record again", "What does it mean?", "Compare A and B", "Say it aloud",
+            "I understood and answered", "I didn’t catch it", "I caught it but couldn’t answer",
+            "One possible reply, not the only one", "Listen, then answer out loud", "leave-scene",
             "syncBlindRatingGuard", "expected_reps", 'target.matches("button, a, summary")',
             "@media (hover: none) and (pointer: coarse) { kbd { display: none; } }",
         ):
             self.assertIn(control, html)
-        for removed in ("sound-toggle", "undo-toast", "play-model", "createOscillator", "A → B", "cloze-anchor"):
+        for removed in ("sound-toggle", "undo-toast", "play-model", "createOscillator", "A → B", "cloze-anchor", "interval-"):
             self.assertNotIn(removed, html)
         strip = html[html.index('<div id="progress-strip"'):html.index('<main id="room"')]
         self.assertIn('id="undo-button"', strip)

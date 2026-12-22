@@ -283,6 +283,11 @@
     outline: 1px solid var(--line);
     outline-offset: -1px;
   }
+  .slot.unheard { background: var(--ink); color: var(--canvas); }
+  .unheard button::after { content: attr(aria-label); font-size: 18px; }
+  .unheard .play-icon { color: inherit; }
+  .unheard .waveform, #room:has(.unheard) :is(#replay, #reveal-button kbd) { display: none; }
+  #room:has(.unheard) #reveal-button { background: transparent; color: var(--ink); border: 1px solid var(--line); }
   .paired .slot, .pair-answer { width: var(--pair); flex: 0 0 auto; }
   .paired .slot { --height: 68px; --inset: 80px; }
   .slot.selected { outline-color: var(--sky); }
@@ -459,6 +464,13 @@
   }
   .pair-answer > small { display: block; font-weight: 600; margin-bottom: 4px; }
   .pair-answer p { margin-top: 4px; font-size: var(--prose); }
+  .pair-answer.line { width: 100%; }
+  .line + .line { margin-top: 14px; }
+  .line-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 4px; }
+  .line-head h2 { font-size: 14px; font-weight: 600; color: var(--muted); }
+  .line-head .tool:enabled { color: var(--sky); }
+  .line .plain { font-size: 28px; line-height: 1.35; }
+  [tabindex="-1"]:focus { outline: none; }
   #explanation { font-size: var(--prose); color: var(--muted); margin-top: 2px; }
   #recording-strip {
     width: min(100%, 560px);
@@ -485,9 +497,10 @@
   #actions { margin-top: auto; }
   #reveal-button, #stop-today {
     appearance: none;
-    width: 224px;
+    min-width: 224px;
     max-width: 100%;
     height: 52px;
+    padding: 0 16px;
     gap: 14px;
     font-weight: 600;
     background: var(--ink);
@@ -506,11 +519,19 @@
     width: min(100%, 380px);
     margin: auto;
   }
-  #rating-bar button { display: flex; flex-direction: column; gap: 3px; min-height: 74px; padding: 8px 4px; }
+  #rating-bar button { display: flex; flex-direction: column; gap: 3px; min-height: 56px; padding: 8px 4px; }
   #rating-bar button:enabled:hover { border-color: currentColor; }
   #rate-1 { color: var(--coral); }
   #rate-2 { color: var(--teal); }
   #rating-bar small { font-size: 13px; font-weight: 400; }
+  #scene-results {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    width: min(100%, 780px);
+    margin: auto;
+  }
+  #scene-results button { flex: 1 1 auto; min-height: 52px; }
   #card-footer {
     position: relative;
     margin: 12px auto 0;
@@ -573,7 +594,7 @@
     padding: 40px 0;
   }
   #completion-title { font-size: 36px; }
-  #completion-summary, #collapse-guard p { color: var(--muted); }
+  #completion-summary, #completion-next, #collapse-guard p { color: var(--muted); }
   #collapse-guard { text-wrap: balance; }
   #stop-today { margin-top: 12px; }
   #tutor-cta {
@@ -656,7 +677,7 @@
     #english, #answer { font-size: 20px; }
     #reveal-button { width: 100%; }
     #rating-bar { gap: 6px; }
-    #rating-bar button { font-size: 14px; min-height: 68px; border-radius: 10px; }
+    #rating-bar button { font-size: 14px; border-radius: 10px; }
     #rating-bar small { font-size: 12px; }
     #card-footer { column-gap: 2px; }
     #card-footer:has(#flag-composer) #flag-composer { order: 1; }
@@ -720,7 +741,7 @@ const hasMic = !!(navigator.mediaDevices && window.MediaRecorder);
 const slotNames = ["a", "b"];
 const kinds = {
   basic: "Recall", cloze: "Cloze", contrast: "Contrast",
-  audio_listen: "Listen", audio_produce: "Speak", tone_pair: "Tone pair"
+  audio_listen: "Listen", audio_produce: "Speak", tone_pair: "Tone pair", scene: "Conversation"
 };
 
 // Every dynamic, addressable control uses the same DOM id and test handle.
@@ -821,12 +842,12 @@ async function api(path, body) {
     options.body = JSON.stringify(body);
   }
   const response = await fetch(path, options);
-  if (!response.ok) throw new Error("Request failed (" + response.status + ")");
+  if (!response.ok) throw Object.assign(new Error("Request failed (" + response.status + ")"), { status: response.status });
   return response.json();
 }
 
 function cardPath(card, action) {
-  return "/api/cards/" + encodeURIComponent(card.slug) + "/" + encodeURIComponent(card.id) + "/" + action;
+  return (card.kind === "scene" ? "/api/scenes/" : "/api/cards/") + encodeURIComponent(card.slug) + "/" + encodeURIComponent(card.id) + "/" + action;
 }
 
 function queueParams(course) {
@@ -892,18 +913,55 @@ courses.addEventListener("change", () => {
   load(course, 0, true);
 });
 
+// A conversation turn is shown as a card whose front is only the situation and the sound.
+function sceneCard(scene) {
+  return {
+    ...scene, kind: "scene", front: {
+      prompt: scene.situation, can_record: true,
+      audio: { available: true, slots: ["a"], url_a: scene.audio_url }
+    }
+  };
+}
+
+function focusText(node) {
+  node.tabIndex = -1;
+  node.focus({ preventScroll: true });
+}
+
+async function openScene(active) {
+  const heading = byId("card-prompt");
+  heading.setAttribute("aria-describedby", "card-eyebrow card-task");
+  focusText(heading);
+  await playModel("a", { autoplay: true });
+  const clip = active.clips.get("a");
+  if (active !== view || phase() !== "front" || playback || capture || clip.played || clip.failed) return;
+  byId("audio-a").classList.add("unheard");
+  status("Press Listen to hear them.");
+}
+
+function leaveScene() {
+  resetView();
+  renderCompletion("This conversation will be here next time.");
+  setPhase("complete");
+}
+
 function displayState(data, fromGesture) {
   state = data;
+  const done = state.scene_done;
+  // Undo would reach past an answered turn to the last card.
+  if (state.scene?.turn || done) state.queue.can_undo = false;
   updateHeader();
   if (state.queue.collapse_guard) {
     renderPause();
     setPhase("paused");
-  } else if (state.current === null) {
-    renderCompletion();
-    setPhase("complete");
+  } else if (!state.current && !state.scene) {
+    setPhase("complete"); // Focus can't enter the room while it is busy.
+    renderCompletion(done && (done.ok < done.total
+      ? "Your tutor can see which lines were hard, so your next lesson can start there."
+      : "Your tutor can see how it went, so your next lesson can build on it."));
   } else {
     view = {
-      card: state.current, generation, started: performance.now(), typed: "", reveal: null,
+      card: state.current || sceneCard(state.scene), generation, started: performance.now(), typed: "", reveal: null,
       clips: new Map(), selected: "a", slow: false, replays: 0, savingFlag: false
     };
     renderFront(view);
@@ -912,13 +970,25 @@ function displayState(data, fromGesture) {
     if (fromGesture && audio?.autoplay && audio.available && !document.hidden) {
       playModel("a", { autoplay: true });
     }
+    if (view.card.kind === "scene") openScene(view);
   }
   undoButton.hidden = !(state.queue.can_undo && (data.last_action || phase() === "paused"));
   window.scrollTo(0, 0);
 }
 
+// The next control can appear under the same finger, so a double tap must not reach it.
+function sceneSettling() {
+  return view.card.kind === "scene" && performance.now() - view.started < 400;
+}
+
+// Another tab answered this turn, or the tutor replaced the conversation.
+async function reloadScene() {
+  await load(state.selected_course, overflow, true);
+  if (phase() !== "error") status("This conversation moved on in another window.");
+}
+
 async function reveal() {
-  if (phase() !== "front" || view.savingFlag) return;
+  if (phase() !== "front" || view.savingFlag || sceneSettling()) return;
   const active = view;
   const playOnReveal = active.card.kind === "cloze" || active.card.kind === "audio_produce";
   // Use the tap while it is still active. Mobile browsers can block audio.play() after the fetches.
@@ -936,10 +1006,11 @@ async function reveal() {
   const saved = stopCapture(); // A cold recording survives the reveal so it can be compared.
   let result;
   try {
-    result = await api(cardPath(active.card, "reveal"), { typed: active.typed });
+    result = await api(cardPath(active.card, "reveal"), { typed: active.typed, turn: active.card.turn });
     await saved;
-  } catch {
+  } catch (error) {
     if (generation !== active.generation) return;
+    if (active.card.kind === "scene" && error.status < 500) return reloadScene();
     if (input) input.readOnly = false;
     setPhase("front");
     status("Couldn’t show the answer. Try again.");
@@ -949,28 +1020,44 @@ async function reveal() {
   // If MediaRecorder.onstop stalled past the timeout, release the capture lock so model playback still works.
   if (capture) stopCapture(true);
   active.reveal = result;
-  renderBack(active);
   setPhase("back");
+  if (active.card.kind === "scene") renderSceneBack(active);
+  else renderBack(active);
   if (playOnReveal && result.back.audio_url_a) playModel("a", { autoplay: true });
 }
 
-async function rate(rating) {
+function rate(rating) {
   if (phase() !== "back" || view.savingFlag) return;
+  submit("rate", {
+    rating, typed: view.typed, ms: Math.round(performance.now() - view.started),
+    audio_replays: view.replays, expected_reps: view.card.reps
+  });
+}
+
+function answerScene(result) {
+  if (phase() === "back" && !sceneSettling()) submit("answer", { turn: view.card.turn, result });
+}
+
+async function submit(action, answer) {
   const active = view;
   const course = state.selected_course;
+  const params = queueParams(course);
   setPhase("rating");
   stopPlayback();
   discardRecording();
-  const body = {
-    rating, typed: active.typed, ms: Math.round(performance.now() - active.started),
-    audio_replays: active.replays, expected_reps: active.card.reps, ...queueParams(course)
-  };
   let data;
   try {
-    data = await api(cardPath(active.card, "rate"), body);
-  } catch {
+    data = await api(cardPath(active.card, action), { ...answer, ...params });
+    // Scene answers don't carry "Continue anyway", so ask again instead of repeating the break screen.
+    if (ignoreCollapse && data.queue.collapse_guard) {
+      data = { ...await api("/api/state?" + new URLSearchParams(params)), scene_done: data.scene_done };
+    }
+  } catch (error) {
+    if (generation !== active.generation) return;
+    if (active.card.kind === "scene" && error.status < 500) return reloadScene();
     // A lost response might already have committed. Re-read before another rating.
-    if (generation === active.generation) showError("Couldn’t confirm the rating. Refresh to check your queue.", course);
+    showError(active.card.kind === "scene" ? "Couldn’t confirm your answer. Reload to pick up where you left off."
+      : "Couldn’t confirm the rating. Refresh to check your queue.", course);
     return;
   }
   if (generation !== active.generation) return;
@@ -1048,7 +1135,8 @@ function contrast(data, revealed) {
 }
 
 const tasks = {
-  audio_listen: "What does it mean?", tone_pair: "Compare A and B", audio_produce: "Say it aloud"
+  audio_listen: "What does it mean?", tone_pair: "Compare A and B", audio_produce: "Say it aloud",
+  scene: "Listen, then answer out loud"
 };
 const eyebrowTags = new Set(["grammar", "cue", "crux", "formula", "boundary", "timeline", "repair"]);
 
@@ -1060,7 +1148,8 @@ function renderFront(active) {
   const roleTag = !isBlind(card) && Array.isArray(card.tags)
     ? card.tags.find(t => eyebrowTags.has(String(t).toLowerCase()))
     : null;
-  const label = roleTag || (kind === "cloze" && front.anchor ? "Grammar" : kinds[kind]);
+  const label = roleTag || (kind === "cloze" && front.anchor ? "Grammar" : kinds[kind])
+    + (kind === "scene" ? " · " + (card.turn + 1) + " of " + card.total : "");
   const eyebrow = state.selected_course === "all" ? (card.course_topic + " · " + label) : label;
   stage.append(element("p", "card-eyebrow", eyebrow.toUpperCase()));
   if (front.anchor && !front.anchor_inline && !isBlind(card)) stage.append(element("p", "card-anchor", front.anchor));
@@ -1075,7 +1164,7 @@ function renderFront(active) {
     alignProse(prompt);
     stage.append(prompt);
   }
-  if (kind === "audio_produce" || (isBlind(card) && !hasPrompt)) {
+  if (tasks[kind] && !(isBlind(card) && hasPrompt)) {
     const task = element("p", "card-task", tasks[kind]);
     task.className = "hint";
     stage.append(task);
@@ -1097,7 +1186,7 @@ function renderFront(active) {
   }
   if (front.can_record && hasMic) stage.append(recordingStrip());
   const actions = element("section", "actions");
-  const show = button("reveal-button", "Show answer ", reveal, "");
+  const show = button("reveal-button", kind === "scene" ? "Show what they said " : "Show answer ", reveal, "");
   show.append(keycap("Space"));
   actions.append(show);
   room.append(stage, actions, element("footer", "card-footer"));
@@ -1328,7 +1417,7 @@ function revealPair(pair, spokenFirst = false) {
 }
 
 function renderBack(active) {
-  const { back, intervals, can_record } = active.reveal;
+  const { back, can_record } = active.reveal;
   const { front } = active.card;
   const spokenFirst = back.script_policy === "spoken_first";
   const hasDiff = !!(back.typed_diff?.items?.length);
@@ -1411,29 +1500,79 @@ function renderBack(active) {
   byId("card-stage").append(content);
   updateRecordingControls();
 
-  const bar = element("div", "rating-bar");
   // Clean 2-button grading (1 = Again -> FSRS 1, 2 = Good -> FSRS 3) eliminates Hard-button abuse.
-  [
-    { key: 1, fsrsRating: 1, label: "Again" },
-    { key: 2, fsrsRating: 3, label: "Good" },
-  ].forEach(({ key, fsrsRating, label }) => {
-    const action = button("rate-" + key, null, () => rate(fsrsRating), "surface");
-    action.setAttribute("aria-keyshortcuts", String(key));
-    action.append(element("span", null, label), element("small", "interval-" + key, intervals[fsrsRating]));
-    bar.append(action);
-  });
-  byId("actions").replaceChildren(bar);
+  answerBar("rating-bar", "rate-", [["Again", () => rate(1)], ["Good", () => rate(3)]]);
   syncBlindRatingGuard(active);
   renderFooter(active);
+}
+
+function answerBar(id, prefix, choices) {
+  const bar = element("div", id);
+  choices.forEach(([label, action], i) => {
+    const choice = button(prefix + (i + 1), label, action, "surface");
+    choice.setAttribute("aria-keyshortcuts", String(i + 1));
+    bar.append(choice);
+  });
+  byId("actions").replaceChildren(bar);
+  return bar;
+}
+
+function sceneLine(slot, label, line) {
+  const node = element("section");
+  node.className = "pair-answer line";
+  const head = element("div");
+  head.className = "line-head";
+  const title = element("h2", "line-" + slot, label);
+  const listen = button("play-" + slot, "▶ Listen", () => playModel(slot), "tool listen");
+  listen.setAttribute("aria-describedby", title.id);
+  head.append(title, listen);
+  node.append(head);
+  if (line.hanzi && /^(zh|cmn)/i.test(line.lang)) {
+    node.append(reading(line, true, true)); // Only this layout keeps pinyin under each character past punctuation.
+  } else {
+    // Pinyin rendering rewrites letters such as v, so other languages stay as written.
+    const text = element("p", null, line.hanzi || line.pinyin);
+    text.className = "plain";
+    text.lang = line.lang;
+    node.append(text);
+    if (line.hanzi) node.append(element("p", null, line.pinyin));
+  }
+  node.append(element("p", null, line.english));
+  return node;
+}
+
+function renderSceneBack(active) {
+  const { them, reply } = active.reveal;
+  active.started = performance.now();
+  const content = element("div", "reveal-content");
+  const controls = byId("recording-strip") || element("section", "recording-strip");
+  const slow = byId("slow-toggle");
+  slow.disabled = false;
+  controls.prepend(slow);
+  byId("audio-stage").remove();
+  byId("card-task").remove();
+  content.append(sceneLine("a", "They said", them),
+    sceneLine("b", "One possible reply, not the only one", reply), controls);
+  byId("card-stage").append(content);
+  prepareClip(active, "b", reply.audio_url);
+  if (active.clips.get("a").failed) markUnavailable(active.clips.get("a"));
+  updateRecordingControls();
+  const bar = answerBar("scene-results", "result-", [
+    ["I understood and answered ", () => answerScene("ok")],
+    ["I didn’t catch it ", () => answerScene("not_caught")],
+    ["I caught it but couldn’t answer ", () => answerScene("no_answer")]
+  ]);
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "What happened?");
+  [...bar.children].forEach((choice, i) => choice.append(keycap(i + 1)));
+  focusText(byId("line-a"));
 }
 
 function syncBlindRatingGuard(active) {
   const good = byId("rate-2");
   if (!good || !active || !isBlind(active.card)) return;
-  const allFailed = active.clips.size > 0 && [...active.clips.values()].every(c => c.failed);
-  good.disabled = allFailed;
-  const note = byId("interval-2");
-  if (note && allFailed) note.textContent = "Audio unavailable";
+  good.disabled = active.clips.size > 0 && [...active.clips.values()].every(c => c.failed);
+  if (good.disabled) good.append(element("small", null, "Audio unavailable"));
 }
 
 // Context and flag notes stay out of blind fronts, including reopened composers.
@@ -1487,6 +1626,12 @@ function renderFooter(active) {
   const draft = byId("flag-input")?.value;
   footer.replaceChildren();
   const { card } = active;
+  const help = button(null, "?", openShortcuts, "tool help");
+  help.setAttribute("aria-label", "Keyboard shortcuts");
+  if (card.kind === "scene") {
+    footer.append(button("leave-scene", "Stop for today", leaveScene), help);
+    return;
+  }
   if (active.reveal || (!isBlind(card) && card.front.allow_context_before_reveal)) {
     const control = button("context-toggle", "Context", toggleContext);
     control.setAttribute("aria-expanded", String(expanded));
@@ -1495,8 +1640,6 @@ function renderFooter(active) {
   const flag = button("flag-toggle", card.flagged ? "⚑ Flagged" : "⚑ Flag", toggleFlag);
   flag.classList.toggle("flagged", card.flagged);
   flag.setAttribute("aria-expanded", "false");
-  const help = button(null, "?", openShortcuts, "tool help");
-  help.setAttribute("aria-label", "Keyboard shortcuts");
   footer.append(flag, help);
   if (expanded) footer.append(lineage(active));
   if (draft !== undefined) openFlag(draft);
@@ -1596,12 +1739,13 @@ function renderPause() {
   room.append(panel);
 }
 
-function renderCompletion() {
+function renderCompletion(next) {
   const { queue, courses } = state;
   const panel = element("section", "completion");
   const summary = [queue.completed_today + " completed today"];
-  panel.append(element("h1", "completion-title", "All caught up."),
-    element("p", "completion-summary", summary.join(" · ")));
+  const title = element("h1", "completion-title", "All caught up.");
+  panel.append(title, element("p", "completion-summary", summary.join(" · ")));
+  if (next) panel.append(element("p", "completion-next", next));
   // The session counts can include the same cards as the course totals.
   const flagged = Math.max(queue.flagged_in_session, courses.reduce((n, c) => n + c.flagged_count, 0));
   const leeches = Math.max(queue.leeches_in_session, courses.reduce((n, c) => n + c.leech_count, 0));
@@ -1619,6 +1763,7 @@ function renderCompletion() {
     panel.append(button("overflow-button", more, () => load(state.selected_course, 1, true)));
   }
   room.append(panel);
+  if (next) focusText(title);
 }
 
 function openShortcuts() {
@@ -1633,7 +1778,7 @@ function openShortcuts() {
   const keys = element("dl");
   for (const [key, action] of [
     ["Space", "Show answer"], ["Enter", "Submit typed answer or save flag"],
-    ["1 / 2", "Again / Good"], ["R", "Replay audio"],
+    ["1 / 2", "Again / Good"], ["1 / 2 / 3", "Say how a conversation turn went"], ["R", "Replay audio"],
     ["A / B", "Play a tone pair slot"], ["S", "Change playback speed"],
     ["V", "Start or stop recording"], ["C", "Toggle context"], ["F", "Flag this card"],
     ["⌘Z / Ctrl Z", "Undo last rating"], ["?", "Keyboard shortcuts"], ["Esc", "Close or cancel"]
@@ -1722,10 +1867,11 @@ function audioStage(active) {
     capsule.className = "slot";
     const name = slot.toUpperCase();
     const play = button("play-" + slot, pair ? name : "", () => {
-      if (playback?.clip?.slot === slot) stopPlayback();
+      if (playback?.clip?.slot === slot && playback.audio) stopPlayback();
       else playModel(slot);
     }, "");
-    play.setAttribute("aria-label", pair ? "Play audio " + name : "Play audio");
+    const scene = active.card.kind === "scene";
+    play.setAttribute("aria-label", scene ? "Listen" : pair ? "Play audio " + name : "Play audio");
     const icon = element("span");
     icon.className = "play-icon";
     play.append(icon);
@@ -1736,7 +1882,7 @@ function audioStage(active) {
   }
   const tools = element("div");
   tools.className = "audio-tools";
-  const replay = button("replay", " Replay", () => playModel(view.selected));
+  const replay = button("replay", active.card.kind === "scene" ? " Listen again" : " Replay", () => playModel(view.selected));
   replay.prepend(keycap("R"));
   tools.append(replay, slowToggle());
   stage.append(slots, tools);
@@ -1779,6 +1925,7 @@ function markUnavailable(clip) {
   clip.failed = true;
   const play = byId("play-" + clip.slot);
   if (play) play.disabled = true;
+  if (play?.matches(".listen")) play.textContent = "Audio unavailable";
   const listen = byId("reveal-listen");
   if (listen && clip.slot === "a") {
     listen.disabled = true;
@@ -1895,6 +2042,7 @@ async function playModel(slot, { autoplay = false, compare = false } = {}) {
     item.svg?.parentElement.classList.toggle("selected", view.clips.size > 1 && item.slot === slot);
   }
   updateRecordingControls();
+  if (!autoplay) byId("audio-" + slot)?.classList.remove("unheard");
   const turn = { clip, autoplay, compare };
   playback = turn;
   if (!clip.url) await clip.ready;
@@ -1903,7 +2051,7 @@ async function playModel(slot, { autoplay = false, compare = false } = {}) {
     stopPlayback();
     return;
   }
-  startPlayback(turn, clip.url);
+  return startPlayback(turn, clip.url);
 }
 
 function playSelf() {
@@ -1943,7 +2091,8 @@ function updateRecordingControls() {
   const self = byId("play-self");
   const comparison = byId("play-comparison");
   self.hidden = !recording;
-  comparison.hidden = !recording || noModel;
+  // Their own reply need not match the sample one, so there is nothing to compare in a conversation.
+  comparison.hidden = !recording || noModel || view.card.kind === "scene";
   self.disabled = comparison.disabled = !!capture;
   for (const clip of view.clips.values()) {
     const play = byId("play-" + clip.slot);
@@ -2143,7 +2292,7 @@ function pitchPath(values, color) {
 function updateContour() {
   byId("pitch-contour")?.remove();
   const model = view?.clips.get(view.selected);
-  if (!model?.buffer || !recording?.buffer || capture) return;
+  if (!model?.buffer || !recording?.buffer || capture || view.card.kind === "scene") return;
   for (const source of [model, recording]) {
     if (source.pitch === undefined) source.pitch = extractPitch(source.buffer);
     if (!source.pitch) return;
@@ -2189,11 +2338,11 @@ document.addEventListener("keydown", event => {
   if (key === " " && current === "front") {
     if (target.matches("button, a, summary")) return; // Focused interactive controls handle Space natively.
     event.preventDefault();
-    reveal();
-  } else if ((key === "1" || key === "2") && current === "back") {
-    if (key === "2" && byId("rate-2")?.disabled) return;
+    if (room.querySelector(".unheard")) playModel("a");
+    else reveal();
+  } else if (["1", "2", "3"].includes(key) && current === "back") {
     event.preventDefault();
-    rate(key === "1" ? 1 : 3);
+    (byId("rate-" + key) || byId("result-" + key))?.click();
   } else if (key === "r") playModel(view.selected);
   else if (key === "s") toggleSpeed();
   else if (key === "v") toggleRecording();
