@@ -17,7 +17,7 @@ from .models import (
 
 PRIMARY_GOALS = ("full_plan", "deadline")
 VALID_SCRIPT_POLICIES = ("spoken_first", "literacy")
-NON_LATIN_LANG_PREFIXES = ("zh", "ja", "ko", "ru", "ar", "hi", "th", "el", "he")
+NON_LATIN_LANG_PREFIXES = ("zh", "ja", "ko", "ru", "uk", "ar", "hi", "th", "el", "he")
 VALID_COMPREHENSION_PCTS = (25, 50, 75, 95)
 VALID_CLIP_VERIFICATIONS = ("transcript", "multimodal_audio")
 VALID_OUTPUT_MODES = ("chat", "voice", "human")
@@ -39,6 +39,13 @@ TARGET_LANG_KEYWORDS: dict[str, tuple[str, ...]] = {
     "it-IT": ("italian", "italiano"),
     "pt-BR": ("portuguese", "português"),
     "ru-RU": ("russian", "русский"),
+    "uk-UA": ("ukrainian", "українська"),
+    "ar-SA": ("arabic", "العربية"),
+    "he-IL": ("hebrew", "עברית"),
+    "hi-IN": ("hindi", "हिन्दी"),
+    "th-TH": ("thai", "ภาษาไทย"),
+    "el-GR": ("greek", "ελληνικά"),
+    "vi-VN": ("vietnamese", "tiếng việt"),
     "en-US": ("english",),
 }
 

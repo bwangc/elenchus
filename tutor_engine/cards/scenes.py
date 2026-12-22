@@ -51,14 +51,25 @@ def _played_turns(deck: CardDeck) -> list[dict[str, Any]]:
 
 def _unmet_words(deck: CardDeck, lines: list[dict[str, str]], lang: str, taught: str) -> list[str]:
     """Words in these lines that no reviewed card, mature import, or played conversation contains."""
-    texts = [spoken_text(c.audio) or c.back for c in deck.cards if c.reps > 0]
-    texts += [str(seed.get("text") or "") for seed in deck.known_seeds]
-    texts += [turn[side]["text"] for turn in _played_turns(deck) for side in ("them", "reply")] + [taught]
+    met_lines = [
+        (spoken_text(c.audio) or c.back, str((c.audio or {}).get("pinyin") or "")) for c in deck.cards if c.reps > 0
+    ]
+    met_lines += [(str(seed.get("text") or ""), str(seed.get("reading") or "")) for seed in deck.known_seeds]
+    met_lines += [(t[side]["text"], t[side]["reading"]) for t in _played_turns(deck) for side in ("them", "reply")]
+    texts = [text for text, _ in met_lines] + [taught]
     if not lang.lower().startswith("zh"):
         met = {tok for text in texts for tok in _tokens(text, lang)}
         return [tok for tok in _tokens("\n".join(line["text"] for line in lines), lang) if tok not in met]
-    # Knowing 马 and 上 does not mean knowing 马上, so look for the whole word the pinyin spells.
-    met_text = "\n".join(texts).casefold()
+    # Knowing 马 and 上, or 骑马 and 上班, does not mean knowing 马上. Mark word breaks and match whole words.
+    met_text = taught.casefold()
+    for text, reading in met_lines:
+        for clause in pair_words(text, reading) if reading else [None]:
+            met_text += "\n" + ("|".join(word for word, *_ in clause) if clause else text.casefold())
+
+    def is_met(word: str) -> bool:
+        spelled = r"\|?".join(map(re.escape, word))
+        return word in met_text or bool(re.search(rf"(?m)(?:^|\|){spelled}(?:$|\|)", met_text))
+
     words: list[str] = []
     for line in lines:
         paired = pair_words(line["text"], line["reading"])
@@ -67,7 +78,7 @@ def _unmet_words(deck: CardDeck, lines: list[dict[str, str]], lang: str, taught:
         else:
             words += [word for clause in paired for word, *_ in clause]
             words += [tok for tok in _tokens(line["text"], lang) if tok.isascii()]
-    return [word for word in dict.fromkeys(words) if word.casefold() not in met_text]
+    return [word for word in dict.fromkeys(words) if not is_met(word.casefold())]
 
 
 def is_finished(scene: dict[str, Any]) -> bool:
@@ -184,9 +195,9 @@ def answer_scene_turn(
 
 
 def undo_scene_turn(deck: CardDeck, scene_id: str) -> None:
-    """Reopen the last answered turn."""
-    scene = next((s for s in deck.scenes if s["id"] == scene_id), None)
-    if scene is None or not scene["results"]:
+    """Reopen the last answered turn, unless a newer conversation has been queued since."""
+    scene = deck.scenes[-1] if deck.scenes else None
+    if scene is None or scene["id"] != scene_id or not scene["results"]:
         raise ValueError("Nothing to undo.")
     scene["results"].pop()
     scene["finished_at"] = None

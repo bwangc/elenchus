@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tutor_engine.cards.fsrs import RATING_GOOD
-from tutor_engine.cards.scenes import _tokens, add_scene, answer_scene_turn, scene_signals, waiting_scene
+from tutor_engine.cards.scenes import _tokens, _unmet_words, add_scene, answer_scene_turn, scene_signals, waiting_scene
 from tutor_engine.cards.server import ReviewerApp
 from tutor_engine.cards.store import CardStore, mint_phrase, review_card
 from tutor_engine.cli import main
@@ -130,6 +130,12 @@ class TestScenes(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "马上 小心 东西"):
             self.add(turns)
+        for text, reading in (("他骑马上班。", "tā qímǎ shàngbān."), ("我不去。", "wǒ bú qù.")):
+            card = mint_phrase(self.deck, text=text, reading=reading, meaning="x", now=NOW)[0]
+            review_card(self.deck, card.id, rating=RATING_GOOD, now=NOW)
+        words = [line("马上不去。", "mǎshàng búqù.", "x")]
+        self.assertEqual(_unmet_words(self.deck, words, "zh-CN", ""), ["马上"])
+        self.assertEqual(_unmet_words(self.deck, words, "zh-CN", "马上"), [])
 
     def test_loanwords_count_once(self) -> None:
         self.assertEqual(_tokens("这里有Wi-Fi吗？OK", "zh-CN"), ["这", "里", "有", "wi-fi", "吗", "ok"])
@@ -157,6 +163,16 @@ class TestScenes(unittest.TestCase):
             self.assertEqual((state["scene"]["turn"], state["queue"]["can_undo"]), (1, False))
             with self.assertRaisesRegex(ValueError, "Nothing to undo"):
                 app.undo()
+            app.answer_scene("zh", "s-001", turn=1, result="ok")
+            deck = self.store.load("zh")
+            add_scene(deck, situation="Again", turns=[
+                {"them": line("你喝不喝茶？", "nǐ hē bu hē chá?", "Tea or not?"), "reply": line("喝。", "hē.", "Yes.")},
+                {"them": line("你不买吗？", "nǐ bù mǎi ma?", "Not buying?"), "reply": line("不买。", "bù mǎi.", "No.")},
+            ], now=NOW)
+            self.store.save(deck)
+            with self.assertRaisesRegex(ValueError, "Nothing to undo"):
+                app.undo()
+        self.assertEqual(waiting_scene(self.store.load("zh"))["id"], "s-002")
         self.assertEqual([c.reps for c in self.store.load("zh").cards], reps)
 
     def test_reviewer_plays_it_after_cards_without_leaking_the_line(self) -> None:

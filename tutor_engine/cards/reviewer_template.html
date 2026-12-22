@@ -1559,11 +1559,15 @@ function renderSceneBack(active) {
   focusText(byId("line-a"));
 }
 
-function showReply() {
+async function showReply() {
   if (phase() !== "back" || sceneSettling()) return;
   const active = view;
   active.started = performance.now();
   stopPlayback();
+  byId("reply-button").disabled = true;
+  await stopCapture(); // Keep what they just said, so they can hear it next to the reply.
+  if (active !== view || phase() !== "back") return;
+  if (capture) stopCapture(true);
   byId("card-task").replaceWith(sceneLine("b", "One possible reply, not the only one", active.reveal.reply));
   prepareClip(active, "b", active.reveal.reply.audio_url);
   updateRecordingControls();

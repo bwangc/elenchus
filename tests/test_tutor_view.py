@@ -11,6 +11,7 @@ from tutor_engine.cards.fsrs import RATING_AGAIN, RATING_GOOD
 from tutor_engine.cards.server import serialize_front_card
 from tutor_engine.cards.signals import course_card_signals
 from tutor_engine.cards.store import CardStore, edit_card, lint_mandarin_line, mint_phrase, review_card
+from tutor_engine.language_plan import infer_target_lang
 from tutor_engine.models import Session, Subskill
 
 NOW = datetime(2026, 12, 20, 20, tzinfo=timezone.utc)
@@ -52,6 +53,8 @@ class TestMandarinLine(unittest.TestCase):
             ("我不去那儿。", "wǒ bù qù nàr.", "bú"),
             ("这不太OK。", "zhè bù tài OK.", "bú"),
             ("不去", "Bù qù", "bú"),
+            ("他从不去。", "tā cóngbù qù.", "bú"),
+            ("这不太“OK”。", "zhè bù tài \"OK\".", "bú"),
         ):
             self.assertIn(said, " ".join(lint_mandarin_line(text, reading)), text)
 
@@ -130,6 +133,7 @@ class TestTutorView(unittest.TestCase):
     def test_other_languages_skip_the_mandarin_check(self) -> None:
         deck = self.store.load("ko", create_if_missing=True)
         deck.script_policy = "spoken_first"
+        self.assertEqual(infer_target_lang("Conversational Arabic"), "ar-SA")
         self.assertTrue(mint_phrase(deck, text="안녕하세요", reading="annyeonghaseyo", meaning="hello", lang="ko-KR"))
 
     def test_listen_cards_are_named_for_the_tutor(self) -> None:

@@ -213,7 +213,7 @@ def pair_words(text: str, reading: str) -> list[Optional[list[PairedWord]]]:
         loanwords = {word.casefold() for word in re.findall(r"[A-Za-z0-9]+", clause)}
         chars = _CJK_CHAR_RE.findall(clause)
         words, pos = [], 0
-        for word in re.split(r"[\s\-]+", spoken.strip()):
+        for word in filter(None, re.split(r"[\s\-\"“”‘’()（）《》]+", spoken)):
             if word.casefold() in loanwords:
                 continue
             start, units = pos, []
@@ -239,10 +239,10 @@ def lint_mandarin_line(text: str, reading: str) -> list[str]:
     for words in filter(None, pair_words(text, reading)):
         units = [unit for *_, word in words for unit in word]
         chars = [char for char, _ in units]
-        # 礼拜一, 万一, 要不 and names like 王一 end here, so the next character does not change them.
+        # 礼拜一, 万一, 要不 and names like 王一 end here, so the next character does not change them. 从不 does change.
         word_ends = [
-            k == len(word) - 1 and (k > 0 or (n > 0 and pinyin[0].isupper()))
-            for n, (_, pinyin, word) in enumerate(words)
+            k == len(word) - 1 and (hanzi == "要不" or word[k][0] == "一" and (k > 0 or n > 0 and pinyin[0].isupper()))
+            for n, (hanzi, pinyin, word) in enumerate(words)
             for k in range(len(word))
         ]
         for i in range(len(units) - 1):
