@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Optional
 
-from .cards.signals import course_card_signals, format_signals_line
-from .language_plan import format_plan_line, plan_summary
-from .models import STRATEGY_PLAYBOOKS, CheckRecord, Session, Subskill, parse_utc_iso
+from .models import CheckRecord, Session, Subskill, parse_utc_iso
 from .rules import (
     calibration_stats,
     due_reviews,
@@ -104,29 +101,15 @@ def _diagnostic_lines(session: Session) -> list[str]:
     ]
 
 
-def render_resume(session: Session, *, state_dir: Optional[Path | str] = None) -> str:
+def render_resume(session: Session) -> str:
     """Return recent context for the active branch, to accompany the next action."""
     active = session.active_subskills()
     ids = {s.id for s in active}
     branch = f" / {session.branches.get(session.active_branch, session.active_branch)}" if session.active_branch else ""
     emb = " | embodied" if session.embodied else ""
-    strat = f" | strategy={session.strategy}" if session.strategy else ""
     lines = [
-        f"{session.topic}{branch} | turn {session.turn} | target {session.target_level}/5 | {session.difficulty}{emb}{strat}",
+        f"{session.topic}{branch} | turn {session.turn} | target {session.target_level}/5 | {session.difficulty}{emb}",
     ]
-    if session.strategy and session.strategy in STRATEGY_PLAYBOOKS:
-        lines.append(f"Playbook: read {STRATEGY_PLAYBOOKS[session.strategy]}")
-    sig = course_card_signals(state_dir, session) if state_dir is not None else None
-    if session.language_plan:
-        pline = format_plan_line(plan_summary(session, card_signals=sig))
-        if pline:
-            lines.append(pline)
-    if sig is not None:
-        sig_line = format_signals_line(sig)
-        if sig_line:
-            lines.append(sig_line)
-        if session.strategy == "language" and sig.get("known_chunks"):
-            lines.append("Known chunks: " + ", ".join(sig["known_chunks"][:15]))
     if session.phase == "diagnostic":
         lines.append("Skills: " + ", ".join(f"{s.id} ({s.name})" for s in active))
         lines.extend(_diagnostic_lines(session)[-5:])
@@ -147,28 +130,14 @@ def render_resume(session: Session, *, state_dir: Optional[Path | str] = None) -
     return "\n".join(lines)
 
 
-def render_verbose_status(session: Session, *, state_dir: Optional[Path | str] = None) -> str:
+def render_verbose_status(session: Session) -> str:
     """Mentor-side status view showing evidence progress, open misconceptions, theses, reviews, and calibration."""
     lines = [render_skill_map(session)]
     emb = " | Embodied: on" if session.embodied else ""
-    strat = f" | Strategy: {session.strategy}" if session.strategy else ""
     lines.append(
-        f"Phase: {session.phase} | Mode: {session.mode}{emb}{strat} | Target: {session.target_level}/5 | "
+        f"Phase: {session.phase} | Mode: {session.mode}{emb} | Target: {session.target_level}/5 | "
         f"Difficulty: {session.difficulty} | Turn: {session.turn}"
     )
-    if session.strategy and session.strategy in STRATEGY_PLAYBOOKS:
-        lines.append(f"Playbook: read {STRATEGY_PLAYBOOKS[session.strategy]}")
-    sig = course_card_signals(state_dir, session) if state_dir is not None else None
-    if session.language_plan:
-        pline = format_plan_line(plan_summary(session, card_signals=sig))
-        if pline:
-            lines.append(pline)
-    if sig is not None:
-        sig_line = format_signals_line(sig)
-        if sig_line:
-            lines.append(sig_line)
-        if session.strategy == "language" and sig.get("known_chunks"):
-            lines.append("Known chunks: " + ", ".join(sig["known_chunks"][:20]))
     if session.external_prereqs:
         lines.append(f"External prereqs: {', '.join(session.external_prereqs)}")
 
@@ -180,9 +149,7 @@ def render_verbose_status(session: Session, *, state_dir: Optional[Path | str] =
 
     lines.append("\nSubskill Evidence & Next-Level Requirements:")
     for sub in session.active_subskills():
-        missing = missing_promotion_requirements(
-            sub, mode=session.mode, embodied=session.embodied, strategy=session.strategy
-        )
+        missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
         missing_txt = "minimum floor met (tutor judgment to promote)" if not missing else "; ".join(missing)
         prereq_txt = f" [prereqs: {', '.join(sub.prereqs)}]" if sub.prereqs else ""
         lines.append(

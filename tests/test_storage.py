@@ -194,10 +194,3 @@ class TestSessionStore(unittest.TestCase):
         self.path.write_text(json.dumps(data), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Invalid embodied flag"):
             self.store.load("demo")
-
-    def test_invalid_strategy_is_rejected_on_load(self) -> None:
-        data = json.loads(self.path.read_bytes())
-        data["strategy"] = "unknown-strategy"
-        self.path.write_text(json.dumps(data), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "Invalid strategy"):
-            self.store.load("demo")

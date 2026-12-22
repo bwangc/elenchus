@@ -17,13 +17,6 @@ LEVEL_LABELS: dict[int, str] = {
 
 VALID_OUTCOMES = ("pass", "partial", "fail")
 VALID_MODES = ("exact", "open")
-VALID_STRATEGIES = ("language",)
-VALID_TRANSFER_MODES = ("imitation", "unfamiliar")
-VALID_LANGUAGE_GOALS = ("full_plan", "tutor", "deadline", "maintain")
-VALID_LANGUAGE_PHASES = ("P1", "P2", "P3", "P4")
-STRATEGY_PLAYBOOKS: dict[str, str] = {
-    "language": ".agents/skills/socratic-tutor/references/language-learning.md",
-}
 VALID_OPEN_FLAWS = (
     "factual_error",
     "handwavy_mechanism",
@@ -110,7 +103,6 @@ class CheckRecord:
     confidence: Optional[float] = None  # 0.0 - 1.0 optional calibration estimate
     flaw: Optional[str] = None  # open-mode structured flaw tag
     facet: Optional[str] = None  # optional competency facet tested
-    transfer: Optional[str] = None  # optional embodied transfer tag: imitation | unfamiliar
     note: str = ""
     level_before: int = 0
     level_after: int = 0
@@ -121,7 +113,8 @@ class CheckRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "CheckRecord":
-        return cls(**data)
+        # Courses saved by other versions can carry fields this one does not have.
+        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
 
 @dataclass
@@ -231,7 +224,6 @@ class Session:
     updated_at: str
     mode: str = "exact"  # exact | open
     embodied: bool = False  # require real-world --kind exercise reps for L3+ and multi-day spread for L4+
-    strategy: Optional[str] = None  # optional domain playbook (e.g. 'language')
     target_level: int = 4  # 4 = independent (default), 5 = full mastery
     phase: str = "diagnostic"  # diagnostic | teaching | final_assessment | completed
     difficulty: str = "normal"  # easier | normal | harder
@@ -251,7 +243,6 @@ class Session:
     misconceptions: list[Misconception] = field(default_factory=list)
     theses: list[Thesis] = field(default_factory=list)
     overrides: list[dict[str, Any]] = field(default_factory=list)
-    language_plan: Optional[dict[str, Any]] = None
     final_assessment: FinalAssessmentState = field(default_factory=FinalAssessmentState)
     # The current branch keeps its original on-disk field. Park other attempts here.
     branch_assessments: dict[str, FinalAssessmentState] = field(default_factory=dict)
@@ -275,14 +266,13 @@ class Session:
         return round(sum(s.level for s in items) / (len(items) * 5) * 100)
 
     def to_dict(self) -> dict[str, Any]:
-        out = {
+        return {
             "slug": self.slug,
             "topic": self.topic,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "mode": self.mode,
             "embodied": self.embodied,
-            "strategy": self.strategy,
             "target_level": self.target_level,
             "phase": self.phase,
             "difficulty": self.difficulty,
@@ -305,9 +295,6 @@ class Session:
             "final_assessment": self.final_assessment.to_dict(),
             "branch_assessments": {bid: fa.to_dict() for bid, fa in self.branch_assessments.items()},
         }
-        if self.language_plan is not None:
-            out["language_plan"] = self.language_plan
-        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Session":
@@ -318,7 +305,6 @@ class Session:
             updated_at=data["updated_at"],
             mode=data.get("mode", "exact"),
             embodied=data.get("embodied", False),
-            strategy=data.get("strategy"),
             target_level=data.get("target_level", 4),
             phase=data.get("phase", "diagnostic"),
             difficulty=data.get("difficulty", "normal"),
@@ -338,7 +324,6 @@ class Session:
             misconceptions=[Misconception.from_dict(m) for m in data.get("misconceptions", [])],
             theses=[Thesis.from_dict(t) for t in data.get("theses", [])],
             overrides=data.get("overrides", []),
-            language_plan=data.get("language_plan"),
             final_assessment=FinalAssessmentState.from_dict(data.get("final_assessment", {})),
             branch_assessments={
                 bid: FinalAssessmentState.from_dict(fa) for bid, fa in data.get("branch_assessments", {}).items()
