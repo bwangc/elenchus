@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from .graph import SkillGraph
-from .models import DAY_INTERVALS, TURN_INTERVALS, Session, Subskill, parse_utc_iso
+from .models import DAY_INTERVALS, TURN_INTERVALS, Session, Subskill, next_day, parse_utc_iso
 
 
 def topic_learning_speed(sub: Subskill) -> float:
@@ -26,6 +26,12 @@ def topic_learning_speed(sub: Subskill) -> float:
     if acc >= 0.95 and sub.lapses == 0 and total >= 3:
         return 1.2
     return 1.0
+
+
+def is_cold(session: Session, sub: Subskill, now: datetime) -> bool:
+    """True when the skill was last checked or explained on an earlier day, so an answer now tests memory."""
+    touched = [parse_utc_iso(raw) for raw in (sub.last_checked_at, session.explained_at.get(sub.id))]
+    return any(touched) and all(at is None or now >= next_day(at) for at in touched)
 
 
 def review_day_threshold(sub: Subskill) -> float:
