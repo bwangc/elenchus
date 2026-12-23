@@ -18,7 +18,6 @@ from tutor_engine.cli import main as cli_main
 from tutor_engine.models import CheckRecord, FinalAssessmentState, Session, Subskill, Thesis, next_day
 from tutor_engine.rules import (
     apply_user_requested_override,
-    due_reviews,
     next_action,
     record_check,
     record_explanation,
@@ -107,7 +106,10 @@ class TestPicking(unittest.TestCase):
             ("level 1 after a lapse", {}, {"level": 1, "lapses": 1}, True),
             ("level 0 after lapses", {}, {"level": 0, "lapses": 2}, True),
             ("level 1", {}, {"level": 1}, False),
-            ("never passed", {}, {"total_passes": 0}, False),
+            ("placed at 3, never checked", {}, {"total_passes": 0}, True),
+            ("placed at 3, slipped since", {}, {"total_passes": 0, "level": 2}, False),
+            ("placed below 3", {}, {"total_passes": 0, "diagnostic_level": 2}, False),
+            ("checked but never passed", {}, {"total_passes": 0, "total_fails": 1}, False),
             ("checked 5h ago", {}, {"last_checked_at": ago(hours=5)}, False),
             ("interval not reached", {}, {"review_stage": 4}, False),
             ("many turns but few days", {"turn": 500}, {"review_stage": 4}, False),
@@ -428,19 +430,38 @@ class TestReviewFixes(unittest.TestCase):
         record_check(course("a", sub), "x", "fail", is_review=True)
         self.assertEqual(sub.implicit_review_credit, 0.0)
 
-    def test_old_lapse_stops_shortening_the_turn_interval(self) -> None:
-        for stage, threshold in ((0, 6), (1, 6), (2, 18), (4, 40)):
-            session = course("a", skill("x", review_stage=stage, lapses=1), turn=100)
-            self.assertEqual(due_reviews(session, now=NOW)[0]["turn_threshold"], threshold)
-
-    def test_caving_on_a_review_is_one_lapse(self) -> None:
-        sub = skill("x", facets={"f": "Facet"}, covered_facets=["f"])
-        session = course("a", sub, skill("dep"))
-        set_encompass(session, "dep", "x", 0.5)
+    def test_caving_on_a_review_is_a_partial(self) -> None:
+        sub = skill("x", facets={"f": "Facet"})
+        session = course("a", sub, skill("dep"), current_focus="dep")
         record_check(session, "x", "pass", is_review=True, devil_advocate="caved", facet="f")
-        self.assertEqual((sub.level, sub.lapses, sub.total_passes, sub.total_partials), (2, 1, 2, 1))
-        self.assertEqual(sub.covered_facets, [])
-        self.assertEqual(session.get_subskill("dep").upward_penalty, 0.5)
+        self.assertEqual((sub.level, sub.review_stage, sub.lapses), (3, 0, 0))
+        self.assertEqual((sub.total_passes, sub.total_partials, sub.covered_facets), (2, 1, []))
+        self.assertEqual((sub.evidence_since_level, session.current_focus), ([], "dep"))
+
+    def test_mixed_review_passes_count_as_later_day_evidence(self) -> None:
+        sub = skill("x")
+        session = course("a", sub)
+        log([session], "a", "x")
+        self.assertEqual([e["cold"] for e in sub.evidence_since_level], [True])
+
+    def test_a_placed_skill_keeps_its_follow_up_until_it_is_replaced(self) -> None:
+        session = course("a", skill("x", total_passes=0))
+        log([session], "a", "x", "partial")
+        self.assertEqual(len(review.pending_repairs([session], NOW)), 1)
+        session.subskills = [skill("x", total_passes=0)]
+        self.assertEqual(review.pending_repairs([session], NOW), [])
+
+    def test_lesson_questions_are_listed_as_already_used(self) -> None:
+        session = course("a", skill("x"))
+        session.checks = [
+            CheckRecord(f"chk-{i}", i, ago(days=10), "x", "teaching", "pass", "apply", "unprompted",
+                        question=f"Question {i}?", note="a note")
+            for i in range(3)
+        ]
+        view = review.render_review([session], NOW)
+        self.assertIn("Question 1?", view)
+        self.assertIn("Question 2?", view)
+        self.assertNotIn("a note", view)
 
     def test_completed_course_keeps_focus_while_still_at_target(self) -> None:
         session = course("a", skill("x", level=5), skill("y", level=4), phase="completed", current_focus=None)

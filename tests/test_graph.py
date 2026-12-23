@@ -41,6 +41,8 @@ class TestSkillGraph(unittest.TestCase):
         self.assertEqual(encompassing_flows(self.session, "a"), {"b": 0.666, "c": 0.4436, "d": 0.2954})
         self.assertEqual(reverse_encompassing_flows(self.session, "d"), {"c": 0.666, "b": 0.4436, "a": 0.2954})
         self.assertNotIn("c", encompassing_flows(self.session, "a", min_weight=0.4436))
+        for sub in self.session.subskills:
+            sub.last_checked_at = "2026-01-01T12:00:00+00:00"
         reviews = due_reviews(self.session)
         self.assertEqual(reviews[0]["subskill_id"], "a")
         self.assertEqual(reviews[0]["knockout_targets"], ["b", "c", "d"])

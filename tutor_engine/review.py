@@ -10,11 +10,11 @@ from datetime import datetime, timedelta, timezone
 from typing import NamedTuple, Optional
 
 from .advisor import skepticism_tier
-from .assessment import apply_review_lapse, missing_promotion_requirements
+from .assessment import apply_review_lapse, evidence_entry, missing_promotion_requirements
 from .curriculum import facet_coverage_summary
 from .graph import SkillGraph
 from .models import (
-    TURN_INTERVALS,
+    DAY_INTERVALS,
     VALID_KINDS,
     VALID_OPEN_FLAWS,
     VALID_OUTCOMES,
@@ -24,10 +24,9 @@ from .models import (
     next_day,
     parse_utc_iso,
 )
-from .spaced_review import apply_fire_credit, knockouts, review_day_threshold
+from .spaced_review import SITTING_GAP, apply_fire_credit, is_cold, knockouts, review_day_threshold
 
 BLOCK = 5
-SITTING_GAP = timedelta(hours=3)
 SKIP_FOR = timedelta(hours=12)
 EPOCH = datetime.min.replace(tzinfo=timezone.utc)
 
@@ -137,8 +136,10 @@ def _last_seen(sub: Subskill) -> Optional[datetime]:
     return parse_utc_iso(sub.last_reviewed_at or sub.last_checked_at)
 
 
-def _threshold(sub: Subskill) -> float:
-    return max(0.5, review_day_threshold(sub) / (1.0 + 0.5 * sub.upward_penalty))
+def _placed_unchecked(sub: Subskill) -> bool:
+    """Placed at 3+ by the diagnostic and never asked about since."""
+    checked = sub.total_passes or sub.total_partials or sub.total_fails
+    return (sub.diagnostic_level or 0) >= 3 and sub.level >= 3 and not checked
 
 
 def _explained_until(session: Session, sub: Subskill) -> datetime:
@@ -159,12 +160,12 @@ def _answerable_at(session: Session, sub: Subskill) -> Optional[datetime]:
         not session.review_active
         or session.phase == "diagnostic"
         or _in_assessment(session, sub)
-        or sub.total_passes <= 0
+        or not (sub.total_passes > 0 or _placed_unchecked(sub))
         or (sub.level < 2 and not sub.lapses)
         or seen is None
     ):
         return None
-    times = [seen + timedelta(days=_threshold(sub))]
+    times = [seen + timedelta(days=review_day_threshold(sub))]
     if checked := parse_utc_iso(sub.last_checked_at):
         times.append(next_day(checked))
     times += [until for key in ("*", sub.id) if (until := parse_utc_iso(session.review_skips.get(key)))]
@@ -198,7 +199,7 @@ def pick_next(sessions: list[Session], now: Optional[datetime] = None) -> Option
             rank = (
                 block.count(session.slug) >= 2,
                 asked[-1:] == [session.slug],
-                -min(3.0, days / _threshold(sub)) - credit * 0.5,
+                -min(3.0, days / review_day_threshold(sub)) - credit * 0.5,
                 EPOCH - lesson,
                 session.slug,
                 sub.id,
@@ -290,25 +291,17 @@ def log_cold(
         raise ValueError(f"'{slug}/{sid}' still needs its follow-up. Run: {_fix_command(slug, sid)}")
     _refuse_ineligible(session, sub, outcome, now)
 
-    before, now_iso = sub.level, now.isoformat()
+    before, now_iso, cold = sub.level, now.isoformat(), is_cold(session, sub, now)
     if outcome == "pass":
         sub.total_passes += 1
         sub.consecutive_failures = 0
-        sub.review_stage = min(len(TURN_INTERVALS) - 1, sub.review_stage + 1)
+        sub.review_stage = min(len(DAY_INTERVALS) - 1, sub.review_stage + 1)
         sub.upward_penalty = 0.0
         if facet is not None and facet not in sub.covered_facets:
             sub.covered_facets.append(facet)
         if sub.level < 5:
             sub.evidence_since_level.append(
-                {
-                    "turn": session.turn,
-                    "timestamp": now_iso,
-                    "kind": kind,
-                    "recall": "unprompted",
-                    "devil_advocate": "not_tested",
-                    "facet": facet,
-                    "is_review": True,
-                }
+                evidence_entry(session.turn, now_iso, kind, facet=facet, is_review=True, cold=cold)
             )
         apply_fire_credit(session, sub, now_iso=now_iso)
     elif outcome == "partial":
@@ -461,7 +454,7 @@ def _ask_lines(pick: Pick, number: int) -> list[str]:
         lines.append("Facets already covered:" if covered else "Facets:")
         lines += [f"  - {fid}: {sub.facets[fid]}" for fid in covered or sub.facets]
     checks = [c for c in session.checks if c.subskill_id == sub.id]
-    asked = [c.question for c in checks if c.mixed and c.question] or [c.note for c in checks if not c.mixed and c.note]
+    asked = [c.question for c in checks if c.question] or [c.note for c in checks if not c.mixed and c.note]
     if asked:
         lines += ["Already used, do not repeat:", *(f"  - {text}" for text in asked[-2:])]
     open_mcs = [m for m in session.misconceptions if m.subskill_id == sub.id and m.status == "open"]

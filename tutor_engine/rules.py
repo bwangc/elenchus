@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from .advisor import (
-    discipline_pulse,
     next_action,
     skepticism_tier,
     weakest_areas,
@@ -52,7 +51,6 @@ __all__ = [
     "add_thesis",
     "apply_diagnostic_placement",
     "apply_user_requested_override",
-    "discipline_pulse",
     "due_reviews",
     "facet_coverage_summary",
     "flatten_branches",

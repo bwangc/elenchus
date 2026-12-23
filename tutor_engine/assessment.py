@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from textwrap import shorten
 from typing import Any, Optional
 
-from .curriculum import active_skill, facet_coverage_summary, select_default_focus
+from .curriculum import active_skill, closing_question, facet_coverage_summary, select_default_focus
 from .graph import SkillGraph
 from .models import (
     APPLIED_KINDS,
     DAY_INTERVALS,
     LEVEL_LABELS,
-    TURN_INTERVALS,
     VALID_DEVIL_ADVOCATE,
     VALID_KINDS,
     VALID_OPEN_FLAWS,
@@ -25,7 +25,9 @@ from .models import (
     parse_utc_iso,
     utc_now_iso,
 )
-from .spaced_review import apply_fire_credit, apply_fire_penalty
+from .spaced_review import apply_fire_credit, apply_fire_penalty, has_cold_pass, is_cold, waits_until
+
+RETAKE_DAYS = 30
 
 
 @dataclass
@@ -38,6 +40,29 @@ class CheckResult:
     missing_for_next_level: list[str] = field(default_factory=list)
     phase_changed: bool = False
     new_phase: str = ""
+
+
+def evidence_entry(
+    turn: int,
+    timestamp: str,
+    kind: str,
+    recall: str = "unprompted",
+    devil_advocate: str = "not_tested",
+    facet: Optional[str] = None,
+    is_review: bool = False,
+    cold: bool = False,
+) -> dict[str, Any]:
+    """One passing answer. `cold` says whether the skill had been left alone since an earlier day."""
+    return {
+        "turn": turn,
+        "timestamp": timestamp,
+        "kind": kind,
+        "recall": recall,
+        "devil_advocate": devil_advocate,
+        "facet": facet,
+        "is_review": is_review,
+        "cold": cold and recall == "unprompted",
+    }
 
 
 def _has_multiday_span(entries: list[dict[str, Any]], min_days: int = 2, min_hours: float = 6.0) -> bool:
@@ -106,6 +131,10 @@ def missing_promotion_requirements(
                     )
                 else:
                     missing.append("at least 1 applied check (predict/explain/apply/flaw_find/debug/exercise)")
+            if not has_cold_pass(subskill):
+                missing.append(
+                    "1 unaided pass on a later day than the last practice (same-day answers do not count)"
+                )
 
     if next_level == 5:
         if embodied:
@@ -179,7 +208,7 @@ def apply_diagnostic_placement(
     placements: dict[str, int],
     focus_id: Optional[str] = None,
 ) -> list[str]:
-    """Place initial levels 0-5 from diagnostic and move to teaching phase."""
+    """Place starting levels from the diagnostic, at most 3, and move to the teaching phase."""
     if session.phase != "diagnostic":
         raise ValueError("Placement is only available during the initial diagnostic for this branch.")
     active = session.active_subskills()
@@ -198,15 +227,20 @@ def apply_diagnostic_placement(
 
     for sub in active:
         if sub.id in placements:
-            sub.level = placements[sub.id]
+            sub.level = min(3, placements[sub.id])
             sub.evidence_since_level = []
             sub.consecutive_failures = 0
-            sub.review_stage = 1 if sub.level >= 3 else 0
+            sub.review_stage = 0
         sub.diagnostic_level = sub.level
         sub.last_checked_turn = session.turn
         sub.last_checked_at = now
         sub.last_reviewed_turn = session.turn
         sub.last_reviewed_at = now
+
+    if capped := [sid for sid, level in placements.items() if level > 3]:
+        notes.append(
+            f"Placed at 3 for now: {', '.join(capped)}. Level 4 needs an unaided answer on a later day."
+        )
 
     session.phase = "teaching"
     session.current_focus = focus_id if focus_id is not None else select_default_focus(session)
@@ -278,7 +312,8 @@ def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[st
     old_level = sub.level
     sub.level += 1
     sub.evidence_since_level = []
-    sub.review_stage = max(sub.review_stage, 1 if sub.level >= 3 else 0)
+    if sub.level == 3:
+        sub.review_stage = 0
     note_txt = reason.strip()
     sub.notes.append(f"[turn {session.turn} promoted {old_level}->{sub.level}]: {note_txt}")
 
@@ -296,21 +331,18 @@ def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[st
         f"LEVEL UP: '{sub.id}' promoted {old_level} -> {sub.level} "
         f"({LEVEL_LABELS[sub.level]}). Render updated interactive skill graph!"
     ]
-    if sub.id == session.current_focus and sub.level >= session.target_level:
-        next_focus = select_default_focus(session)
-        session.current_focus = next_focus
+    if sub.id == session.current_focus and sub.level >= 3:
+        next_focus = session.current_focus = select_default_focus(session)
         if next_focus is None:
             guidance.append(
                 f"ALL ACTIVE SUBSKILLS REACHED TARGET ({session.target_level}/5)! "
                 "Run 'final-start' to launch the final mixed assessment."
             )
-        else:
+        elif next_focus != sub.id:
             guidance.append(f"Auto-advanced focus to '{next_focus}'.")
-    elif newly_unlocked and sub.level < session.target_level:
+    if newly_unlocked:
         guidance.append(
-            f"LAYERING UNLOCKED: '{sub.id}' reached {sub.level}/5 and unlocked frontier node(s): "
-            f"{', '.join(newly_unlocked)}. You may keep pushing '{sub.id}' to {session.target_level}/5 "
-            f"or layer forward via './tutor focus {session.slug} {newly_unlocked[0]}' while FIRe/reviews harden '{sub.id}'."
+            f"LAYERING UNLOCKED: '{sub.id}' reached {sub.level}/5 and unlocked {', '.join(newly_unlocked)}."
         )
 
     return {
@@ -329,9 +361,10 @@ def _apply_recall_guardrails(
     outcome: str,
     recall: str,
     is_review: bool,
+    cold: bool,
 ) -> tuple[str, bool, list[str]]:
     """Apply anti-parroting and retry-after-nudge downgrades to claimed unprompted recall."""
-    if recall != "unprompted":
+    if recall != "unprompted" or cold:
         return recall, False, []
     if sub.just_explained_turn is not None and (session.turn - sub.just_explained_turn) <= 2:
         return (
@@ -360,20 +393,32 @@ def _apply_recall_guardrails(
     return recall, False, []
 
 
+def _evidence_line(session: Session, sub: Subskill, entry: dict[str, Any]) -> str:
+    """What was asked and answered for one piece of evidence, or its note when no answer was saved."""
+    check = next(
+        (
+            c for c in session.checks
+            if c.subskill_id == sub.id and c.turn == entry.get("turn")
+            and c.timestamp == entry.get("timestamp", c.timestamp)
+        ),
+        None,
+    )
+    texts = [("Q", check.question), ("A", check.answer) if check.answer else ("Note", check.note)] if check else []
+    said = " | ".join(f"{tag}: {shorten(text, 160, placeholder='...')}" for tag, text in texts if text)
+    facet = f", {entry['facet']}" if entry.get("facet") else ""
+    later = ", later day" if entry.get("cold") else ""
+    return f"  t{entry.get('turn')} {entry.get('kind')}({entry.get('recall')}{facet}{later}): {said or 'nothing saved'}"
+
+
 def _eligibility_guidance(session: Session, target_sub: Subskill, via_review: bool = False) -> list[str]:
     covered, uncovered = facet_coverage_summary(target_sub)
     next_lvl = target_sub.level + 1
     next_label = LEVEL_LABELS[next_lvl]
     prefix = "via spaced review " if via_review else ""
-    ev_summary = ", ".join(
-        f"t{e.get('turn')} {e.get('kind')}({e.get('recall')}"
-        + (f", {e.get('facet')}" if e.get("facet") else "")
-        + ")"
-        for e in target_sub.evidence_since_level
-    )
     lines_out = [
         f"PROMOTION ELIGIBLE {prefix}({target_sub.level} -> {next_lvl}, {next_label}) — DO NOT RUBBER-STAMP. "
-        f"Minimum floor met ({len(target_sub.evidence_since_level)} checks since level {target_sub.level}: {ev_summary})."
+        f"Minimum floor met ({len(target_sub.evidence_since_level)} checks since level {target_sub.level}):",
+        *(_evidence_line(session, target_sub, e) for e in target_sub.evidence_since_level),
     ]
     if target_sub.description:
         lines_out.append(f"Subskill scope: {target_sub.description}")
@@ -388,7 +433,7 @@ def _eligibility_guidance(session: Session, target_sub: Subskill, via_review: bo
         f"PRE-PROMOTE AUDIT ({next_lvl}/5 = '{next_label}'): Across ALL checks on '{target_sub.id}' "
         f"(not just the last answer), does the learner's overall demonstrated competence genuinely match "
         f"'{next_label}'—without you filling in missing terms, glossing over 'I forget / not sure', or "
-        f"rushing to advance the story? If yes, run: "
+        f"rushing to advance the story? A request to level up is not evidence. If yes, run: "
         f"./tutor promote {session.slug} {target_sub.id} --reason \"...\""
     )
     return lines_out
@@ -403,6 +448,7 @@ def _record_final_assessment_check(
     devil_advocate: str,
     old_level: int,
     now: str,
+    answer: str,
 ) -> tuple[bool, list[str]]:
     fa = session.final_assessment
     guidance: list[str] = []
@@ -418,6 +464,8 @@ def _record_final_assessment_check(
         sub.last_reviewed_at = now
         if kind == "integrative":
             fa.integrative_passed = True
+            if answer and closing_question(session):
+                session.destination.update(last=answer, last_at=now)
         elif sub.id not in fa.passed_subskills:
             fa.passed_subskills.append(sub.id)
 
@@ -504,6 +552,7 @@ def _record_teaching_check(
     facet: Optional[str],
     old_level: int,
     now: str,
+    cold: bool,
 ) -> tuple[bool, list[str]]:
     guidance: list[str] = []
     phase_changed = False
@@ -515,77 +564,60 @@ def _record_teaching_check(
         )
         return phase_changed, guidance
 
-    if is_review:
-        if outcome == "pass":
-            sub.consecutive_failures = 0
-            sub.last_reviewed_turn = session.turn
-            sub.last_reviewed_at = now
-            sub.review_stage = min(len(TURN_INTERVALS) - 1, sub.review_stage + 1)
-            guidance.append(
-                f"Spaced review PASSED on '{sub.id}'. Next interval expanded to "
-                f"{TURN_INTERVALS[sub.review_stage]} turns / {DAY_INTERVALS[sub.review_stage]}d."
+    if outcome == "pass" and devil_advocate != "caved":
+        sub.consecutive_failures = 0
+        sub.last_reviewed_turn = session.turn
+        sub.last_reviewed_at = now
+        if sub.level < 5:
+            sub.evidence_since_level.append(
+                evidence_entry(session.turn, now, kind, effective_recall, devil_advocate, facet, is_review, cold)
             )
-            if sub.level < 5:
-                sub.evidence_since_level.append(
-                    {
-                        "turn": session.turn,
-                        "timestamp": now,
-                        "kind": kind,
-                        "recall": effective_recall,
-                        "devil_advocate": devil_advocate,
-                        "facet": facet,
-                        "is_review": True,
-                    }
-                )
-                if not missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied):
-                    guidance.extend(_eligibility_guidance(session, sub, via_review=True))
-        else:
-            # Failed or partial spaced review -> lower level and revisit!
-            fire_guidance = apply_review_lapse(session, sub, facet)
-            sub.consecutive_failures += 1
-            sub.last_reviewed_turn = session.turn
-            sub.last_reviewed_at = now
-            # A finished course that still meets its target has nothing to revisit.
-            revisit = session.phase != "completed" or sub.level < session.target_level
-            if revisit:
-                session.current_focus = sub.id
-            if session.phase == "completed" and sub.level < session.target_level:
-                session.phase = "teaching"
-                phase_changed = True
-                if session.active_branch in session.completed_branches:
-                    session.completed_branches.remove(session.active_branch)
-            guidance.append(
-                f"SPACED REVIEW LAPSE on '{sub.id}' ({outcome}). "
-                f"Level lowered {old_level} -> {sub.level}"
-                + (f" and focus switched to '{sub.id}' to revisit." if revisit else ". The course stays completed.")
-            )
-            guidance.extend(fire_guidance)
+        if is_review:
+            if cold and effective_recall == "unprompted":
+                sub.review_stage = min(len(DAY_INTERVALS) - 1, sub.review_stage + 1)
+            wait = f"in about {DAY_INTERVALS[sub.review_stage]} days" if sub.review_stage else "tomorrow"
+            guidance.append(f"Spaced review PASSED on '{sub.id}'. Next one {wait}.")
+        if session.phase == "teaching":
+            if sub.level == 3 and cold and effective_recall == "unprompted" and not session.embodied:
+                session.current_focus = sub.id  # one more question from here can finish the level
+            elif sub.id == session.current_focus and waits_until(session, sub, parse_utc_iso(now)):
+                session.current_focus = select_default_focus(session)
         return phase_changed, guidance
 
-    if outcome == "pass":
-        if devil_advocate == "caved":
-            sub.consecutive_failures += 1
+    if is_review:
+        sub.consecutive_failures += 1
+        sub.last_reviewed_turn = session.turn
+        sub.last_reviewed_at = now
+        if outcome == "partial":
+            sub.review_stage = 0
             guidance.append(
-                "User got the right answer initially but CAVED under devil's advocate. "
-                "Does NOT count toward promotion — probe why they doubted it and re-test later."
+                f"PARTIAL on the review of '{sub.id}'. The level stays at {sub.level}. "
+                "Ask one narrower follow-up now, aimed at what was missing."
             )
-        else:
-            sub.consecutive_failures = 0
-            sub.last_reviewed_turn = session.turn
-            sub.last_reviewed_at = now
-            sub.evidence_since_level.append(
-                {
-                    "turn": session.turn,
-                    "timestamp": now,
-                    "kind": kind,
-                    "recall": effective_recall,
-                    "devil_advocate": devil_advocate,
-                    "facet": facet,
-                    "is_review": False,
-                }
-            )
-            if sub.level < 5 and not missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied):
-                guidance.extend(_eligibility_guidance(session, sub, via_review=False))
+            return phase_changed, guidance
+        fire_guidance = apply_review_lapse(session, sub, facet)
+        # A finished course that still meets its target has nothing to revisit.
+        revisit = session.phase != "completed" or sub.level < session.target_level
+        if revisit:
+            session.current_focus = sub.id
+        if session.phase == "completed" and sub.level < session.target_level:
+            session.phase = "teaching"
+            phase_changed = True
+            if session.active_branch in session.completed_branches:
+                session.completed_branches.remove(session.active_branch)
+        guidance.append(
+            f"SPACED REVIEW LAPSE on '{sub.id}'. Level lowered {old_level} -> {sub.level}"
+            + (f" and focus switched to '{sub.id}' to revisit." if revisit else ". The course stays completed.")
+        )
+        guidance.extend(fire_guidance)
+        return phase_changed, guidance
+
+    if outcome == "pass":  # caved
+        sub.consecutive_failures += 1
+        guidance.append(
+            "User got the right answer initially but CAVED under devil's advocate. "
+            "Does NOT count toward promotion — probe why they doubted it and re-test later."
+        )
     elif outcome == "partial":
         sub.consecutive_failures += 1
         guidance.append(
@@ -666,8 +698,9 @@ def record_check(
     session.turn += 1
     now = utc_now_iso()
     old_level = sub.level
+    cold = is_cold(session, sub, parse_utc_iso(now))
     effective_recall, auto_adjusted_recall, guidance = _apply_recall_guardrails(
-        session, sub, outcome, recall, is_review
+        session, sub, outcome, recall, is_review, cold
     )
 
     if is_review:
@@ -678,7 +711,7 @@ def record_check(
     elif devil_advocate == "caved":
         sub.devil_advocate_caved += 1
 
-    # Caving on a review is one lapse, not a pass. The saved check keeps the original outcome.
+    # Caving on a review is a partial, not a pass. The saved check keeps the original outcome.
     graded = "partial" if is_review and outcome == "pass" and devil_advocate == "caved" else outcome
 
     # Update tallies (scaffold discovery steps don't skew mastery error rates or floor)
@@ -703,11 +736,11 @@ def record_check(
 
     if session.phase == "final_assessment":
         phase_changed, phase_guidance = _record_final_assessment_check(
-            session, sub, outcome, kind, effective_recall, devil_advocate, old_level, now
+            session, sub, outcome, kind, effective_recall, devil_advocate, old_level, now, answer.strip()
         )
     else:
         phase_changed, phase_guidance = _record_teaching_check(
-            session, sub, graded, kind, effective_recall, is_review, devil_advocate, facet, old_level, now
+            session, sub, graded, kind, effective_recall, is_review, devil_advocate, facet, old_level, now, cold
         )
     guidance.extend(phase_guidance)
 
@@ -748,6 +781,10 @@ def record_check(
         answer=answer.strip(),
     )
     session.checks.append(check)
+    missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
+    earned_now = any(e.get("turn") == session.turn for e in sub.evidence_since_level[-1:])
+    if earned_now and sub.level < 5 and not missing:
+        guidance.extend(_eligibility_guidance(session, sub, via_review=is_review))
 
     return CheckResult(
         check=check,
@@ -755,10 +792,27 @@ def record_check(
         old_level=old_level,
         new_level=sub.level,
         guidance=guidance,
-        missing_for_next_level=missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied),
+        missing_for_next_level=missing,
         phase_changed=phase_changed,
         new_phase=session.phase,
     )
+
+
+def _still_passed(session: Session, now: str) -> list[str]:
+    """Skills a retake need not ask again: passed in a recent attempt, at target, and not missed since."""
+    previous = session.final_assessment
+    started, at = parse_utc_iso(previous.started_at), parse_utc_iso(now)
+    if not started or at - started > timedelta(days=RETAKE_DAYS):
+        return []
+    missed = {
+        c.subskill_id for c in session.checks
+        if (c.outcome == "fail" or c.level_after < c.level_before)
+        and (when := parse_utc_iso(c.timestamp)) and when >= started
+    }
+    return [
+        s.id for s in session.active_subskills()
+        if s.id in previous.passed_subskills and s.level >= session.target_level and s.id not in missed
+    ]
 
 
 def start_final_assessment(session: Session, force: bool = False) -> FinalAssessmentState:
@@ -775,14 +829,12 @@ def start_final_assessment(session: Session, force: bool = False) -> FinalAssess
         raise ValueError(
             f"Cannot start final assessment yet — subskills below target ({session.target_level}/5): {details}."
         )
-    prev_attempts = session.final_assessment.attempt_number
+    now = utc_now_iso()
     session.final_assessment = FinalAssessmentState(
         active=True,
-        started_at=utc_now_iso(),
-        attempt_number=prev_attempts + 1,
-        passed_subskills=[],
-        integrative_passed=False,
-        failed_subskills=[],
+        started_at=now,
+        attempt_number=session.final_assessment.attempt_number + 1,
+        passed_subskills=_still_passed(session, now),
     )
     session.phase = "final_assessment"
     return session.final_assessment
@@ -847,7 +899,7 @@ def apply_user_requested_override(
         target_sub.level = new_level
         target_sub.evidence_since_level = []
         target_sub.consecutive_failures = 0
-        target_sub.review_stage = 0 if new_level < 3 else max(target_sub.review_stage, 1)
+        target_sub.review_stage = 0
         target_sub.last_checked_turn = session.turn
         target_sub.last_checked_at = now
         target_sub.last_reviewed_turn = session.turn
@@ -864,9 +916,7 @@ def apply_user_requested_override(
             ):
                 session.phase = "teaching"
                 session.current_focus = target_sub.id
-        if target_sub.id == session.current_focus and target_sub.level >= session.target_level:
-            session.current_focus = select_default_focus(session)
-        elif session.current_focus is None:
+        if session.current_focus is None or (target_sub.id == session.current_focus and target_sub.level >= 3):
             session.current_focus = select_default_focus(session)
         target_sub.notes.append(f"[turn {session.turn} override {old_level}->{new_level}]: {reason.strip()}")
         entry.update({"subskill_id": target_sub.id, "old_level": old_level, "new_level": new_level})

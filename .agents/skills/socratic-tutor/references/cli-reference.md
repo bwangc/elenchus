@@ -12,7 +12,9 @@ saved to `state/<slug>.json`.
 ./tutor init <slug> --topic "Title" --mode exact|open --target 4 [--embodied] \
   [--external-prereq "..."] \
   --subskill "s1:Full Subskill Name|Punchy Name" --subskill "s2:Short Name" \
+  --goal "s1:Observable task" --destination "Question the course ends on" \
   [--prereq "s2:s1"] [--encompass "s2:s1:0.75"] [--facet "s1:fid:Description"] [--link <artifact_path>]
+./tutor destination <slug> [--set "question"] [--answer "their words"]   # Show, set, or answer it (first answer is kept, later ones update "now")
 ./tutor mode <slug> exact|open                        # Switch evaluation mode anytime
 ./tutor embodied <slug> on|off                        # Toggle real-world field-rep gating (L3+ exercise, L4+ multi-day)
 ./tutor init <slug> --topic "Broad Topic" --mode exact|open \
@@ -23,13 +25,13 @@ saved to `state/<slug>.json`.
 ## Diagnostic Phase
 
 ```bash
-./tutor diagnostic-q <slug> <subskill> --outcome pass|partial|fail --band easy|medium|hard|edge-case [--add-mc "..."] --summary "..."
-./tutor place <slug> s1=2 s2=0 s3=3 [--focus s2] [--link <artifact_path>]
+./tutor diagnostic-q <slug> <subskill> --outcome pass|partial|fail --band easy|medium|hard|edge-case --question "..." --answer "their words" --note "..." [--add-mc "..."]
+./tutor place <slug> s1=2 s2=0 s3=3 [--focus s2] [--link <artifact_path>]   # 3 is the highest placement
 ```
 
 ## Teaching Loop
 
-Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `branch`) and `map --verbose` automatically print the next recommended `ACTION:` block, so you rarely need a separate `./tutor next` call.
+Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain`, `focus`, `branch`, `final-start`) and `map --verbose` automatically print the next recommended `ACTION:` block, so you rarely need a separate `./tutor next` call.
 
 ```bash
 ./tutor next <slug> [--json]                          # Mentor-only next-move advisor (stealth reviews, missing evidence)
@@ -39,12 +41,11 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
   --recall unprompted|prompted|post_explanation|scaffold \
   [--review] \
   [--devil-advocate not_tested|held|caved] \
-  [--confidence 0.85] \
   [--flaw factual_error|handwavy_mechanism|missed_counterevidence|miscalibrated|no_crux] \
   [--facet <facet_id>] \
   [--add-mc "misconception description"] \
   [--resolve-mc mc-001] \
-  --note "what they actually showed"
+  --question "what you asked" --answer "their words" --note "what it shows"   # --summary works as --note
 ./tutor promote <slug> <subskill> --reason "..."      # Deliberate promotion once floor met AND breadth genuinely earned
 ./tutor facet add <slug> <subskill> <id> "Description" # Add a competency facet (internal breadth checklist)
 ./tutor facet list <slug> <subskill>                  # Inspect covered vs uncovered facets
@@ -52,7 +53,8 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
 ./tutor focus <slug> <subskill>                       # Override current focus (reopens a completed course if the skill is below target)
 ./tutor branch <slug> <branch_id>                     # Switch branch in a 2-level topic tree
 ./tutor branch <slug> --flatten                       # Merge every branch into one course, keeping levels and history
-./tutor subskill add <slug> <id> "Full Name" [--short-name "Punchy"] [--level 0-5] [--position start|end] [--prereq <id>]
+./tutor subskill add <slug> <id> "Full Name" [--short-name "Punchy"] [--level 0-3] [--position start|end] [--prereq <id>]
+./tutor subskill goal <slug> <id> "Observable task"   # Set or replace a goal
 ./tutor subskill remove <slug> <id>                   # Remove a subskill mid-session
 ./tutor prereq add|remove <slug> <subskill> <prereq>  # Wire/remove DAG prerequisite edges (cycle-checked)
 ./tutor encompass set|remove <slug> <subskill> <target> [0.0-1.0] # Override FIRe implicit credit weight
@@ -102,7 +104,7 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
 ./tutor graph <slug> --unlink                         # Detach linked HTML artifact path
 ./tutor final-start <slug> [--force]                  # Unlock final mixed assessment (requires all active >= target unless --force)
 ./tutor recover <slug> [--replace]                    # Restore a missing/damaged session from backup (or roll back one save with --replace)
-./tutor summary <slug>                                # Final map + weakest/most-fragile areas + calibration
+./tutor summary <slug>                                # Final map, weakest areas, what has held from memory, first and latest destination answers
 ./tutor history <slug> [--limit 20]                   # Recent check log
 ```
 
@@ -123,7 +125,10 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
 - **Level 3→4 (independent)**: `>= 2` independent passing checks with `>= 2` `recall=unprompted`
   first-try passes + at least `1` applied kind (`predict`, `explain`, `apply`, `flaw_find`,
   `connect`, `debug`, `exercise`, `edge_case`, `adversarial`, `teach_back`, `integrative`,
-  `steelman`, `crux`, `source_critique`, `synthesis`).
+  `steelman`, `crux`, `source_critique`, `synthesis`). At least `1` of the unprompted passes must be on a
+  later day (a new local date, `>= 6h` on) than the skill was last checked or explained. Mixed review passes count.
+- **Focus moves on at 3**: promoting the focus skill to 3 moves the lesson to the next unlocked skill. When every
+  skill left only needs a later day, the action is `DONE_FOR_TODAY`.
 - **Level 4→5 (mastery)**: Same `>= 2` unprompted first-try floor + at least `1`
   `edge_case`/`adversarial` (or `devil_advocate=held`) pass AND at least `1` `teach_back` pass
   (in `open` mode: `steelman`/`adversarial`/`source_critique` + `teach_back`/`crux`/`synthesis`).
@@ -132,7 +137,11 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
   `./tutor explain` auto-downgrade to `post_explanation`; passes immediately following a
   `partial`/`fail` nudge (within 6 hours) auto-downgrade to `prompted`; `recall=scaffold` stepping stones never
   count toward the `2+` floor, tallies, or failure streaks.
-- **Spaced review lapse**: Any `fail` or `partial` on `--review` drops the subskill by 1
-  level, clears current evidence, resets the review interval, propagates upward FIRe penalty,
-  and switches focus back to it (a completed course still at target stays completed). `./tutor review`
-  has its own rules, listed under Mixed Review.
+- **Spaced reviews go by days** (next day, then 3, 7, 14, 30, scaled by accuracy). Only a pass on a later day widens
+  the interval. Lessons offer one review per sitting, then at most one every 10 turns.
+- **Spaced review lapse**: A `fail` on `--review` drops the subskill by 1 level, clears current evidence, resets the
+  review interval, propagates upward FIRe penalty, and switches focus back to it (a completed course still at target
+  stays completed). A `partial` keeps the level and resets the interval. `./tutor review` has its own rules, listed
+  under Mixed Review.
+- **Final retakes**: skills passed in an attempt started within the last 30 days, still at target and not missed
+  since, are not asked again. The integrative problem always is.
