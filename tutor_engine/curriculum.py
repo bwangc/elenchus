@@ -34,22 +34,23 @@ def unmet_prereqs(session: Session, subskill: Subskill, min_level: int = 3) -> l
 def select_default_focus(session: Session, now: Optional[datetime] = None) -> Optional[str]:
     """What to teach next: unlocked skills below 3, then ones to answer cold today, then the rest.
 
-    Ties go to the lowest level, then the skill most others depend on.
+    Ties go to the skill that stops waiting soonest, then the lowest level, then the one most others depend on.
     """
     active = session.active_subskills()
     now = now or parse_utc_iso(utc_now_iso())
     graph = SkillGraph(session)
     active_ids = {s.id for s in active}
 
-    def _key(sub: Subskill) -> tuple[int, int, int]:
+    def _key(sub: Subskill) -> tuple[int, datetime, int, int]:
         unmet = graph.unmet_prereqs(sub)
-        if any(p.id in active_ids for p in unmet) or waits_until(session, sub, now):
+        waits = waits_until(session, sub, now)
+        if any(p.id in active_ids for p in unmet) or waits:
             tier = 3
         elif sub.level < 3:
             tier = 2 if unmet else 0  # unmet here means a prerequisite in another branch
         else:
             tier = 1 if is_cold(session, sub, now) else 2
-        return tier, sub.level, -len(graph.descendants(sub.id))
+        return tier, waits or now, sub.level, -len(graph.descendants(sub.id))
 
     candidates = [s for s in active if s.level < session.target_level]
     return min(candidates, key=_key).id if candidates else None
@@ -60,7 +61,7 @@ def set_destination(session: Session, question: str) -> None:
     if not question.strip():
         raise ValueError("Pass the question the course ends on.")
     if question.strip() != session.destination.get("question"):
-        if session.destination.get("first"):
+        if session.destination.get("first") or session.destination.get("last"):
             raise ValueError("The learner has already answered the destination question, so it cannot change.")
         session.destination = {"question": question.strip()}
 

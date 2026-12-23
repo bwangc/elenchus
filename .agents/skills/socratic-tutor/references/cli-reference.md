@@ -65,9 +65,9 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 
 ```bash
 ./tutor review                                        # Current question, repair, or checkpoint (read-only, safe to rerun)
-./tutor review log <slug> <subskill> --outcome pass|partial|fail --question "..." [--gap "..."] \
+./tutor review log <slug> <subskill> --outcome pass|partial|fail --question "..." --answer "their words" [--gap "..."] \
   [--kind apply] [--facet <id>] [--flaw ...] [--add-mc "..."] [--resolve-mc mc-001]   # First unaided answer (--gap required unless pass)
-./tutor review fix <slug> <subskill> --outcome pass|fail --question "..." [--gap "..."]  # Close the one repair or follow-up
+./tutor review fix <slug> <subskill> --outcome pass|fail --question "..." [--answer "..."] [--gap "..."]  # Close the one repair or follow-up
 ./tutor review recap                                  # What held, what got fixed, what is still shaky
 ./tutor review skip <slug|slug/subskill>... [--undo]  # Leave out for 12 hours
 ./tutor review off|on <slug>...                       # Lasting switch per course (lessons still work)

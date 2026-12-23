@@ -1094,6 +1094,43 @@ class TestLaterDays(unittest.TestCase):
                     record_check(s, "s1", "partial", is_review=True)
                 self.assertEqual(owed(s), ("TEACH_FOCUS", "s2"))
 
+    def test_an_explanation_from_an_earlier_day_does_not_mark_todays_second_answer(self) -> None:
+        for wait, recalls in ((0, ["post_explanation"] * 2), (1, ["unprompted"] * 2)):
+            with self.subTest(wait=wait):
+                s = placed(focus="s1", at=day(0), s1=3, s2=1, s3=1)
+                with clock(day(1)):
+                    record_explanation(s, "s1", "the missing piece")
+                with clock(day(1 + wait, 13)):
+                    self.assertEqual([record_check(s, "s1", "pass").check.recall for _ in range(2)], recalls)
+
+    def test_focus_goes_to_the_skill_that_can_be_answered_soonest(self) -> None:
+        s = placed(focus="s1", at=day(0, 15), s1=3, s2=3, s3=4)
+        with clock(day(0, 23)):
+            record_check(s, "s1", "pass")
+        plan = next_action(s, now=day(1, 1))
+        self.assertEqual((plan["action"], plan["subskill_id"]), ("TEACH_FOCUS", "s2"))
+
+    def test_checking_a_skill_in_another_branch_keeps_the_place(self) -> None:
+        s = placed(focus="s2", at=day(0), s1=3, s2=2, s3=0)
+        s.branches, s.active_branch = {"a": "A", "b": "B"}, "b"
+        for sub, branch in zip(s.subskills, "abb"):
+            sub.branch = branch
+        with clock(day(1)):
+            self.assertEqual(record_check(s, "s1", "pass").check.recall, "unprompted")
+        self.assertEqual(s.current_focus, "s2")
+
+    def test_the_printed_command_can_earn_the_next_level(self) -> None:
+        cases = [
+            ("exact", 4, "--kind edge_case|adversarial|teach_back --recall unprompted|prompted "),
+            ("open", 4, "--kind steelman|adversarial|source_critique|teach_back|crux|synthesis "),
+            ("exact", 0, "--kind explain --recall unprompted|prompted|scaffold "),
+        ]
+        for mode, level, expected in cases:
+            with self.subTest(mode=mode, level=level):
+                s = placed(5, focus="s1", s1=level, s2=5, s3=5)
+                s.mode = mode
+                self.assertIn(expected, next_action(s)["log_with"])
+
     def test_placement_caps_at_3_and_still_rejects_nonsense(self) -> None:
         s = make_session()
         for bad in (-1, 6):
@@ -1153,6 +1190,8 @@ class TestFinals(unittest.TestCase):
         s.destination = {"question": "Why do ships float?", "last": "said in the final"}
         self.assertEqual(next_action(s)["action"], "TEACH_FOCUS")
         self.assertEqual(answer_destination(s, "said later"), "last")
+        with self.assertRaises(ValueError):
+            set_destination(s, "A different question?")
 
     def test_destination_question_opens_and_closes_the_course(self) -> None:
         s = make_session()

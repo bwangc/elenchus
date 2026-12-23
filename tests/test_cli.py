@@ -1196,6 +1196,8 @@ class TestTutorCLI(unittest.TestCase):
         data = self.saved()
         data["checks"][0]["timestamp"] = "2026-01-01T12:00:00+00:00"
         data["checks"][1]["timestamp"] = "2026-01-04T12:00:00+00:00"
+        for check in data["checks"]:  # as saved before each check kept its own gap
+            del check["rested_days"]
         (self.state_dir / "course.json").write_text(json.dumps(data), encoding="utf-8")
         for args in (("list",), ("summary", "course")):
             self.assertIn("Held from memory: 1 of 1 after 1-6 days.", self.run_cli(*args)[1])
