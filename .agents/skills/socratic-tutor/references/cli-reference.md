@@ -49,7 +49,7 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
 ./tutor facet add <slug> <subskill> <id> "Description" # Add a competency facet (internal breadth checklist)
 ./tutor facet list <slug> <subskill>                  # Inspect covered vs uncovered facets
 ./tutor explain <slug> <subskill> --reason after_failures|user_override|new_material --note "..."
-./tutor focus <slug> <subskill>                       # Override current focus
+./tutor focus <slug> <subskill>                       # Override current focus (reopens a completed course if the skill is below target)
 ./tutor branch <slug> <branch_id>                     # Switch branch in a 2-level topic tree
 ./tutor branch <slug> --flatten                       # Merge every branch into one course, keeping levels and history
 ./tutor subskill add <slug> <id> "Full Name" [--short-name "Punchy"] [--level 0-5] [--position start|end] [--prereq <id>]
@@ -130,7 +130,7 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
 - **Embodied mode (`--embodied` / `./tutor embodied <slug> on`)**: For behavioral, physical, or performance skills where verbal chat alone cannot prove independent mastery. Leaves L0→L2 unchanged, requires `>= 1` `--kind exercise` real-world field rep for L2→L3, `>= 2` unprompted `--kind exercise` reps spanning `>= 2` distinct local calendar days (`>= 6h` apart) for L3→L4, and `>= 1` unprompted high-load/transfer `--kind exercise` rep in addition to standard L5 bars for L4→L5.
 - **Anti-parroting, retry-after-nudge & scaffold guards**: Checks within 2 turns of
   `./tutor explain` auto-downgrade to `post_explanation`; passes immediately following a
-  `partial`/`fail` nudge auto-downgrade to `prompted`; `recall=scaffold` stepping stones never
+  `partial`/`fail` nudge (within 6 hours) auto-downgrade to `prompted`; `recall=scaffold` stepping stones never
   count toward the `2+` floor, tallies, or failure streaks.
 - **Spaced review lapse**: Any `fail` or `partial` on `--review` drops the subskill by 1
   level, clears current evidence, resets the review interval, propagates upward FIRe penalty,

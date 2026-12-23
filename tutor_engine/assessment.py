@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from .curriculum import active_skill, facet_coverage_summary, select_default_focus
@@ -338,8 +339,10 @@ def _apply_recall_guardrails(
                 "Test again after intervening turns for unprompted recall."
             ],
         )
-    # A miss ends a final assessment, so an answer inside one is never a retry.
-    retry = not is_review and session.phase != "final_assessment"
+    # A miss ends a final assessment, so an answer inside one is never a retry. Nor is one given hours later.
+    last = parse_utc_iso(sub.last_checked_at)
+    fresh = last is not None and datetime.now(timezone.utc) - last >= timedelta(hours=6)
+    retry = not is_review and not fresh and session.phase != "final_assessment"
     if outcome == "pass" and retry and sub.consecutive_failures > 0:
         return (
             "prompted",

@@ -62,9 +62,9 @@ def select_default_focus(session: Session) -> Optional[str]:
 
 
 def set_focus(session: Session, subskill_id: str) -> Subskill:
-    """Set focus to a subskill in the active branch, reopening a finished scope it has slipped below."""
+    """Set focus to a subskill in the active branch, reopening a finished scope if it is below target."""
     sub = active_skill(session, subskill_id)
-    if session.phase == "completed" and sub.lapses and sub.level < session.target_level:
+    if session.phase == "completed" and sub.level < session.target_level:
         session.phase = "teaching"
         if session.active_branch in session.completed_branches:
             session.completed_branches.remove(session.active_branch)

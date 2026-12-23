@@ -17,6 +17,7 @@ from tutor_engine import review
 from tutor_engine.cli import main as cli_main
 from tutor_engine.models import CheckRecord, FinalAssessmentState, Session, Subskill, Thesis
 from tutor_engine.rules import (
+    apply_user_requested_override,
     calibration_stats,
     due_reviews,
     next_action,
@@ -219,6 +220,11 @@ class TestGrading(unittest.TestCase):
             review.log_repair(session, "x", "pass", "And now?", now=NOW)
             self.assertEqual(record_check(session, "x", "pass").check.recall, "prompted")
 
+    def test_practice_days_after_a_miss_is_not_a_retry(self) -> None:
+        for hours, recall in ((1, "prompted"), (24, "unprompted")):
+            session = course("a", skill("x", consecutive_failures=1, last_checked_at=ago(hours=hours)))
+            self.assertEqual(record_check(session, "x", "pass").check.recall, recall)
+
     def test_a_follow_up_lapses_when_the_skill_moves_on(self) -> None:
         def assess(session: Session) -> None:
             session.phase = "final_assessment"
@@ -238,7 +244,13 @@ class TestGrading(unittest.TestCase):
         def lesson_pass(session: Session) -> None:
             record_check(session, "x", "pass", recall="prompted")
 
-        for change in (assess, park, fail_final, replace, lesson_pass):
+        def override(session: Session) -> None:
+            apply_user_requested_override(session, "level", True, "knows it", subskill_id="x", new_level=4)
+
+        def pass_course(session: Session) -> None:
+            apply_user_requested_override(session, "pass_final", True, "done")
+
+        for change in (assess, park, fail_final, replace, lesson_pass, override, pass_course):
             with self.subTest(change.__name__):
                 session = course("a", skill("x", level=4))
                 log([session], "a", "x", "partial")
@@ -290,6 +302,13 @@ class TestGrading(unittest.TestCase):
             for month, day in ((11, 1), (3, 8)):
                 start = datetime(2026, month, day, 0, 5).astimezone()
                 self.assertEqual(review._next_day(start), datetime(2026, month, day + 1).astimezone())
+
+    def test_focusing_a_new_skill_reopens_its_finished_branch(self) -> None:
+        session = course("a", skill("new", level=0, total_passes=0, branch="m"), phase="completed",
+                         active_branch="m", branches={"m": "M"}, completed_branches=["m"])
+        self.assertNotIn("slipped", next_action(session)["recommendation"])
+        set_focus(session, "new")
+        self.assertEqual((session.phase, session.completed_branches), ("teaching", []))
 
     def test_focusing_a_slipped_skill_reopens_a_finished_course(self) -> None:
         session = course("a", skill("x", level=4, branch="m"), phase="completed", active_branch="m",

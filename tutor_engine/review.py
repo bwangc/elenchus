@@ -96,16 +96,21 @@ def _in_assessment(session: Session, sub: Subskill) -> bool:
 
 
 def _overtaken(session: Session, sub: Subskill, cold: CheckRecord) -> bool:
-    """A later lesson check, a final assessment or a replaced skill makes a follow-up moot."""
+    """A later lesson check, final assessment, override or replaced skill makes a follow-up moot."""
     later = session.checks[next(i for i, c in enumerate(session.checks) if c is cold) + 1 :]
     here = not sub.branch or sub.branch == session.active_branch
     final = session.final_assessment if here else session.branch_assessments.get(sub.branch)
-    started = parse_utc_iso(final.started_at) if final else None
-    asked = parse_utc_iso(cold.timestamp)
+    settled = [final.started_at if final else None] + [
+        o.get("timestamp")
+        for o in session.overrides
+        if o.get("action") == "pass_final"
+        or (o.get("action") in ("level", "skip_review") and o.get("subskill_id") == sub.id)
+    ]
+    asked = (parse_utc_iso(cold.timestamp) or EPOCH).replace(microsecond=0)
     return (
         _in_assessment(session, sub)
         or any(c.subskill_id == sub.id and not c.mixed for c in later)
-        or bool(started and asked and started >= asked.replace(microsecond=0))
+        or any((at := parse_utc_iso(raw)) and at >= asked for raw in settled)
         or not (sub.total_partials or sub.total_fails)
     )
 
