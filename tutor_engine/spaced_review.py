@@ -47,7 +47,7 @@ def rested_days(session: Session, sub: Subskill, now: datetime) -> float:
     """Days this skill was left alone before now, or 0 if it was checked or explained the same day."""
     touched = [parse_utc_iso(raw) for raw in (sub.last_checked_at, session.explained_at.get(sub.id))]
     last = max((at for at in touched if at), default=None)
-    return round((now - last).total_seconds() / 86400, 2) if last and is_cold(session, sub, now) else 0.0
+    return (now - last).total_seconds() / 86400 if last and is_cold(session, sub, now) else 0.0
 
 
 def has_cold_pass(sub: Subskill) -> bool:
@@ -66,9 +66,11 @@ def review_follow_up(session: Session, now: datetime) -> str:
     if last is None or not half_right(last, now):
         return ""
     sub = next((s for s in session.active_subskills() if s.id == last.subskill_id), None)
-    if sub is None or (sub.just_explained_turn or 0) > last.turn:
+    replaced = sub is not None and not (sub.total_partials or sub.total_fails)
+    if sub is None or replaced or (sub.just_explained_turn or 0) > last.turn:
         return ""
-    asked_again = any(c.subskill_id == sub.id and half_right(c, now) for c in session.checks[-2:-1])
+    asked_at = parse_utc_iso(last.timestamp)
+    asked_again = any(c.subskill_id == sub.id and half_right(c, asked_at) for c in session.checks[-2:-1])
     return "" if asked_again else sub.id
 
 

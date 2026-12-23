@@ -359,12 +359,10 @@ def retention(sessions: list[Session]) -> dict[str, tuple[int, int]]:
                 continue
             before = touched.get(check.subskill_id)
             touched[check.subskill_id] = at
-            if before is None or check.recall != "unprompted":
-                continue
             days = check.rested_days
-            if days is None:  # saved before this was recorded
-                days = (at - before).total_seconds() / 86400 if at >= next_day(before) else 0.0
-            if not days:
+            if days is None and before is not None and at >= next_day(before):  # saved before this was recorded
+                days = (at - before).total_seconds() / 86400
+            if not days or check.recall != "unprompted":
                 continue
             bucket = counts["30+ days" if days >= 30 else "7-29 days" if days >= 7 else "1-6 days"]
             bucket[0] += check.outcome == "pass" and check.devil_advocate != "caved"

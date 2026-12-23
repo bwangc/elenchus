@@ -992,6 +992,8 @@ class TestLaterDays(unittest.TestCase):
         s.branches, s.active_branch = {"a": "A", "b": "B"}, "a"
         for sub in s.subskills:
             sub.branch = "a"
+        self.assertNotIn("./tutor branch", next_action(s, now=day(0, 13))["recommendation"])  # b has no skills yet
+        s.subskills.append(Subskill(id="s4", name="Subskill D", branch="b"))
         self.assertIn("(b) with './tutor branch test-topic <branch>'", next_action(s, now=day(0, 13))["recommendation"])
         with clock(day(0, 14)):
             record_check(s, "s1", "pass", kind="connect")  # practice is still welcome
@@ -1094,6 +1096,19 @@ class TestLaterDays(unittest.TestCase):
                     record_check(s, "s1", "partial", is_review=True)
                 self.assertEqual(owed(s), ("TEACH_FOCUS", "s2"))
 
+        s = placed(focus="s2", at=day(0), s1=3, s2=1, s3=1)
+        for hour in (12, 13):
+            with clock(day(9, hour)):
+                record_check(s, "s1", "partial", is_review=True)
+        self.assertEqual(owed(s, 15), ("TEACH_FOCUS", "s2"))  # the first partial has aged out, the second has not
+
+        s = placed(focus="s2", at=day(0), s1=3, s2=1, s3=1)
+        with clock(day(9)):
+            record_check(s, "s1", "partial", is_review=True)
+        remove_subskill(s, "s1")
+        add_subskill(s, "s1", "A different skill", level=2)
+        self.assertEqual(owed(s), ("TEACH_FOCUS", "s2"))
+
     def test_an_explanation_from_an_earlier_day_does_not_mark_todays_second_answer(self) -> None:
         for wait, recalls in ((0, ["post_explanation"] * 2), (1, ["unprompted"] * 2)):
             with self.subTest(wait=wait):
@@ -1176,13 +1191,28 @@ class TestFinals(unittest.TestCase):
         for at, kept in ((25, ["s1", "s2"]), (50, [])):
             with self.subTest(at=at), clock(day(at)):
                 self.assertEqual(start_final_assessment(s, force=True).passed_subskills, kept)
+                record_check(s, "s1", "pass", recall="prompted")  # does not count, so it renews nothing
                 record_check(s, "s3", "fail")
+
+    def test_the_answer_that_ends_a_course_still_counts_in_a_retake(self) -> None:
+        s = placed(at=day(0), s1=4, s2=4, s3=4)
+        with clock(day(0)):
+            start_final_assessment(s)
+            record_check(s, "s1", "pass", kind="integrative")
+            for sid in ("s1", "s2", "s3"):
+                record_check(s, sid, "pass")
+            self.assertEqual(s.phase, "completed")
+            s.phase = "teaching"
+            self.assertEqual(start_final_assessment(s).passed_subskills, ["s1", "s2", "s3"])
 
     def test_an_older_course_asks_its_destination_question_once(self) -> None:
         s = placed(focus="s1", s1=1, s2=1, s3=1)
         set_destination(s, "Why do ships float?")
         plan = next_action(s)
         self.assertEqual((plan["action"], plan["phase"]), ("DESTINATION_QUESTION", "teaching"))
+        ready = placed(s1=4, s2=4, s3=4)
+        set_destination(ready, "Why do ships float?")
+        self.assertEqual(next_action(ready)["action"], "DESTINATION_QUESTION")
         self.assertNotIn("probes", plan["recommendation"])
         answer_destination(s, "Magic, maybe")
         self.assertEqual(next_action(s)["action"], "TEACH_FOCUS")
