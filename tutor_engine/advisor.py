@@ -423,6 +423,13 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
         other_branches = [
             bid for bid in session.branches if bid not in session.completed_branches and bid != session.active_branch
         ]
+        slipped = [s for s in session.active_subskills() if s.level < session.target_level]
+        slipped_note = (
+            f" Since then these slipped below target: {', '.join(f'{s.id} ({s.level}/5)' for s in slipped)}. "
+            f"If the learner wants to work on them, run './tutor focus {session.slug} {slipped[0].id}' to reopen."
+            if slipped
+            else ""
+        )
         return {
             "action": "COMPLETED",
             "phase": "completed",
@@ -435,6 +442,7 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
                     if other_branches
                     else "Run 'summary' for weakest areas and spaced-review plan."
                 )
+                + slipped_note
             ),
         }
 

@@ -73,7 +73,7 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
 ```
 
 - Nothing about a sitting is stored separately. The place is worked out from saved answers, and a three-hour gap starts a new sitting.
-- **Pass**: counts as a cold unprompted check and widens the interval. **Partial**: keeps the level if the follow-up passes. **Miss**, or a failed follow-up: drops one level and comes back in about a day. Skills at L3+ in `--embodied` courses keep their level.
+- **Pass**: counts as a cold unprompted check and widens the interval. **Partial**: keeps the level if the follow-up passes. **Miss**, or a failed follow-up: drops one level and comes back the next day or so. `--embodied` courses always keep their level.
 - Repairs never count toward promotion. The parked course's focus, branch, phase, and turn count do not change.
 
 ## Misconceptions & Theses

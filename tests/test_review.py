@@ -18,7 +18,10 @@ from tutor_engine.rules import (
     due_reviews,
     next_action,
     record_check,
+    record_explanation,
     set_encompass,
+    set_focus,
+    start_final_assessment,
 )
 from tutor_engine.storage import SessionStore
 
@@ -99,6 +102,7 @@ class TestPicking(unittest.TestCase):
             ("other branch", {"active_branch": "main", "branches": {"main": "M", "side": "S"}}, {"branch": "side"}, True),
             ("completed course", {"phase": "completed"}, {}, True),
             ("level 1 after a lapse", {}, {"level": 1, "lapses": 1}, True),
+            ("level 0 after lapses", {}, {"level": 0, "lapses": 2}, True),
             ("level 1", {}, {"level": 1}, False),
             ("never passed", {}, {"total_passes": 0}, False),
             ("checked 11h ago", {}, {"last_checked_at": ago(hours=11)}, False),
@@ -182,14 +186,76 @@ class TestGrading(unittest.TestCase):
         self.assertEqual(check.recall, "unprompted")
         self.assertEqual((sub.upward_penalty, sub.consecutive_failures), (0.0, 0))
 
-    def test_embodied_level_three_survives_a_miss(self) -> None:
-        for start, end, kept in ((3, 3, 1), (2, 1, 0)):
-            with self.subTest(level=start):
-                sub = skill("x", level=start, evidence_since_level=[{"kind": "exercise"}])
+    def test_embodied_levels_survive_a_miss(self) -> None:
+        for level in (4, 2):
+            with self.subTest(level=level):
+                sub = skill("x", level=level, evidence_since_level=[{"kind": "exercise"}])
                 session = course("a", sub, embodied=True, last_promotion={"id": "x"})
                 log([session], "a", "x", "fail")
-                self.assertEqual((sub.level, len(sub.evidence_since_level), sub.lapses), (end, kept, 1))
-                self.assertEqual(session.last_promotion is None, start != end)
+                self.assertEqual((sub.level, len(sub.evidence_since_level), sub.lapses), (level, 1, 1))
+                self.assertIsNotNone(session.last_promotion)
+
+    def test_a_repaired_miss_does_not_block_a_final_assessment(self) -> None:
+        for streak in (0, 2):  # a lesson streak must not block it either
+            sub = skill("x", level=4, consecutive_failures=streak)
+            session = course("a", sub, embodied=True)
+            log([session], "a", "x", "fail")
+            self.assertEqual(sub.consecutive_failures, streak)
+            review.log_repair(session, "x", "pass", "And now?", now=NOW + timedelta(minutes=1))
+            start_final_assessment(session)
+            record_check(session, "x", "pass")
+            self.assertEqual(session.final_assessment.passed_subskills, ["x"])
+
+    def test_a_follow_up_lapses_when_the_skill_moves_on(self) -> None:
+        def assess(session: Session) -> None:
+            session.phase = "final_assessment"
+
+        def park(session: Session) -> None:
+            session.subskills[0].branch = "side"
+            session.branch_assessments = {"side": FinalAssessmentState(active=True)}
+
+        def replace(session: Session) -> None:
+            session.subskills = [skill("x", level=4)]
+
+        def lesson_pass(session: Session) -> None:
+            record_check(session, "x", "pass", recall="prompted")
+
+        for change in (assess, park, replace, lesson_pass):
+            with self.subTest(change.__name__):
+                session = course("a", skill("x", level=4))
+                log([session], "a", "x", "partial")
+                change(session)
+                self.assertEqual(review.pending_repairs([session], NOW), [])
+                with self.assertRaisesRegex(ValueError, "No follow-up"):
+                    review.log_repair(session, "x", "fail", "And now?", "still off", now=NOW)
+                self.assertEqual(session.get_subskill("x").level, 4)
+
+    def test_a_skill_just_explained_is_not_reviewed_cold(self) -> None:
+        session = course("a", skill("x"))
+        record_explanation(session, "x")
+        self.assertEqual(review.eligible(session), [])
+        with self.assertRaisesRegex(ValueError, "explained recently"):
+            review.log_cold(session, "x", "pass", "Why?")
+
+    def test_a_miss_never_returns_the_same_day(self) -> None:
+        morning = NOW.astimezone().replace(hour=6, minute=0)
+        sub = skill("x", total_passes=1, total_fails=3)
+        session = course("a", sub)
+        review.log_cold(session, "x", "fail", "Why?", "gap", now=morning)
+        self.assertEqual(review.eligible(session, morning.replace(hour=23, minute=59)), [])
+        self.assertEqual(review.eligible(session, morning + timedelta(days=1)), [sub])
+
+    def test_focusing_a_slipped_skill_reopens_a_finished_course(self) -> None:
+        session = course("a", skill("x", level=4, branch="m"), phase="completed", active_branch="m",
+                         branches={"m": "M"}, completed_branches=["m"])
+        self.assertNotIn("slipped", next_action(session)["recommendation"])
+        set_focus(session, "x")
+        self.assertEqual(session.phase, "completed")
+        log([session], "a", "x", "fail")
+        self.assertIn("./tutor focus a x", next_action(session)["recommendation"])
+        set_focus(session, "x")
+        self.assertEqual((session.phase, session.completed_branches, next_action(session)["action"]),
+                         ("teaching", [], "TEACH_FOCUS"))
 
     def test_a_miss_leaves_the_parked_course_where_it_was(self) -> None:
         session = course(
@@ -215,7 +281,7 @@ class TestGrading(unittest.TestCase):
         for message, change in cases:
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
                 review.log_cold(sessions[0], "x", now=NOW, **{"outcome": "pass", "question": "Why?", **change})
-        with self.assertRaisesRegex(ValueError, "already reviewed .*run './tutor review'"):
+        with self.assertRaisesRegex(ValueError, "already reviewed.*run './tutor review'"):
             log(sessions, "b", "off")
         self.assertFalse(sessions[0].checks or sessions[1].checks)
 
@@ -256,7 +322,8 @@ class TestGrading(unittest.TestCase):
             plan = next_action(session, now=NOW)
             return plan["action"], plan.get("suggest_devil_advocate"), calibration_stats(session)
 
-        session = course("a", skill("x", days=0, consecutive_failures=1, last_reviewed_turn=9), current_focus="x")
+        session = course("a", skill("x", days=0, consecutive_failures=1, last_reviewed_turn=9, last_reviewed_at=ago(hours=1)),
+                         current_focus="x")
         session.checks = [
             CheckRecord("chk-0001", 9, ago(hours=1), "x", "teaching", "partial", "apply", "unprompted",
                         is_review=True, confidence=0.5, mixed="cold", question="Q", note="gap")
@@ -383,6 +450,11 @@ class TestReviewCLI(unittest.TestCase):
         self.assertIn("ASK 1/5: Bio", self.cli("review"))
         self.assertIn("review on alg", self.cli(
             "review", "log", "alg", "groups", "--outcome", "pass", "--question", "Why?", code=1))
+
+        before = self.snapshot()
+        self.cli("review", "off", "alg")  # already off, so the backup is left alone
+        self.assertEqual({k: v for k, v in self.snapshot().items() if "locks" not in k},
+                         {k: v for k, v in before.items() if "locks" not in k})
 
         self.cli("review", "skip", "bio", "bio/cells")
         self.assertIn("NOTHING DUE", self.cli("review"))

@@ -565,8 +565,9 @@ def _cmd_review_active(args: argparse.Namespace, store: SessionStore) -> int:
     for slug in dict.fromkeys([store.load(raw).slug for raw in args.slugs]):
         with store.transaction(slug):
             session = store.load(slug)
-            session.review_active = active
-            store.save(session)
+            if session.review_active != active:  # a no-op save would replace the backup
+                session.review_active = active
+                store.save(session)
         print(f"Mixed review is {args.review_action} for '{slug}'.")
     return 0
 

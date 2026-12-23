@@ -84,7 +84,7 @@ def parse_utc_iso(ts: Optional[str]) -> Optional[datetime]:
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt
-    except ValueError:
+    except (AttributeError, ValueError):
         return None
 
 

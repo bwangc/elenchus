@@ -90,8 +90,16 @@ def skipped_until(session: Session, subskill_id: str, now: datetime) -> Optional
     return max(live, key=lambda item: item[1], default=None)
 
 
+def _in_assessment(session: Session, sub: Subskill) -> bool:
+    parked = session.branch_assessments.get(sub.branch or "")
+    return session.phase == "final_assessment" or bool(parked and parked.active)
+
+
 def pending_repairs(sessions: list[Session], now: Optional[datetime] = None) -> list[Entry]:
-    """Missed questions still waiting for their one follow-up, newest first."""
+    """Missed questions still waiting for their one follow-up, newest first.
+
+    A later lesson pass, a final assessment or a replaced skill makes the follow-up moot.
+    """
     now = _now(now)
     return [
         e
@@ -99,7 +107,12 @@ def pending_repairs(sessions: list[Session], now: Optional[datetime] = None) -> 
         if e.check.outcome != "pass"
         and followup is None
         and e.session.review_active
-        and any(s.id == e.check.subskill_id for s in e.session.subskills)
+        and any(
+            s.id == e.check.subskill_id
+            and s.last_reviewed_at == e.check.timestamp
+            and not _in_assessment(e.session, s)
+            for s in e.session.subskills
+        )
         and not skipped_until(e.session, e.check.subskill_id, now)
     ]
 
@@ -116,20 +129,20 @@ def _threshold(sub: Subskill) -> float:
 
 def due_at(session: Session, sub: Subskill) -> Optional[datetime]:
     """When this skill can next come up, or None if it does not belong in mixed review now."""
-    parked = session.branch_assessments.get(sub.branch or "")
     seen = _last_seen(sub)
     if (
         not session.review_active
-        or session.phase in ("diagnostic", "final_assessment")
-        or (parked and parked.active)
+        or session.phase == "diagnostic"
+        or _in_assessment(session, sub)
         or sub.total_passes <= 0
-        or sub.level < (1 if sub.lapses > 0 else 2)
+        or (sub.level < 2 and not sub.lapses)
         or seen is None
     ):
         return None
     times = [seen + timedelta(days=_threshold(sub))]
     if checked := parse_utc_iso(sub.last_checked_at):
-        times.append(checked + RECHECK_GAP)
+        tomorrow = (checked.astimezone() + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        times += [checked + RECHECK_GAP, tomorrow]
     times += [until for key in ("*", sub.id) if (until := parse_utc_iso(session.review_skips.get(key)))]
     return max(times)
 
@@ -187,8 +200,8 @@ def _refuse_ineligible(session: Session, sub: Subskill, now: datetime) -> None:
     if skip := skipped_until(session, sub.id, now):
         target = session.slug if skip[0] == "*" else name
         raise ValueError(f"'{name}' is skipped for now. Run './tutor review skip {target} --undo' first.")
-    if checked and now - checked < RECHECK_GAP:
-        raise ValueError(f"'{name}' was already reviewed or checked in the last 12 hours; run './tutor review'.")
+    if checked and (now - checked < RECHECK_GAP or now.astimezone().date() == checked.astimezone().date()):
+        raise ValueError(f"'{name}' was already reviewed, checked or explained recently; run './tutor review'.")
     raise ValueError(f"'{name}' is not due for mixed review; run './tutor review' for the next question.")
 
 
@@ -215,8 +228,8 @@ def _record(session: Session, sub: Subskill, now: datetime, before: int, **field
 
 
 def _lapse(session: Session, sub: Subskill, facet: Optional[str]) -> None:
-    # Talk alone cannot earn L3+ in an embodied course, so it cannot take it away.
-    apply_review_lapse(session, sub, facet, keep_level=session.embodied and sub.level >= 3)
+    # Embodied levels rest on real practice, so a missed concept question never takes one away.
+    apply_review_lapse(session, sub, facet, keep_level=session.embodied)
 
 
 def log_cold(

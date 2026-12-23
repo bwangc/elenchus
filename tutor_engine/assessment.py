@@ -227,6 +227,7 @@ def record_explanation(
     sub = session.get_subskill(subskill_id)
     session.turn += 1
     sub.just_explained_turn = session.turn
+    sub.last_checked_at = utc_now_iso()  # keeps mixed review from testing it cold today
     sub.consecutive_failures = 0
     if note:
         sub.notes.append(f"[turn {session.turn} explained ({reason})]: {note}")
@@ -468,14 +469,13 @@ def _record_final_assessment_check(
 def apply_review_lapse(
     session: Session, sub: Subskill, facet: Optional[str], keep_level: bool = False
 ) -> list[str]:
-    """Demote a skill missed on review. Clocks, tallies, focus and phase belong to the caller."""
+    """Demote a skill missed on review. Clocks, tallies, streaks, focus and phase belong to the caller."""
     old_level = sub.level
     if not keep_level:
         sub.level = max(0, sub.level - 1)
         sub.evidence_since_level = []
     sub.review_stage = 0
     sub.lapses += 1
-    sub.consecutive_failures += 1
     sub.implicit_review_credit = 0.0
     if facet in sub.covered_facets:
         sub.covered_facets.remove(facet)
@@ -533,6 +533,7 @@ def _record_teaching_check(
         else:
             # Failed or partial spaced review -> lower level and revisit!
             fire_guidance = apply_review_lapse(session, sub, facet)
+            sub.consecutive_failures += 1
             sub.last_reviewed_turn = session.turn
             sub.last_reviewed_at = now
             # A finished course that still meets its target has nothing to revisit.
@@ -771,6 +772,8 @@ def start_final_assessment(session: Session, force: bool = False) -> FinalAssess
         raise ValueError(
             f"Cannot start final assessment yet — subskills below target ({session.target_level}/5): {details}."
         )
+    for s in active:
+        s.consecutive_failures = 0  # an old miss must not mark first answers here as retries
     prev_attempts = session.final_assessment.attempt_number
     session.final_assessment = FinalAssessmentState(
         active=True,
