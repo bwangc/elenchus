@@ -150,6 +150,8 @@ def record_diagnostic_question(
     outcome: str,
     summary: str,
     difficulty_band: str = "medium",
+    question: str = "",
+    answer: str = "",
 ) -> dict[str, Any]:
     if session.phase != "diagnostic":
         raise ValueError(f"Session is in phase '{session.phase}', not 'diagnostic'.")
@@ -165,6 +167,8 @@ def record_diagnostic_question(
         "outcome": outcome,
         "difficulty_band": difficulty_band,
         "summary": summary,
+        "question": question.strip(),
+        "answer": answer.strip(),
     }
     session.diagnostic_log.append(entry)
     return entry
@@ -622,6 +626,8 @@ def record_check(
     flaw: Optional[str] = None,
     facet: Optional[str] = None,
     note: str = "",
+    question: str = "",
+    answer: str = "",
 ) -> CheckResult:
     """Log an evaluated user response and strictly enforce SKILL.md floor & anti-inflation guards."""
     if session.phase == "diagnostic":
@@ -748,6 +754,8 @@ def record_check(
         level_before=old_level,
         level_after=sub.level,
         auto_adjusted_recall=auto_adjusted_recall,
+        question=question.strip(),
+        answer=answer.strip(),
     )
     session.checks.append(check)
 

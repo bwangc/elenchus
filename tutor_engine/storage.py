@@ -40,7 +40,7 @@ def _decode_session(data: bytes, slug: str) -> Session:
         not isinstance(session.review_active, bool)
         or not all(
             isinstance(times, dict) and all(isinstance(at, str) for at in times.values())
-            for times in (session.review_skips, session.explained_at)
+            for times in (session.review_skips, session.explained_at, session.destination)
         )
     ):
         raise ValueError(f"Invalid review settings for '{slug}'.")

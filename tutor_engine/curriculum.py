@@ -61,6 +61,26 @@ def select_default_focus(session: Session) -> Optional[str]:
     return min(candidates, key=lambda s: s.level).id
 
 
+def set_destination(session: Session, question: str) -> None:
+    """Set the question the course ends on. Changing it drops answers to the old one."""
+    if not question.strip():
+        raise ValueError("Pass the question the course ends on.")
+    if question.strip() != session.destination.get("question"):
+        session.destination = {"question": question.strip()}
+
+
+def answer_destination(session: Session, answer: str) -> str:
+    """Save the learner's words: the first answer before any teaching, later ones as the latest."""
+    if not session.destination.get("question"):
+        raise ValueError(f"'{session.slug}' has no destination question yet.")
+    if not answer.strip():
+        raise ValueError("Pass what the learner said, in their words.")
+    slot = "last" if session.destination.get("first") else "first"
+    session.destination[slot] = answer.strip()
+    session.destination[f"{slot}_at"] = utc_now_iso()
+    return slot
+
+
 def set_focus(session: Session, subskill_id: str) -> Subskill:
     """Set focus to a subskill in the active branch, reopening a finished scope if it is below target."""
     sub = active_skill(session, subskill_id)

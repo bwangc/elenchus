@@ -6,7 +6,7 @@ saved on courses, so running `./tutor review` always finds the right place.
 
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import NamedTuple, Optional
 
 from .advisor import skepticism_tier
@@ -21,13 +21,13 @@ from .models import (
     CheckRecord,
     Session,
     Subskill,
+    next_day,
     parse_utc_iso,
 )
 from .spaced_review import apply_fire_credit, knockouts, review_day_threshold
 
 BLOCK = 5
 SITTING_GAP = timedelta(hours=3)
-RECHECK_GAP = timedelta(hours=12)
 SKIP_FOR = timedelta(hours=12)
 EPOCH = datetime.min.replace(tzinfo=timezone.utc)
 
@@ -141,15 +141,9 @@ def _threshold(sub: Subskill) -> float:
     return max(0.5, review_day_threshold(sub) / (1.0 + 0.5 * sub.upward_penalty))
 
 
-def _next_day(at: datetime) -> datetime:
-    """The earliest a skill touched at this time can be asked cold: 12 hours on, and a new local day."""
-    midnight = datetime.combine(at.astimezone().date() + timedelta(days=1), time.min).astimezone()
-    return max(at + RECHECK_GAP, midnight)
-
-
 def _explained_until(session: Session, sub: Subskill) -> datetime:
     explained = parse_utc_iso(session.explained_at.get(sub.id))
-    return _next_day(explained) if explained else EPOCH
+    return next_day(explained) if explained else EPOCH
 
 
 def due_at(session: Session, sub: Subskill) -> Optional[datetime]:
@@ -172,7 +166,7 @@ def _answerable_at(session: Session, sub: Subskill) -> Optional[datetime]:
         return None
     times = [seen + timedelta(days=_threshold(sub))]
     if checked := parse_utc_iso(sub.last_checked_at):
-        times.append(_next_day(checked))
+        times.append(next_day(checked))
     times += [until for key in ("*", sub.id) if (until := parse_utc_iso(session.review_skips.get(key)))]
     return max(times)
 
@@ -235,7 +229,7 @@ def _refuse_ineligible(session: Session, sub: Subskill, outcome: str, now: datet
     if skip := skipped_until(session, sub.id, now):
         target = session.slug if skip[0] == "*" else name
         raise ValueError(f"'{name}' is skipped for now. Run './tutor review skip {target} --undo' first.")
-    if checked and now < _next_day(checked):
+    if checked and now < next_day(checked):
         raise ValueError(f"'{name}' was already reviewed or checked recently; run './tutor review'.")
     raise ValueError(f"'{name}' is not due for mixed review; run './tutor review' for the next question.")
 
@@ -360,6 +354,26 @@ def log_repair(
         session, sub, now, before, outcome=outcome, kind=cold.kind, recall="post_explanation",
         facet=cold.facet, mixed="repair", question=question.strip(), note=gap.strip(),
     )
+
+
+def retention(sessions: list[Session]) -> dict[str, tuple[int, int]]:
+    """How cold answers went by days since the skill was last touched: {bucket: (held, asked)}."""
+    counts = {"1-6 days": [0, 0], "7-29 days": [0, 0], "30+ days": [0, 0]}
+    for session in sessions:
+        touched: dict[str, datetime] = {}
+        for check in session.checks:
+            at = parse_utc_iso(check.timestamp)
+            if at is None:
+                continue
+            before = touched.get(check.subskill_id)
+            touched[check.subskill_id] = at
+            if before is None or at < next_day(before) or check.recall != "unprompted":
+                continue
+            days = (at - before).total_seconds() / 86400
+            bucket = counts["30+ days" if days >= 30 else "7-29 days" if days >= 7 else "1-6 days"]
+            bucket[0] += check.outcome == "pass" and check.devil_advocate != "caved"
+            bucket[1] += 1
+    return {name: (held, asked) for name, (held, asked) in counts.items()}
 
 
 def set_skip(session: Session, key: str, undo: bool = False, now: Optional[datetime] = None) -> None:

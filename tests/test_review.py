@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from tutor_engine import review
 from tutor_engine.cli import main as cli_main
-from tutor_engine.models import CheckRecord, FinalAssessmentState, Session, Subskill, Thesis
+from tutor_engine.models import CheckRecord, FinalAssessmentState, Session, Subskill, Thesis, next_day
 from tutor_engine.rules import (
     apply_user_requested_override,
     calibration_stats,
@@ -109,7 +109,7 @@ class TestPicking(unittest.TestCase):
             ("level 0 after lapses", {}, {"level": 0, "lapses": 2}, True),
             ("level 1", {}, {"level": 1}, False),
             ("never passed", {}, {"total_passes": 0}, False),
-            ("checked 11h ago", {}, {"last_checked_at": ago(hours=11)}, False),
+            ("checked 5h ago", {}, {"last_checked_at": ago(hours=5)}, False),
             ("interval not reached", {}, {"review_stage": 4}, False),
             ("many turns but few days", {"turn": 500}, {"review_stage": 4}, False),
             ("penalty shortens the wait", {}, {"review_stage": 3, "upward_penalty": 1.0}, True),
@@ -309,7 +309,7 @@ class TestGrading(unittest.TestCase):
             time.tzset()
             for month, day in ((11, 1), (3, 8)):
                 start = datetime(2026, month, day, 0, 5).astimezone()
-                self.assertEqual(review._next_day(start), datetime(2026, month, day + 1).astimezone())
+                self.assertEqual(next_day(start), datetime(2026, month, day + 1).astimezone())
 
     def test_focusing_a_new_skill_reopens_its_finished_branch(self) -> None:
         session = course("a", skill("new", level=0, total_passes=0, branch="m"), phase="completed",

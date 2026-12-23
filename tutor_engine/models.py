@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Any, Optional
 
 LEVEL_LABELS: dict[int, str] = {
@@ -88,6 +88,12 @@ def parse_utc_iso(ts: Optional[str]) -> Optional[datetime]:
         return None
 
 
+def next_day(at: datetime) -> datetime:
+    """The earliest a skill touched at this time can be answered cold: a new local day, 6 hours on."""
+    midnight = datetime.combine(at.astimezone().date() + timedelta(days=1), time.min).astimezone()
+    return max(at + timedelta(hours=6), midnight)
+
+
 @dataclass
 class CheckRecord:
     id: str
@@ -108,7 +114,8 @@ class CheckRecord:
     level_after: int = 0
     auto_adjusted_recall: bool = False
     mixed: str = ""  # "" | cold | repair (cross-course mixed review)
-    question: str = ""  # what was asked, kept for mixed review only
+    question: str = ""  # what was asked
+    answer: str = ""  # what the learner said, in their words
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -251,6 +258,8 @@ class Session:
     review_active: bool = True  # include this course in mixed review
     review_skips: dict[str, str] = field(default_factory=dict)  # "*" or subskill id -> ISO expiry
     explained_at: dict[str, str] = field(default_factory=dict)  # subskill id -> ISO time of last explanation
+    # The question the course ends on: {"question", "first", "first_at", "last", "last_at"}
+    destination: dict[str, str] = field(default_factory=dict)
     _loaded_digest: Optional[bytes] = field(default=None, init=False, repr=False, compare=False)
 
     def get_subskill(self, subskill_id: str) -> Subskill:
@@ -302,6 +311,7 @@ class Session:
             "review_active": self.review_active,
             "review_skips": self.review_skips,
             "explained_at": self.explained_at,
+            "destination": self.destination,
         }
 
     @classmethod
@@ -339,4 +349,5 @@ class Session:
             review_active=data.get("review_active", True),
             review_skips=data.get("review_skips", {}),
             explained_at=data.get("explained_at", {}),
+            destination=data.get("destination", {}),
         )
