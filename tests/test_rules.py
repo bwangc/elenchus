@@ -995,6 +995,8 @@ class TestLaterDays(unittest.TestCase):
         self.assertNotIn("./tutor branch", next_action(s, now=day(0, 13))["recommendation"])  # b has no skills yet
         s.subskills.append(Subskill(id="s4", name="Subskill D", branch="b"))
         self.assertIn("(b) with './tutor branch test-topic <branch>'", next_action(s, now=day(0, 13))["recommendation"])
+        s.get_subskill("s4").level = 4  # only its final is left
+        self.assertIn("(b) with", next_action(s, now=day(0, 13))["recommendation"])
         with clock(day(0, 14)):
             record_check(s, "s1", "pass", kind="connect")  # practice is still welcome
         self.assertEqual(next_action(s, now=day(0, 15))["action"], "DONE_FOR_TODAY")
@@ -1205,6 +1207,25 @@ class TestFinals(unittest.TestCase):
             s.phase = "teaching"
             self.assertEqual(start_final_assessment(s).passed_subskills, ["s1", "s2", "s3"])
 
+    def test_a_final_pass_given_again_counts_from_the_new_day(self) -> None:
+        s = self.fail_on_last()
+        with clock(day(25)):
+            start_final_assessment(s, force=True)
+            record_check(s, "s1", "pass")
+            record_check(s, "s3", "fail")
+        with clock(day(40)):
+            self.assertEqual(start_final_assessment(s, force=True).passed_subskills, ["s1"])
+
+    def test_a_branch_with_no_skills_does_not_hold_up_the_ending(self) -> None:
+        s = placed(s1=4, s2=4, s3=4)
+        s.branches, s.active_branch = {"a": "A", "b": "B"}, "a"
+        for sub in s.subskills:
+            sub.branch = "a"
+        set_destination(s, "Why do ships float?")
+        self.assertEqual(closing_question(s), "Why do ships float?")
+        s.subskills.append(Subskill(id="s4", name="Subskill D", branch="b"))
+        self.assertEqual(closing_question(s), "")
+
     def test_an_older_course_asks_its_destination_question_once(self) -> None:
         s = placed(focus="s1", s1=1, s2=1, s3=1)
         set_destination(s, "Why do ships float?")
@@ -1255,6 +1276,7 @@ class TestFinals(unittest.TestCase):
         record_diagnostic_question(s, "s1", "pass", "solid")
         self.assertEqual(next_action(s)["action"], "DIAGNOSTIC_QUESTION")
         s.branches, s.active_branch = {"a": "A", "b": "B"}, "a"
+        s.subskills.append(Subskill(id="s4", name="Subskill D", branch="b"))
         self.assertEqual(closing_question(s), "")
         s.completed_branches = ["b"]
         self.assertEqual(closing_question(s), "Why do ships float?")

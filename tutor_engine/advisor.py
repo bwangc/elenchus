@@ -6,10 +6,17 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from .assessment import missing_promotion_requirements
-from .curriculum import closing_question, facet_coverage_summary, select_default_focus, unmet_prereqs
+from .curriculum import (
+    closing_question,
+    facet_coverage_summary,
+    only_waiting,
+    other_branches,
+    select_default_focus,
+    unmet_prereqs,
+)
 from .graph import suggest_diagnostic_node, weakest_ancestor_for_remediation
 from .models import LEVEL_LABELS, VALID_OPEN_FLAWS, Misconception, Session, parse_utc_iso
-from .spaced_review import SITTING_GAP, due_reviews, has_cold_pass, review_follow_up, waits_until
+from .spaced_review import SITTING_GAP, due_reviews, has_cold_pass, review_follow_up
 
 REVIEW_EVERY_TURNS = 10
 
@@ -261,16 +268,12 @@ def _review_to_offer(session: Session, now: datetime, teaching_id: str) -> Optio
     return None
 
 
-def _other_branches(session: Session) -> list[str]:
-    return [b for b in session.branches if b not in session.completed_branches and b != session.active_branch]
-
-
 def _done_for_today(session: Session, waits: dict[str, datetime], now: datetime) -> dict[str, Any]:
     at = min(waits.values())
-    now_open = {
-        s.branch for s in session.subskills if s.level < session.target_level and not waits_until(session, s, now)
-    }
-    others = [b for b in _other_branches(session) if b in now_open]
+    others = [
+        b for b in other_branches(session)
+        if not only_waiting(session, [s for s in session.subskills if s.branch == b], now)
+    ]
     branch_note = (
         f" Or start another part of the course today ({', '.join(others)}) with './tutor branch {session.slug} <branch>'."
         if others else ""
@@ -313,8 +316,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
             "reply": CLOSING_REPLY,
         }
 
-    waits = {s.id: at for s in active if (at := waits_until(session, s, now))}
-    if waits and all(s.id in waits for s in active if s.level < session.target_level):
+    if waits := only_waiting(session, active, now):
         return _done_for_today(session, waits, now)
 
     # A pure read: never change the session here.
@@ -520,7 +522,7 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
         return _follow_up_action(session, sid)
 
     if session.phase == "completed":
-        other_branches = _other_branches(session)
+        others = other_branches(session)
         finished = {None, session.active_branch, *session.completed_branches}
         slipped = [
             s for s in session.subskills if s.lapses and s.level < session.target_level and s.branch in finished
@@ -543,13 +545,13 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
         return {
             "action": "COMPLETED",
             "phase": "completed",
-            "other_branches": other_branches,
+            "other_branches": others,
             "completed_branches": list(session.completed_branches),
             "recommendation": (
                 "Active scope mastered and final mixed assessment passed! "
                 + (
-                    f"Remaining branches: {', '.join(other_branches)}."
-                    if other_branches
+                    f"Remaining branches: {', '.join(others)}."
+                    if others
                     else "Run 'summary' for weakest areas and spaced-review plan."
                 )
                 + slipped_note
