@@ -6,7 +6,7 @@ saved on courses, so running `./tutor review` always finds the right place.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import NamedTuple, Optional
 
 from .advisor import skepticism_tier
@@ -95,11 +95,23 @@ def _in_assessment(session: Session, sub: Subskill) -> bool:
     return session.phase == "final_assessment" or bool(parked and parked.active)
 
 
-def pending_repairs(sessions: list[Session], now: Optional[datetime] = None) -> list[Entry]:
-    """Missed questions still waiting for their one follow-up, newest first.
+def _overtaken(session: Session, sub: Subskill, cold: CheckRecord) -> bool:
+    """A later lesson check, a final assessment or a replaced skill makes a follow-up moot."""
+    later = session.checks[next(i for i, c in enumerate(session.checks) if c is cold) + 1 :]
+    here = not sub.branch or sub.branch == session.active_branch
+    final = session.final_assessment if here else session.branch_assessments.get(sub.branch)
+    started = parse_utc_iso(final.started_at) if final else None
+    asked = parse_utc_iso(cold.timestamp)
+    return (
+        _in_assessment(session, sub)
+        or any(c.subskill_id == sub.id and not c.mixed for c in later)
+        or bool(started and asked and started >= asked.replace(microsecond=0))
+        or not (sub.total_partials or sub.total_fails)
+    )
 
-    A later lesson pass, a final assessment or a replaced skill makes the follow-up moot.
-    """
+
+def pending_repairs(sessions: list[Session], now: Optional[datetime] = None) -> list[Entry]:
+    """Missed questions still waiting for their one follow-up, newest first."""
     now = _now(now)
     return [
         e
@@ -108,10 +120,7 @@ def pending_repairs(sessions: list[Session], now: Optional[datetime] = None) -> 
         and followup is None
         and e.session.review_active
         and any(
-            s.id == e.check.subskill_id
-            and s.last_reviewed_at == e.check.timestamp
-            and not _in_assessment(e.session, s)
-            for s in e.session.subskills
+            s.id == e.check.subskill_id and not _overtaken(e.session, s, e.check) for s in e.session.subskills
         )
         and not skipped_until(e.session, e.check.subskill_id, now)
     ]
@@ -127,8 +136,25 @@ def _threshold(sub: Subskill) -> float:
     return max(0.5, review_day_threshold(sub) / (1.0 + 0.5 * sub.upward_penalty))
 
 
+def _next_day(at: datetime) -> datetime:
+    """The earliest a skill touched at this time can be asked cold: 12 hours on, and a new local day."""
+    midnight = datetime.combine(at.astimezone().date() + timedelta(days=1), time.min).astimezone()
+    return max(at + RECHECK_GAP, midnight)
+
+
+def _explained_until(session: Session, sub: Subskill) -> datetime:
+    explained = parse_utc_iso(session.explained_at.get(sub.id))
+    return _next_day(explained) if explained else EPOCH
+
+
 def due_at(session: Session, sub: Subskill) -> Optional[datetime]:
-    """When this skill can next come up, or None if it does not belong in mixed review now."""
+    """When to next pick this skill, or None if it does not belong in mixed review now."""
+    due = _answerable_at(session, sub)
+    return max(due, _explained_until(session, sub)) if due else None
+
+
+def _answerable_at(session: Session, sub: Subskill) -> Optional[datetime]:
+    """Like due_at, but ignores explanations so "just tell me" can still be saved as a miss."""
     seen = _last_seen(sub)
     if (
         not session.review_active
@@ -141,8 +167,7 @@ def due_at(session: Session, sub: Subskill) -> Optional[datetime]:
         return None
     times = [seen + timedelta(days=_threshold(sub))]
     if checked := parse_utc_iso(sub.last_checked_at):
-        tomorrow = (checked.astimezone() + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-        times += [checked + RECHECK_GAP, tomorrow]
+        times.append(_next_day(checked))
     times += [until for key in ("*", sub.id) if (until := parse_utc_iso(session.review_skips.get(key)))]
     return max(times)
 
@@ -189,19 +214,24 @@ def _fix_command(slug: str, sid: str) -> str:
     return f'./tutor review fix {slug} {sid} --outcome pass|fail --question "..." [--gap "..."]'
 
 
-def _refuse_ineligible(session: Session, sub: Subskill, now: datetime) -> None:
-    due = due_at(session, sub)
-    if due and due <= now:
-        return
+def _refuse_ineligible(session: Session, sub: Subskill, outcome: str, now: datetime) -> None:
     name = f"{session.slug}/{sub.id}"
+    due = _answerable_at(session, sub)
+    if due and due <= now:
+        if outcome == "pass" and now < _explained_until(session, sub):
+            raise ValueError(
+                f"'{name}' was just explained, so a pass is not a cold answer. "
+                "Log the unaided answer instead, or run './tutor review' for another skill."
+            )
+        return
     checked = parse_utc_iso(sub.last_checked_at)
     if not session.review_active:
         raise ValueError(f"Reviews are off for '{session.slug}'. Run './tutor review on {session.slug}' first.")
     if skip := skipped_until(session, sub.id, now):
         target = session.slug if skip[0] == "*" else name
         raise ValueError(f"'{name}' is skipped for now. Run './tutor review skip {target} --undo' first.")
-    if checked and (now - checked < RECHECK_GAP or now.astimezone().date() == checked.astimezone().date()):
-        raise ValueError(f"'{name}' was already reviewed, checked or explained recently; run './tutor review'.")
+    if checked and now < _next_day(checked):
+        raise ValueError(f"'{name}' was already reviewed or checked recently; run './tutor review'.")
     raise ValueError(f"'{name}' is not due for mixed review; run './tutor review' for the next question.")
 
 
@@ -259,7 +289,7 @@ def log_cold(
     if waiting := pending_repairs(sessions or [session], now):
         slug, sid = waiting[0].key
         raise ValueError(f"'{slug}/{sid}' still needs its follow-up. Run: {_fix_command(slug, sid)}")
-    _refuse_ineligible(session, sub, now)
+    _refuse_ineligible(session, sub, outcome, now)
 
     before, now_iso = sub.level, now.isoformat()
     if outcome == "pass":
@@ -288,6 +318,8 @@ def log_cold(
     else:
         sub.total_fails += 1
         _lapse(session, sub, facet)
+    if outcome != "pass":
+        sub.consecutive_failures += 1  # the next lesson answer is a retry, as after any miss
     sub.last_checked_turn = sub.last_reviewed_turn = session.turn
     sub.last_checked_at = sub.last_reviewed_at = now_iso
     return _record(
@@ -318,6 +350,7 @@ def log_repair(
     before = sub.level
     if cold.outcome == "partial" and outcome == "fail":
         _lapse(session, sub, cold.facet)
+    sub.last_checked_at = now.isoformat()
     return _record(
         session, sub, now, before, outcome=outcome, kind=cold.kind, recall="post_explanation",
         facet=cold.facet, mixed="repair", question=question.strip(), note=gap.strip(),

@@ -250,6 +250,7 @@ class Session:
     branch_assessments: dict[str, FinalAssessmentState] = field(default_factory=dict)
     review_active: bool = True  # include this course in mixed review
     review_skips: dict[str, str] = field(default_factory=dict)  # "*" or subskill id -> ISO expiry
+    explained_at: dict[str, str] = field(default_factory=dict)  # subskill id -> ISO time of last explanation
     _loaded_digest: Optional[bytes] = field(default=None, init=False, repr=False, compare=False)
 
     def get_subskill(self, subskill_id: str) -> Subskill:
@@ -300,6 +301,7 @@ class Session:
             "branch_assessments": {bid: fa.to_dict() for bid, fa in self.branch_assessments.items()},
             "review_active": self.review_active,
             "review_skips": self.review_skips,
+            "explained_at": self.explained_at,
         }
 
     @classmethod
@@ -336,4 +338,5 @@ class Session:
             },
             review_active=data.get("review_active", True),
             review_skips=data.get("review_skips", {}),
+            explained_at=data.get("explained_at", {}),
         )

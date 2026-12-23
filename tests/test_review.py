@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from tutor_engine import review
 from tutor_engine.cli import main as cli_main
@@ -196,15 +199,25 @@ class TestGrading(unittest.TestCase):
                 self.assertIsNotNone(session.last_promotion)
 
     def test_a_repaired_miss_does_not_block_a_final_assessment(self) -> None:
-        for streak in (0, 2):  # a lesson streak must not block it either
-            sub = skill("x", level=4, consecutive_failures=streak)
+        for when in ("before", "during"):  # during: a miss logged while the assessment sat on another branch
+            sub = skill("x", level=4)
             session = course("a", sub, embodied=True)
-            log([session], "a", "x", "fail")
-            self.assertEqual(sub.consecutive_failures, streak)
-            review.log_repair(session, "x", "pass", "And now?", now=NOW + timedelta(minutes=1))
-            start_final_assessment(session)
+            if when == "during":
+                start_final_assessment(session)
+                sub.consecutive_failures = 1
+            else:
+                log([session], "a", "x", "fail")
+                review.log_repair(session, "x", "pass", "And now?", now=NOW + timedelta(minutes=1))
+                start_final_assessment(session)
             record_check(session, "x", "pass")
             self.assertEqual(session.final_assessment.passed_subskills, ["x"])
+
+    def test_a_lesson_retry_after_a_review_miss_is_not_unprompted(self) -> None:
+        for outcome in ("fail", "partial"):
+            session = course("a", skill("x", level=4))
+            log([session], "a", "x", outcome)
+            review.log_repair(session, "x", "pass", "And now?", now=NOW)
+            self.assertEqual(record_check(session, "x", "pass").check.recall, "prompted")
 
     def test_a_follow_up_lapses_when_the_skill_moves_on(self) -> None:
         def assess(session: Session) -> None:
@@ -214,13 +227,18 @@ class TestGrading(unittest.TestCase):
             session.subskills[0].branch = "side"
             session.branch_assessments = {"side": FinalAssessmentState(active=True)}
 
+        def fail_final(session: Session) -> None:
+            start_final_assessment(session)
+            record_check(session, "x", "fail")
+            session.subskills[0].level = 4  # only the stale follow-up could lower it again
+
         def replace(session: Session) -> None:
             session.subskills = [skill("x", level=4)]
 
         def lesson_pass(session: Session) -> None:
             record_check(session, "x", "pass", recall="prompted")
 
-        for change in (assess, park, replace, lesson_pass):
+        for change in (assess, park, fail_final, replace, lesson_pass):
             with self.subTest(change.__name__):
                 session = course("a", skill("x", level=4))
                 log([session], "a", "x", "partial")
@@ -230,12 +248,23 @@ class TestGrading(unittest.TestCase):
                     review.log_repair(session, "x", "fail", "And now?", "still off", now=NOW)
                 self.assertEqual(session.get_subskill("x").level, 4)
 
-    def test_a_skill_just_explained_is_not_reviewed_cold(self) -> None:
-        session = course("a", skill("x"))
+    def test_refreshing_or_explaining_a_skill_keeps_its_follow_up(self) -> None:
+        session = course("a", skill("x", implicit_review_credit=0.9), skill("y"))
+        set_encompass(session, "y", "x", 0.9)
+        log([session], "a", "x", "partial")
+        record_check(session, "y", "pass")
         record_explanation(session, "x")
-        self.assertEqual(review.eligible(session), [])
-        with self.assertRaisesRegex(ValueError, "explained recently"):
+        self.assertEqual(len(review.pending_repairs([session], NOW)), 1)
+
+    def test_a_skill_just_explained_can_be_logged_as_a_miss_only(self) -> None:
+        sub = skill("x")
+        session, checked = course("a", sub), sub.last_checked_at
+        record_explanation(session, "x")
+        self.assertEqual((review.eligible(session), sub.last_checked_at), ([], checked))
+        with self.assertRaisesRegex(ValueError, "just explained"):
             review.log_cold(session, "x", "pass", "Why?")
+        review.log_cold(session, "x", "fail", "Why?", "asked to be told")
+        self.assertEqual(sub.level, 2)
 
     def test_a_miss_never_returns_the_same_day(self) -> None:
         morning = NOW.astimezone().replace(hour=6, minute=0)
@@ -245,6 +274,23 @@ class TestGrading(unittest.TestCase):
         self.assertEqual(review.eligible(session, morning.replace(hour=23, minute=59)), [])
         self.assertEqual(review.eligible(session, morning + timedelta(days=1)), [sub])
 
+    def test_a_follow_up_after_midnight_starts_the_wait_again(self) -> None:
+        late = NOW.astimezone().replace(hour=23, minute=59)
+        sub = skill("x", total_passes=1, total_fails=3)
+        session = course("a", sub)
+        review.log_cold(session, "x", "partial", "Why?", "gap", now=late)
+        review.log_repair(session, "x", "fail", "And now?", "gap", now=late + timedelta(minutes=2))
+        self.assertEqual(review.eligible(session, late + timedelta(hours=23)), [])
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "needs tzset")
+    def test_next_day_is_local_midnight_across_clock_changes(self) -> None:
+        self.addCleanup(time.tzset)
+        with patch.dict(os.environ, {"TZ": "America/Los_Angeles"}):
+            time.tzset()
+            for month, day in ((11, 1), (3, 8)):
+                start = datetime(2026, month, day, 0, 5).astimezone()
+                self.assertEqual(review._next_day(start), datetime(2026, month, day + 1).astimezone())
+
     def test_focusing_a_slipped_skill_reopens_a_finished_course(self) -> None:
         session = course("a", skill("x", level=4, branch="m"), phase="completed", active_branch="m",
                          branches={"m": "M"}, completed_branches=["m"])
@@ -252,7 +298,10 @@ class TestGrading(unittest.TestCase):
         set_focus(session, "x")
         self.assertEqual(session.phase, "completed")
         log([session], "a", "x", "fail")
-        self.assertIn("./tutor focus a x", next_action(session)["recommendation"])
+        self.assertIn("run './tutor focus a x'", next_action(session)["recommendation"])
+        session.active_branch, session.branches = "n", {"m": "M", "n": "N"}
+        self.assertIn("run './tutor branch a m' then './tutor focus a x'", next_action(session)["recommendation"])
+        session.active_branch = "m"
         set_focus(session, "x")
         self.assertEqual((session.phase, session.completed_branches, next_action(session)["action"]),
                          ("teaching", [], "TEACH_FOCUS"))
@@ -322,7 +371,7 @@ class TestGrading(unittest.TestCase):
             plan = next_action(session, now=NOW)
             return plan["action"], plan.get("suggest_devil_advocate"), calibration_stats(session)
 
-        session = course("a", skill("x", days=0, consecutive_failures=1, last_reviewed_turn=9, last_reviewed_at=ago(hours=1)),
+        session = course("a", skill("x", days=0, consecutive_failures=1, last_reviewed_turn=9, total_partials=1),
                          current_focus="x")
         session.checks = [
             CheckRecord("chk-0001", 9, ago(hours=1), "x", "teaching", "partial", "apply", "unprompted",
@@ -475,7 +524,7 @@ class TestReviewCLI(unittest.TestCase):
         session = SessionStore(self.dir).load("alg")
         self.assertEqual((session.review_active, session.review_skips, session.checks[0].mixed), (True, {}, ""))
         self.assertIn("ASK 1/5: Alg", self.cli("review"))
-        for bad in ({"review_active": "yes"}, {"review_skips": []}, {"review_skips": {"*": 3}}):
+        for bad in ({"review_active": "yes"}, {"review_skips": []}, {"review_skips": {"*": 3}}, {"explained_at": {"x": 3}}):
             path.write_text(json.dumps({**data, **bad}), encoding="utf-8")
             with self.subTest(bad), self.assertRaisesRegex(ValueError, "review settings"):
                 SessionStore(self.dir).load("alg")

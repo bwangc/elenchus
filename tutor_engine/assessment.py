@@ -227,7 +227,7 @@ def record_explanation(
     sub = session.get_subskill(subskill_id)
     session.turn += 1
     sub.just_explained_turn = session.turn
-    sub.last_checked_at = utc_now_iso()  # keeps mixed review from testing it cold today
+    session.explained_at[sub.id] = utc_now_iso()  # mixed review will not count a pass today as cold
     sub.consecutive_failures = 0
     if note:
         sub.notes.append(f"[turn {session.turn} explained ({reason})]: {note}")
@@ -338,7 +338,9 @@ def _apply_recall_guardrails(
                 "Test again after intervening turns for unprompted recall."
             ],
         )
-    if outcome == "pass" and not is_review and sub.consecutive_failures > 0:
+    # A miss ends a final assessment, so an answer inside one is never a retry.
+    retry = not is_review and session.phase != "final_assessment"
+    if outcome == "pass" and retry and sub.consecutive_failures > 0:
         return (
             "prompted",
             True,
@@ -772,8 +774,6 @@ def start_final_assessment(session: Session, force: bool = False) -> FinalAssess
         raise ValueError(
             f"Cannot start final assessment yet — subskills below target ({session.target_level}/5): {details}."
         )
-    for s in active:
-        s.consecutive_failures = 0  # an old miss must not mark first answers here as retries
     prev_attempts = session.final_assessment.attempt_number
     session.final_assessment = FinalAssessmentState(
         active=True,
