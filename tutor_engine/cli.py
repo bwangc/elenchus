@@ -553,11 +553,11 @@ def _cmd_review_answer(args: argparse.Namespace, store: SessionStore) -> int:
     sessions = [session, *(s for s in store.list_sessions() if s.slug != session.slug)]
     if args.review_action == "fix":
         check = review.log_repair(
-            session, args.subskill, args.outcome, args.question, args.gap, sessions=sessions
+            session, args.subskill, args.outcome, args.question, args.gap, args.answer, sessions=sessions
         )
     else:
         check = review.log_cold(
-            session, args.subskill, args.outcome, args.question, args.gap,
+            session, args.subskill, args.outcome, args.question, args.gap, args.answer,
             kind=args.kind, facet=args.facet, flaw=args.flaw, sessions=sessions,
         )
         for desc in args.add_mc or []:
@@ -909,7 +909,7 @@ def _cmd_summary(args: argparse.Namespace, store: SessionStore) -> int:
     print(render_summary(session))
     if held := review.retention_line([session]):
         print(f"\n{held}")
-    if session.destination.get("first") and session.destination.get("last"):
+    if session.destination.get("last"):
         print("\n" + "\n".join(destination_lines(session)))
     return 0
 
@@ -1147,6 +1147,7 @@ def build_parser() -> argparse.ArgumentParser:
         rv.add_argument("subskill")
         rv.add_argument("--outcome", required=True, choices=outcomes)
         rv.add_argument("--question", required=True, help="The question you asked")
+        rv.add_argument("--answer", default="", help="What the learner said, in their words")
         rv.add_argument("--gap", default="", help="What was missing or wrong (required unless the outcome is pass)")
         rv.set_defaults(func=_cmd_review_answer)
     rv_log.add_argument("--kind", default="apply", choices=VALID_KINDS)

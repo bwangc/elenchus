@@ -24,7 +24,7 @@ from .models import (
     next_day,
     parse_utc_iso,
 )
-from .spaced_review import SITTING_GAP, apply_fire_credit, is_cold, knockouts, review_day_threshold
+from .spaced_review import SITTING_GAP, apply_fire_credit, is_cold, knockouts, rested_days, review_day_threshold
 
 BLOCK = 5
 SKIP_FOR = timedelta(hours=12)
@@ -262,6 +262,7 @@ def log_cold(
     outcome: str,
     question: str,
     gap: str = "",
+    answer: str = "",
     kind: str = "apply",
     facet: Optional[str] = None,
     flaw: Optional[str] = None,
@@ -286,6 +287,7 @@ def log_cold(
     _refuse_ineligible(session, sub, outcome, now)
 
     before, now_iso, cold = sub.level, now.isoformat(), is_cold(session, sub, now)
+    rested = rested_days(session, sub, now)
     if outcome == "pass":
         sub.total_passes += 1
         sub.consecutive_failures = 0
@@ -311,6 +313,7 @@ def log_cold(
     return _record(
         session, sub, now, before, outcome=outcome, kind=kind, recall="unprompted", is_review=True,
         facet=facet, flaw=flaw, mixed="cold", question=question.strip(), note=gap.strip(),
+        answer=answer.strip(), rested_days=rested,
     )
 
 
@@ -320,6 +323,7 @@ def log_repair(
     outcome: str,
     question: str,
     gap: str = "",
+    answer: str = "",
     now: Optional[datetime] = None,
     sessions: Optional[list[Session]] = None,
 ) -> CheckRecord:
@@ -340,6 +344,7 @@ def log_repair(
     return _record(
         session, sub, now, before, outcome=outcome, kind=cold.kind, recall="post_explanation",
         facet=cold.facet, mixed="repair", question=question.strip(), note=gap.strip(),
+        answer=answer.strip(), rested_days=0.0,
     )
 
 
@@ -354,9 +359,13 @@ def retention(sessions: list[Session]) -> dict[str, tuple[int, int]]:
                 continue
             before = touched.get(check.subskill_id)
             touched[check.subskill_id] = at
-            if before is None or at < next_day(before) or check.recall != "unprompted":
+            if before is None or check.recall != "unprompted":
                 continue
-            days = (at - before).total_seconds() / 86400
+            days = check.rested_days
+            if days is None:  # saved before this was recorded
+                days = (at - before).total_seconds() / 86400 if at >= next_day(before) else 0.0
+            if not days:
+                continue
             bucket = counts["30+ days" if days >= 30 else "7-29 days" if days >= 7 else "1-6 days"]
             bucket[0] += check.outcome == "pass" and check.devil_advocate != "caved"
             bucket[1] += 1
@@ -468,7 +477,7 @@ def _ask_lines(pick: Pick, number: int) -> list[str]:
         "  3. Conceptual only: no instrument, workout or audio. If nothing conceptual is left, run:",
         f"     ./tutor review skip {session.slug}/{sub.id}",
         f"Then run: ./tutor review log {session.slug} {sub.id} --outcome pass|partial|fail "
-        f'--question "..." [--gap "..."] [--kind apply]{optional}',
+        f'--question "..." --answer "<their words>" [--gap "..."] [--kind apply]{optional}',
         "--gap is required unless the answer passed.",
     ]
 

@@ -103,10 +103,21 @@ def weakest_areas(session: Session) -> list[dict[str, Any]]:
     return rows
 
 
-def _check_command(session: Session, sid: str, kind: str = "explain", extra: str = "") -> str:
+def _teaching_kind(session: Session, level: int) -> str:
+    """The kinds of check that can earn the next level."""
+    if level == 4 and session.target_level == 5:
+        kinds = (
+            "steelman|adversarial|source_critique|teach_back|crux|synthesis"
+            if session.mode == "open" else "edge_case|adversarial|teach_back"
+        )
+        return f"exercise|{kinds}" if session.embodied else kinds
+    return "exercise" if session.embodied and level >= 2 else "explain"
+
+
+def _check_command(session: Session, sid: str, kind: str = "explain", recall: str = "unprompted|prompted", extra: str = "") -> str:
     flaw = ' [--flaw ' + "|".join(VALID_OPEN_FLAWS) + "]" if session.mode == "open" else ""
     return (
-        f"./tutor check {session.slug} {sid} --outcome pass|partial|fail --kind {kind} --recall unprompted "
+        f"./tutor check {session.slug} {sid} --outcome pass|partial|fail --kind {kind} --recall {recall} "
         f'--question "<what you asked>" --answer "<their words>" --note "<what it shows>"{extra}{flaw}'
     )
 
@@ -456,9 +467,15 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
 
     if suggest_devil:
         if session.mode == "open":
-            move += " Consider raising ONE high-leverage counter-example (comparative, not trivia) to test conviction."
+            move += (
+                " On their next right answer, consider raising ONE high-leverage counter-example (comparative, not trivia) "
+                "before the verdict. Log it once, after they defend or cave."
+            )
         else:
-            move += " Consider playing devil's advocate ('are you sure? what about X?') to test conviction, and give the verdict after they defend it."
+            move += (
+                " On their next right answer, consider playing devil's advocate ('are you sure? what about X?') "
+                "before the verdict. Log it once, after they defend or cave."
+            )
 
     return {
         "action": "TEACH_FOCUS",
@@ -481,7 +498,8 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         "goal": sub.description,
         "reply": TEACHING_REPLY,
         "log_with": _check_command(
-            session, sub.id, kind="exercise" if session.embodied and sub.level >= 2 else "explain"
+            session, sub.id, kind=_teaching_kind(session, sub.level),
+            recall="unprompted|prompted|scaffold" if sub.level <= 1 else "unprompted|prompted",
         ),
         "recommendation": move,
     }

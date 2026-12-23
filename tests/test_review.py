@@ -409,6 +409,19 @@ class TestGrading(unittest.TestCase):
         self.assertEqual(review.retention([session]), {"1-6 days": (0, 2), "7-29 days": (0, 0), "30+ days": (1, 1)})
         self.assertEqual(review.retention_line([session]), "Held from memory: 0 of 2 after 1-6 days, 1 of 1 after 30+ days.")
 
+    def test_retention_leaves_out_answers_given_right_after_an_explanation(self) -> None:
+        session = course("a", skill("x"))
+        session.checks = [CheckRecord("chk-0001", 1, ago(days=8), "x", "teaching", "pass", "apply", "unprompted")]
+        session.explained_at["x"] = ago(hours=1)
+        self.assertEqual(record_check(session, "x", "pass").check.rested_days, 0)
+        self.assertEqual(review.retention_line([session]), "")
+
+        session = course("a", skill("x"))
+        session.checks = [CheckRecord("chk-0001", 1, ago(days=8), "x", "teaching", "pass", "apply", "unprompted")]
+        check = log([session], "a", "x")
+        self.assertGreater(check.rested_days, 1)
+        self.assertNotEqual(review.retention_line([session]), "")
+
     def test_a_repair_does_not_disturb_the_advisor(self) -> None:
         def advice(session: Session) -> tuple:
             plan = next_action(session, now=NOW)
@@ -542,7 +555,8 @@ class TestReviewCLI(unittest.TestCase):
         session = store.load("bio")
         session.subskills[0].evidence_since_level = [{"kind": "apply", "recall": "unprompted"}]
         store.save(session)
-        self.cli("review", "log", "bio", "cells", "--outcome", "pass", "--question", "Why?")
+        self.cli("review", "log", "bio", "cells", "--outcome", "pass", "--question", "Why?", "--answer", "In their words")
+        self.assertIn("A: In their words", self.cli("resume", "bio"))
         recap = self.cli("review", "recap")
         self.assertIn("./tutor promote bio cells", recap)
         self.assertIn("only if earned across all checks", recap)

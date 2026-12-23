@@ -119,6 +119,7 @@ class CheckRecord:
     mixed: str = ""  # "" | cold | repair (cross-course mixed review)
     question: str = ""  # what was asked
     answer: str = ""  # what the learner said, in their words
+    rested_days: Optional[float] = None  # days since last checked or explained, 0 on the same day, None on old checks
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -43,6 +43,13 @@ def is_cold(session: Session, sub: Subskill, now: datetime) -> bool:
     return at is not None and now >= at
 
 
+def rested_days(session: Session, sub: Subskill, now: datetime) -> float:
+    """Days this skill was left alone before now, or 0 if it was checked or explained the same day."""
+    touched = [parse_utc_iso(raw) for raw in (sub.last_checked_at, session.explained_at.get(sub.id))]
+    last = max((at for at in touched if at), default=None)
+    return round((now - last).total_seconds() / 86400, 2) if last and is_cold(session, sub, now) else 0.0
+
+
 def has_cold_pass(sub: Subskill) -> bool:
     return any(e.get("cold") and e.get("devil_advocate") != "caved" for e in sub.evidence_since_level)
 
@@ -85,7 +92,7 @@ def waits_until(session: Session, sub: Subskill, now: datetime) -> Optional[date
 def review_day_threshold(sub: Subskill) -> float:
     """Days until the next review: the interval scaled by learning speed, sooner after component misses."""
     stage = min(sub.review_stage, len(DAY_INTERVALS) - 1)
-    days = max(0.5, round(DAY_INTERVALS[stage] * topic_learning_speed(sub), 2))
+    days = round(DAY_INTERVALS[stage] * topic_learning_speed(sub), 2)
     return max(0.5, days / (1.0 + 0.5 * sub.upward_penalty))
 
 

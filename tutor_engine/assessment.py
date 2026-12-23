@@ -22,10 +22,11 @@ from .models import (
     Session,
     Subskill,
     clip,
+    next_day,
     parse_utc_iso,
     utc_now_iso,
 )
-from .spaced_review import apply_fire_credit, apply_fire_penalty, has_cold_pass, is_cold, waits_until
+from .spaced_review import apply_fire_credit, apply_fire_penalty, has_cold_pass, is_cold, rested_days, waits_until
 
 RETAKE_DAYS = 30
 
@@ -366,7 +367,9 @@ def _apply_recall_guardrails(
     """Apply anti-parroting and retry-after-nudge downgrades to claimed unprompted recall."""
     if recall != "unprompted" or cold:
         return recall, False, []
-    if sub.just_explained_turn is not None and (session.turn - sub.just_explained_turn) <= 2:
+    explained = parse_utc_iso(session.explained_at.get(sub.id))
+    explained_today = explained is None or now < next_day(explained)
+    if sub.just_explained_turn is not None and session.turn - sub.just_explained_turn <= 2 and explained_today:
         return (
             "post_explanation",
             True,
@@ -577,7 +580,7 @@ def _record_teaching_check(
                 sub.review_stage = min(len(DAY_INTERVALS) - 1, sub.review_stage + 1)
             wait = f"in about {DAY_INTERVALS[sub.review_stage]} days" if sub.review_stage else "tomorrow"
             guidance.append(f"Spaced review PASSED on '{sub.id}'. Next one {wait}.")
-        if session.phase == "teaching":
+        if session.phase == "teaching" and sub in session.active_subskills():
             if sub.level == 3 and cold and effective_recall == "unprompted" and not session.embodied:
                 session.current_focus = sub.id  # one more question from here can finish the level
             elif sub.id == session.current_focus and waits_until(session, sub, parse_utc_iso(now)):
@@ -696,6 +699,7 @@ def record_check(
     now = utc_now_iso()
     old_level = sub.level
     cold = is_cold(session, sub, parse_utc_iso(now))
+    rested = rested_days(session, sub, parse_utc_iso(now))
     effective_recall, auto_adjusted_recall, guidance = _apply_recall_guardrails(
         session, sub, outcome, recall, cold, parse_utc_iso(now)
     )
@@ -776,6 +780,7 @@ def record_check(
         auto_adjusted_recall=auto_adjusted_recall,
         question=question.strip(),
         answer=answer.strip(),
+        rested_days=rested,
     )
     session.checks.append(check)
     missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
