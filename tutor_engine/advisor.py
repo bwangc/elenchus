@@ -1,4 +1,4 @@
-"""Pedagogical next-action advisor, skepticism calibration, and fragility analytics."""
+"""Pedagogical next-action advisor, skepticism tiers, and fragility analytics."""
 
 from __future__ import annotations
 
@@ -49,43 +49,6 @@ def skepticism_tier(level: int, mode: str, difficulty: str) -> tuple[str, str]:
         "points, where you test decisive independent lines of evidence (source_critique) rather than "
         "manufacturing fringe counter-arguments.",
     )
-
-
-def calibration_stats(session: Session) -> dict[str, Any]:
-    """Compute Jane Street-style epistemic calibration metrics from confidence-tagged checks."""
-    samples = [c for c in session.checks if c.confidence is not None and c.recall != "scaffold"]
-    if not samples:
-        return {"count": 0}
-
-    brier_sum = 0.0
-    conf_sum = 0.0
-    acc_sum = 0.0
-    overconfident_misses = 0
-    underconfident_hits = 0
-
-    for c in samples:
-        assert c.confidence is not None
-        y = 1.0 if (c.outcome == "pass" and c.devil_advocate != "caved") else 0.0
-        brier_sum += (c.confidence - y) ** 2
-        conf_sum += c.confidence
-        acc_sum += y
-        if c.confidence >= 0.8 and y == 0.0:
-            overconfident_misses += 1
-        if c.confidence <= 0.4 and y == 1.0:
-            underconfident_hits += 1
-
-    n = len(samples)
-    mean_conf = conf_sum / n
-    accuracy = acc_sum / n
-    return {
-        "count": n,
-        "brier_score": round(brier_sum / n, 4),
-        "mean_confidence": round(mean_conf, 3),
-        "accuracy": round(accuracy, 3),
-        "calibration_bias": round(mean_conf - accuracy, 3),  # >0 overconfident, <0 underconfident
-        "overconfident_misses": overconfident_misses,
-        "underconfident_hits": underconfident_hits,
-    }
 
 
 def weakest_areas(session: Session) -> list[dict[str, Any]]:

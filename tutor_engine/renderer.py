@@ -7,7 +7,6 @@ from typing import Any, Optional
 
 from .models import CheckRecord, Session, Subskill, parse_utc_iso
 from .rules import (
-    calibration_stats,
     due_reviews,
     facet_coverage_summary,
     missing_promotion_requirements,
@@ -188,16 +187,6 @@ def render_verbose_status(session: Session) -> str:
                 f"lapses={r['lapses']}{pen_txt}{ko_txt})"
             )
 
-    cal = calibration_stats(session)
-    if cal["count"] > 0:
-        bias = cal["calibration_bias"]
-        bias_label = "overconfident" if bias > 0.05 else ("underconfident" if bias < -0.05 else "well-calibrated")
-        lines.append(
-            f"\nCalibration ({cal['count']} checks): Brier={cal['brier_score']} | "
-            f"Conf={int(cal['mean_confidence'] * 100)}% vs Acc={int(cal['accuracy'] * 100)}% ({bias_label}) | "
-            f"High-conf misses={cal['overconfident_misses']}"
-        )
-
     if session.overrides:
         lines.append(f"\nUser-Requested Overrides ({len(session.overrides)}):")
         for ovr in session.overrides[-5:]:
@@ -243,14 +232,6 @@ def render_summary(session: Session) -> str:
             conf = f" [{int(th.confidence * 100)}%]" if th.confidence is not None else ""
             crux = f" — crux: {th.crux}" if th.crux else ""
             lines.append(f"  - [{th.id}] ({th.subskill_id}, {th.status}){conf}: {th.claim}{crux}")
-
-    cal = calibration_stats(session)
-    if cal["count"] > 0:
-        lines.append(
-            f"\nEpistemic Calibration: Brier={cal['brier_score']} over {cal['count']} estimates "
-            f"(mean conf {int(cal['mean_confidence'] * 100)}%, accuracy {int(cal['accuracy'] * 100)}%, "
-            f"high-conf misses={cal['overconfident_misses']})."
-        )
 
     if session.overrides:
         lines.append(f"\nUser-Requested Overrides ({len(session.overrides)}):")

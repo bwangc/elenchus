@@ -622,7 +622,6 @@ def record_check(
     recall: str = "unprompted",
     is_review: bool = False,
     devil_advocate: str = "not_tested",
-    confidence: Optional[float] = None,
     flaw: Optional[str] = None,
     facet: Optional[str] = None,
     note: str = "",
@@ -652,8 +651,6 @@ def record_check(
         raise ValueError(
             f"Invalid devil_advocate '{devil_advocate}'. Must be one of {VALID_DEVIL_ADVOCATE}."
         )
-    if confidence is not None and not (0.0 <= confidence <= 1.0):
-        raise ValueError(f"Confidence must be in [0.0, 1.0], got {confidence}.")
     if flaw is not None and flaw not in VALID_OPEN_FLAWS:
         raise ValueError(f"Invalid flaw '{flaw}'. Must be one of {VALID_OPEN_FLAWS}.")
 
@@ -730,12 +727,6 @@ def record_check(
             f"({'|'.join(VALID_OPEN_FLAWS)}) — never fail a take merely for disagreeing with consensus."
         )
 
-    if confidence is not None and confidence >= 0.8 and outcome != "pass":
-        guidance.append(
-            f"CALIBRATION ALERT: High-confidence miss ({int(confidence * 100)}% confident, outcome={outcome}). "
-            "Great moment to log the underlying misconception."
-        )
-
     check = CheckRecord(
         id=f"chk-{len(session.checks) + 1:04d}",
         turn=session.turn,
@@ -747,7 +738,6 @@ def record_check(
         recall=effective_recall,
         is_review=is_review,
         devil_advocate=devil_advocate,
-        confidence=confidence,
         flaw=flaw,
         facet=facet,
         note=note,

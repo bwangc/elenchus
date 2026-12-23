@@ -465,7 +465,6 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
         recall=args.recall,
         is_review=args.review,
         devil_advocate=args.devil_advocate,
-        confidence=args.confidence,
         flaw=args.flaw,
         facet=args.facet,
         note=args.note or "",
@@ -863,10 +862,9 @@ def _cmd_history(args: argparse.Namespace, store: SessionStore) -> int:
     for c in checks:
         rev = {"cold": " [MIXED]", "repair": " [REPAIR]"}.get(c.mixed, " [REVIEW]" if c.is_review else "")
         da = f" [DA:{c.devil_advocate}]" if c.devil_advocate != "not_tested" else ""
-        conf = f" conf={int(c.confidence * 100)}%" if c.confidence is not None else ""
         flaw = f" flaw={c.flaw}" if c.flaw else ""
         lvl = f" L{c.level_before}->{c.level_after}" if c.level_before != c.level_after else f" L{c.level_after}"
-        print(f"  t{c.turn:<3} {c.subskill_id:<22} {c.outcome:<7} {c.kind:<12} ({c.recall}){rev}{da}{flaw}{conf}{lvl}")
+        print(f"  t{c.turn:<3} {c.subskill_id:<22} {c.outcome:<7} {c.kind:<12} ({c.recall}){rev}{da}{flaw}{lvl}")
         if c.question:
             print(f"       Q: {c.question}")
         if c.note:
@@ -1052,7 +1050,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--recall", default="unprompted", choices=VALID_RECALL_MODES)
     sp.add_argument("--review", action="store_true", help="Mark this check as an unannounced spaced review")
     sp.add_argument("--devil-advocate", default="not_tested", choices=VALID_DEVIL_ADVOCATE)
-    sp.add_argument("--confidence", type=float, default=None, help="Optional learner confidence in [0.0, 1.0]")
     sp.add_argument(
         "--flaw",
         default=None,
@@ -1285,7 +1282,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--force", action="store_true", help="Start early, still requiring target levels to complete")
     sp.set_defaults(func=_cmd_final_start)
 
-    sp = sub.add_parser("summary", help="Show weakest areas, misconceptions, and calibration summary")
+    sp = sub.add_parser("summary", help="Show weakest areas, misconceptions, and what has held")
     sp.add_argument("slug")
     sp.set_defaults(func=_cmd_summary)
 

@@ -376,6 +376,12 @@ def retention(sessions: list[Session]) -> dict[str, tuple[int, int]]:
     return {name: (held, asked) for name, (held, asked) in counts.items()}
 
 
+def retention_line(sessions: list[Session]) -> str:
+    """One plain sentence on what has lasted, or "" before anything was asked on a later day."""
+    parts = [f"{held} of {asked} after {name}" for name, (held, asked) in retention(sessions).items() if asked]
+    return f"Held from memory: {', '.join(parts)}." if parts else ""
+
+
 def set_skip(session: Session, key: str, undo: bool = False, now: Optional[datetime] = None) -> None:
     """Skip "*" (the course) or one skill for 12 hours, dropping skips that have run out."""
     now = _now(now)
@@ -420,7 +426,8 @@ def _recap_lines(entries: list[Entry]) -> list[str]:
 
 def render_recap(sessions: list[Session], now: Optional[datetime] = None) -> str:
     entries = sitting(sessions, now)
-    return "\n".join(_recap_lines(entries)) if entries else "No mixed review in the last 3 hours. Run './tutor review'."
+    held = [line] if (line := retention_line(sessions)) else []
+    return "\n".join(_recap_lines(entries) + held) if entries else "No mixed review in the last 3 hours. Run './tutor review'."
 
 
 def _repair_lines(entry: Entry) -> list[str]:

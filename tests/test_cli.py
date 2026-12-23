@@ -121,8 +121,6 @@ class TestTutorCLI(unittest.TestCase):
             "exercise",
             "--recall",
             "unprompted",
-            "--confidence",
-            "0.85",
             "--note",
             "Constructed ref None soundness bug",
         )
@@ -139,8 +137,6 @@ class TestTutorCLI(unittest.TestCase):
             "unprompted",
             "--devil-advocate",
             "held",
-            "--confidence",
-            "0.9",
             "--note",
             "Defended why eta-expansion restores polymorphism",
         )
