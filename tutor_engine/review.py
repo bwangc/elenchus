@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import NamedTuple, Optional
 
-from .advisor import skepticism_tier
+from .advisor import VERDICT, skepticism_tier
 from .assessment import apply_review_lapse, evidence_entry, missing_promotion_requirements
 from .curriculum import facet_coverage_summary
 from .graph import SkillGraph
@@ -434,6 +434,7 @@ def _repair_lines(entry: Entry) -> list[str]:
         f"REPAIR: {session.topic}, {session.slug} / {cold.subskill_id} ({cold.outcome})",
         f"Question asked: {cold.question}",
         f"Gap: {cold.note}",
+        VERDICT,
         move,
         f"Then run: {_fix_command(*entry.key)}",
         "--gap is required on a fail. There is no second follow-up.",
@@ -492,7 +493,8 @@ def render_review(sessions: list[Session], now: Optional[datetime] = None) -> st
         if pick:
             lines += ["Ask the learner: stop here or five more? Only if they continue:", ""]
     if pick:
-        return "\n".join(lines + _ask_lines(pick, asked % BLOCK + 1))
+        verdict = [f"First, on their last answer: {VERDICT}", ""] if entries else []
+        return "\n".join(verdict + lines + _ask_lines(pick, asked % BLOCK + 1))
     lines.append("NOTHING DUE.")
     if entries and asked % BLOCK:
         lines += _recap_lines(entries)
