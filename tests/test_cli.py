@@ -9,8 +9,10 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
-from tutor_engine.cli import main as cli_main
+from tutor_engine.cli import _print_next_action, main as cli_main
+from tutor_engine.models import Session, Subskill
 
 
 class TestTutorCLI(unittest.TestCase):
@@ -31,6 +33,13 @@ class TestTutorCLI(unittest.TestCase):
         with redirect_stdout(out), redirect_stderr(err):
             code = cli_main(argv)
         return code, out.getvalue(), err.getvalue()
+
+    def set_level(self, slug: str, *skills: str, level: int = 4) -> None:
+        for sid in skills:
+            code, _, err = self.run_cli(
+                "override", "level", slug, sid, str(level), "--approved-by-user", "--reason", "test setup"
+            )
+            self.assertEqual(code, 0, err)
 
     def test_course_saved_with_an_unknown_check_field_still_opens(self) -> None:
         self.run_cli("init", "algebra", "--topic", "Algebra", "--mode", "exact", "--subskill", "groups:Groups")
@@ -102,7 +111,8 @@ class TestTutorCLI(unittest.TestCase):
             "poly-variants=3",
         )
         self.assertEqual(code, 0)
-        self.assertIn("████████░░", out)
+        self.assertIn("Placed at 3 for now: hm-inference", out)
+        self.assertNotIn("████████░░", out)
         self.assertIn("<- current focus", out)
 
         # Log misconception and check promotion
@@ -779,7 +789,8 @@ class TestTutorCLI(unittest.TestCase):
 
         run("init", "--topic", "Demo", "--mode", "exact",
             "--subskill", "left/a:A", "--subskill", "left/b:B", "--subskill", "right/c:C")
-        run("place", "a=4", "b=4")
+        run("place", "a=3", "b=3")
+        self.set_level("demo", "a", "b")
         run("final-start")
         run("check", "a", "--outcome", "pass")
         self.assertEqual(self.run_cli("check", "demo", "c", "--outcome", "pass", "--kind", "integrative")[0], 1)
@@ -791,7 +802,8 @@ class TestTutorCLI(unittest.TestCase):
 
         run("branch", "right")
         self.assertFalse(state()["final_assessment"]["active"])
-        run("place", "c=4")
+        run("place", "c=3")
+        self.set_level("demo", "c")
         run("final-start")
         run("check", "c", "--outcome", "pass")
         right = state()["final_assessment"]
@@ -808,6 +820,8 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(state()["completed_branches"], ["left", "right"])
 
         run("check", "c", "--outcome", "partial", "--review")
+        self.assertEqual(state()["phase"], "completed")
+        run("check", "c", "--outcome", "fail", "--review")
         self.assertEqual(state()["phase"], "teaching")
         self.assertEqual(state()["completed_branches"], ["left"])
         self.assertEqual(state()["current_focus"], "c")
@@ -906,13 +920,17 @@ class TestTutorCLI(unittest.TestCase):
             "init", "course", "--topic", "Course", "--mode", "exact", "--target", "5",
             "--subskill", "a:Foundations",
         )
-        self.run_cli("place", "course", "a=4")
-        code, out, err = self.run_cli("check", "course", "a", "--outcome", "pass", "--kind", "edge_case")
+        self.run_cli("place", "course", "a=3")
+        self.set_level("course", "a")
+        code, out, err = self.run_cli(
+            "check", "course", "a", "--outcome", "pass", "--kind", "edge_case", "--question", "Why?", "--answer", "So."
+        )
         self.assertEqual(code, 0, err)
         self.assertIn("1 teach_back pass", out)
         code, out, err = self.run_cli("check", "course", "a", "--outcome", "pass", "--kind", "teach_back")
         self.assertEqual(code, 0, err)
-        self.assertIn("t1 edge_case(unprompted), t2 teach_back(unprompted)", out)
+        self.assertIn("t2 edge_case(unprompted): Q: Why? | A: So.", out)
+        self.assertIn("t3 teach_back(unprompted): nothing saved", out)
         self.assertIn("PRE-PROMOTE AUDIT", out)
         self.assertIn("Across ALL checks on 'a'", out)
         self.assertIn("without you filling in missing terms", out)
@@ -921,8 +939,6 @@ class TestTutorCLI(unittest.TestCase):
         self.assertNotIn("LEVEL UP", out)
 
     def test_media_wikimedia_search_formatting(self) -> None:
-        from unittest.mock import patch
-
         fake_api = {
             "query": {
                 "pages": {
@@ -1050,6 +1066,139 @@ class TestTutorCLI(unittest.TestCase):
         code, out, err = self.run_cli("promote", "habit", "a", "--reason", "Debriefed real field rep")
         self.assertEqual(code, 0, err)
         self.assertIn("promoted 2 -> 3", out)
+
+    def init_course(self, *extra: str) -> str:
+        code, out, err = self.run_cli(
+            "init", "course", "--topic", "Course", "--mode", "exact",
+            "--subskill", "a:Foundations", "--subskill", "b:Applications", *extra,
+        )
+        self.assertEqual(code, 0, err)
+        return out
+
+    def saved(self) -> dict:
+        return json.loads((self.state_dir / "course.json").read_text(encoding="utf-8"))
+
+    def test_goals_are_set_at_init_and_later(self) -> None:
+        out = self.init_course("--goal", "a:Solve x: by hand", "--destination", "Why does it work?")
+        self.assertIn("Tip: no goal yet for b.", out)
+        self.assertIn("./tutor subskill goal course", out)
+        self.assertEqual(self.saved()["destination"], {"question": "Why does it work?"})
+        plain_map = self.run_cli("map", "course")[1]
+
+        self.assertEqual(self.run_cli("subskill", "goal", "course", "b", "Pick the right method")[0], 0)
+        self.assertEqual([s["description"] for s in self.saved()["subskills"]],
+                         ["Solve x: by hand", "Pick the right method"])
+        for args in (("map", "course", "--verbose"), ("resume", "course")):
+            out = self.run_cli(*args)[1]
+            self.assertIn("Destination: Why does it work? (no first answer yet)", out)
+            self.assertIn("Solve x: by hand", out)
+            self.assertIn("Pick the right method", out)
+        self.assertEqual(self.run_cli("map", "course")[1], plain_map)
+
+        for args in (("nope", "Task"), ("a", " ")):
+            self.assertEqual(self.run_cli("subskill", "goal", "course", *args)[0], 1)
+
+    def test_init_goals_on_branches_and_unknown_skills(self) -> None:
+        base = ("--topic", "T", "--mode", "exact", "--subskill", "one/a:A", "--subskill", "two/b:B")
+        code, out, err = self.run_cli("init", "tree", *base, "--goal", "a:Do A", "--goal", "b:Do B")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("no goal yet", out)
+        code, _, err = self.run_cli("init", "bad", *base, "--goal", "zzz:Do Z")
+        self.assertEqual(code, 1)
+        self.assertIn("zzz", err)
+        self.assertFalse((self.state_dir / "bad.json").exists())
+
+    def test_destination_keeps_the_first_answer_and_the_latest(self) -> None:
+        self.init_course()
+        self.assertIn("No destination question yet", self.run_cli("destination", "course")[1])
+        self.assertEqual(self.run_cli("destination", "course", "--answer", "hm")[0], 1)
+        out = self.run_cli("destination", "course", "--set", "Why does it work?")[1]
+        self.assertIn("ACTION:", out)
+        out = self.run_cli("destination", "course", "--answer", "No idea")[1]
+        self.assertIn("ACTION:", out)
+        self.assertIn("(first answer saved)", self.run_cli("resume", "course")[1])
+        self.assertNotIn("First day", self.run_cli("summary", "course")[1])
+        for words in ("Getting there", "Because of X"):
+            self.run_cli("destination", "course", "--answer", words)
+
+        path = self.state_dir / "course.json"
+        before = path.read_bytes(), path.stat().st_mtime_ns
+        with patch("tutor_engine.cli.SessionStore.transaction", side_effect=AssertionError("took the lock")):
+            shown = self.run_cli("destination", "course")[1]
+        self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), before)
+        self.assertNotIn("ACTION:", shown)
+        for out in (shown, self.run_cli("summary", "course")[1]):
+            self.assertRegex(
+                out, r"Why does it work\?\nFirst day \(\d{4}-\d\d-\d\d\): No idea\nNow \(\d{4}-\d\d-\d\d\): Because of X\n"
+            )
+
+    def test_check_and_probe_save_the_exchange(self) -> None:
+        self.init_course()
+        long_answer = "word " * 60 + "end"
+        reminder = "Reminder: pass --question and --answer"
+        for command, log, remark in (("diagnostic-q", "diagnostic_log", "summary"), ("check", "checks", "note")):
+            for spelling in ("--note", "--summary"):
+                code, out, err = self.run_cli(
+                    command, "course", "a", "--outcome", "pass", "--question", "What is 2+2?",
+                    "--answer", long_answer, spelling, "Knew it",
+                )
+                self.assertEqual(code, 0, err)
+                self.assertNotIn(reminder, out)
+                self.assertEqual(out.count("ACTION:"), 1)
+                entry = self.saved()[log][-1]
+                self.assertEqual((entry["question"], entry["answer"], entry[remark]),
+                                 ("What is 2+2?", long_answer, "Knew it"))
+            for partial in ((), ("--question", "Only the question")):
+                code, out, _ = self.run_cli(command, "course", "a", "--outcome", "pass", *partial)
+                self.assertEqual(code, 0)
+                self.assertEqual(out.count(reminder), 1)
+            if command == "diagnostic-q":
+                self.run_cli("place", "course", "a=2", "b=1", "--focus", "a")
+
+        self.assertIn(f"A: {long_answer}\n", self.run_cli("history", "course")[1])
+        verbose = self.run_cli("map", "course", "--verbose")[1]
+        self.assertIn("Q: What is 2+2?", verbose)
+        self.assertNotIn(long_answer, verbose)
+        self.assertLessEqual(max(len(x) for x in verbose.splitlines() if x.startswith("      A: ")), 9 + 160)
+
+    def test_next_action_printer_handles_new_and_missing_keys(self) -> None:
+        session = Session(slug="s", topic="S", created_at="", updated_at="", mode="exact",
+                          subskills=[Subskill(id="a", name="A")])
+        plan = {"action": "DONE_FOR_TODAY", "phase": "teaching", "recommendation": "Stop here."}
+        base = "ACTION: DONE_FOR_TODAY (phase=teaching, mode=exact)\n"
+        for extra, expected in (
+            ({}, base + "GUIDANCE: Stop here.\n"),
+            ({"goal": "Do A", "reply": ["One question.", "Then stop."], "log_with": "./tutor check s a",
+              "open_misconceptions": [{"id": "m1", "description": "Mix-up"}]},
+             base + "GOAL: Do A\nGUIDANCE: Stop here.\nOPEN MISCONCEPTIONS:\n  - [m1] Mix-up\n"
+             "REPLY:\n  - One question.\n  - Then stop.\nLOG WITH: ./tutor check s a\n"),
+        ):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                _print_next_action(session, {**plan, **extra})
+            self.assertEqual(out.getvalue(), expected)
+
+    def test_final_start_prints_the_shared_action_block(self) -> None:
+        self.init_course()
+        self.run_cli("place", "course", "a=3", "b=3")
+        self.set_level("course", "a", "b")
+        code, out, err = self.run_cli("final-start", "course")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out.endswith(self.run_cli("next", "course")[1]))
+
+    def test_list_and_summary_report_retention(self) -> None:
+        self.init_course()
+        self.run_cli("place", "course", "a=2", "b=1")
+        for _ in range(2):
+            self.run_cli("check", "course", "a", "--outcome", "pass")
+        for args in (("list",), ("summary", "course")):
+            self.assertNotIn("Held from memory", self.run_cli(*args)[1])
+        data = self.saved()
+        data["checks"][0]["timestamp"] = "2026-01-01T12:00:00+00:00"
+        data["checks"][1]["timestamp"] = "2026-01-04T12:00:00+00:00"
+        (self.state_dir / "course.json").write_text(json.dumps(data), encoding="utf-8")
+        for args in (("list",), ("summary", "course")):
+            self.assertIn("Held from memory: 1 of 1 after 1-6 days.", self.run_cli(*args)[1])
 
 
 if __name__ == "__main__":

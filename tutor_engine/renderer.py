@@ -81,14 +81,44 @@ def _status_tag(session: Session, sub: Subskill) -> str:
     return ""
 
 
+def _clip(text: str, limit: int = 160) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def destination_lines(session: Session) -> list[str]:
+    """The question the course ends on, then the learner's first and latest answers."""
+    dest = session.destination
+    if not dest.get("question"):
+        return []
+    lines = [dest["question"]]
+    for slot, label in (("first", "First day"), ("last", "Now")):
+        if dest.get(slot):
+            at = parse_utc_iso(dest.get(f"{slot}_at"))
+            day = f" ({at.astimezone().date()})" if at else ""
+            lines.append(f"{label}{day}: {dest[slot]}")
+    return lines
+
+
+def _destination_status(session: Session) -> list[str]:
+    dest = session.destination
+    if not dest.get("question"):
+        return []
+    saved = "first answer saved" if dest.get("first") else "no first answer yet"
+    return [f"Destination: {' '.join(dest['question'].split())} ({saved})"]
+
+
 def _check_line(check: CheckRecord) -> str:
     review = " [REVIEW]" if check.is_review else ""
     facet = f" facet={check.facet}" if check.facet else ""
     flaw = f" flaw={check.flaw}" if check.flaw else ""
     note = f" — {check.note}" if check.note else ""
+    exchange = "".join(
+        f"\n      {label}: {_clip(text)}" for label, text in (("Q", check.question), ("A", check.answer)) if text
+    )
     return (
         f"  - t{check.turn} {check.subskill_id} {check.outcome} "
-        f"({check.kind}/{check.recall}{facet}{flaw}){review}{note}"
+        f"({check.kind}/{check.recall}{facet}{flaw}){review}{note}{exchange}"
     )
 
 
@@ -108,6 +138,7 @@ def render_resume(session: Session) -> str:
     emb = " | embodied" if session.embodied else ""
     lines = [
         f"{session.topic}{branch} | turn {session.turn} | target {session.target_level}/5 | {session.difficulty}{emb}",
+        *_destination_status(session),
     ]
     if session.phase == "diagnostic":
         lines.append("Skills: " + ", ".join(f"{s.id} ({s.name})" for s in active))
@@ -123,6 +154,7 @@ def render_resume(session: Session) -> str:
                 lines.append(f"Explained t{focus.just_explained_turn}. Re-test from a fresh angle.")
         recent = [c for c in session.checks if c.subskill_id in ids][-4:]
         lines.extend(_check_line(c) for c in recent)
+    lines.extend(f"Goal ({s.id}): {s.description}" for s in active if s.description)
     for entry in session.overrides:
         if entry["action"] == "rule" and (not entry.get("subskill_id") or entry["subskill_id"] in ids):
             lines.append(f"Approved rule ({entry.get('subskill_id', 'course')}): {entry['reason']}")
@@ -137,6 +169,7 @@ def render_verbose_status(session: Session) -> str:
         f"Phase: {session.phase} | Mode: {session.mode}{emb} | Target: {session.target_level}/5 | "
         f"Difficulty: {session.difficulty} | Turn: {session.turn}"
     )
+    lines.extend(_destination_status(session))
     if session.external_prereqs:
         lines.append(f"External prereqs: {', '.join(session.external_prereqs)}")
 
@@ -155,6 +188,8 @@ def render_verbose_status(session: Session) -> str:
             f"  - {sub.id} ({sub.level}/5, passes={sub.total_passes}, "
             f"fails={sub.total_fails}, lapses={sub.lapses}){prereq_txt}: {missing_txt}"
         )
+        if sub.description:
+            lines.append(f"      goal: {sub.description}")
         if sub.facets:
             cov, unc = facet_coverage_summary(sub)
             lines.append(

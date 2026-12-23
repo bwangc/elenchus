@@ -155,7 +155,7 @@ class TestBranchFlatten(unittest.TestCase):
         # 4. Refuses during an active final assessment
         self._init_branched_guitar("in-fa")
         self.ok("place", "in-fa", "open-chords=4", "chord-changes=4")
-        self.ok("final-start", "in-fa")
+        self.ok("final-start", "in-fa", "--force")
         code, _, err = self.cli("branch", "in-fa", "--flatten")
         self.assertEqual(code, 1)
         self.assertIn("final assessment", err.lower())

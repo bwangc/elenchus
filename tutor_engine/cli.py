@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import review
+from .curriculum import answer_destination, set_destination
 from .files import atomic_write
 from .graph_widget import (
     graph_output_path,
@@ -31,6 +32,7 @@ from .models import (
 )
 from .renderer import (
     build_learner_profile,
+    destination_lines,
     render_learner_profile,
     render_resume,
     render_skill_map,
@@ -70,6 +72,14 @@ def _parse_kv(raw: str, sep: str = ":") -> tuple[str, str]:
         raise ValueError(f"Expected 'id{sep}Name' format, got {raw!r}.")
     left, right = raw.split(sep, 1)
     return left.strip(), right.strip()
+
+
+def _set_goal(session: Session, subskill_id: str, goal: str) -> Subskill:
+    sub = session.get_subskill(subskill_id)
+    if not goal.strip():
+        raise ValueError(f"Pass an observable task for '{sub.id}'.")
+    sub.description = goal.strip()
+    return sub
 
 
 def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
@@ -154,6 +164,12 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         subskills=subskills,
     )
 
+    for goal_raw in args.goal or []:
+        sid, goal = _parse_kv(goal_raw)
+        _set_goal(session, sanitize_slug(sid), goal)
+    if args.destination is not None:
+        set_destination(session, args.destination)
+
     prereq_count = 0
     for pr_raw in args.prereq or []:
         target_sid, prereqs_csv = _parse_kv(pr_raw, ":")
@@ -203,6 +219,12 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
             "Tip: 10+ flat subskills — consider consolidating overlapping nodes into --facet items, "
             "or splitting into a 2-level --branch tree if the topic genuinely spans broad domains/tiers."
         )
+    no_goal = [s.id for s in session.subskills if not s.description]
+    if no_goal:
+        print(
+            f"Tip: no goal yet for {', '.join(no_goal)}. "
+            f"Set each with: ./tutor subskill goal {session.slug} <id> \"observable task\""
+        )
     print("")
     _print_next_action(session)
     return 0
@@ -231,6 +253,8 @@ def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
     due = sum(len(review.eligible(s)) for s in sessions)
     if due:
         print(f"Reviews due: {due}. Run './tutor review'.")
+    if held := review.retention_line(sessions):
+        print(held)
     _warn_damaged(damaged)
     return 0
 
@@ -373,6 +397,8 @@ def _print_next_action(session: Session, plan: Optional[dict[str, Any]] = None) 
     tier = f", skepticism={plan['skepticism_tier']}" if plan.get("skepticism_tier") else ""
     emb = ", embodied=on" if session.embodied else ""
     print(f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{emb}{tier})")
+    if plan.get("goal"):
+        print(f"GOAL: {plan['goal']}")
     print(f"GUIDANCE: {plan['recommendation']}")
     if plan.get("missing_for_next_level"):
         print("MISSING FOR NEXT LEVEL:")
@@ -392,10 +418,12 @@ def _print_next_action(session: Session, plan: Optional[dict[str, Any]] = None) 
         for th in plan["active_theses"]:
             conf = f" ({int(th['confidence'] * 100)}%)" if th.get("confidence") is not None else ""
             print(f"  - [{th['id']}]{conf} {th['claim']}")
-    if plan.get("discipline_pulse"):
-        print("DISCIPLINE PULSE (anti-drift):")
-        for line in plan["discipline_pulse"]:
-            print(f"  ! {line}")
+    if plan.get("reply"):
+        print("REPLY:")
+        for line in plan["reply"]:
+            print(f"  - {line}")
+    if plan.get("log_with"):
+        print(f"LOG WITH: {plan['log_with']}")
 
 
 def _cmd_next(args: argparse.Namespace, store: SessionStore) -> int:
@@ -407,14 +435,21 @@ def _cmd_next(args: argparse.Namespace, store: SessionStore) -> int:
     return 0
 
 
+def _remind_exchange(args: argparse.Namespace) -> None:
+    if not (args.question and args.answer):
+        print("Reminder: pass --question and --answer to save what you asked and what the learner said.")
+
+
 def _cmd_diagnostic_q(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     record_diagnostic_question(
         session=session,
         subskill_id=args.subskill,
         outcome=args.outcome,
-        summary=args.summary,
+        summary=args.note,
         difficulty_band=args.band,
+        question=args.question,
+        answer=args.answer,
     )
     added_mcs = [add_misconception(session, args.subskill, desc) for desc in (args.add_mc or [])]
     store.save(session)
@@ -424,12 +459,9 @@ def _cmd_diagnostic_q(args: argparse.Namespace, store: SessionStore) -> int:
     )
     for mc in added_mcs:
         print(f"Logged misconception {mc.id} on '{mc.subskill_id}': {mc.description}")
-    plan = next_action(session)
-    print(f"NEXT: {plan['recommendation']}")
-    if plan.get("discipline_pulse"):
-        print("DISCIPLINE PULSE (anti-drift):")
-        for line in plan["discipline_pulse"]:
-            print(f"  ! {line}")
+    _remind_exchange(args)
+    print("")
+    _print_next_action(session)
     return 0
 
 
@@ -467,11 +499,13 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
         devil_advocate=args.devil_advocate,
         flaw=args.flaw,
         facet=args.facet,
-        note=args.note or "",
+        note=args.note,
+        question=args.question,
+        answer=args.answer,
     )
     added_mcs = [add_misconception(session, args.subskill, desc) for desc in (args.add_mc or [])]
     resolved_mcs = [
-        resolve_misconception(session, mc_id, note=args.note or "")
+        resolve_misconception(session, mc_id, note=args.note)
         for mc_id in (args.resolve_mc or [])
     ]
     store.save(session)
@@ -489,6 +523,7 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
         print(f"  - resolved {mc.id}: {mc.description}")
     for g in res.guidance:
         print(f"  * {g}")
+    _remind_exchange(args)
     plan = next_action(session)
     # A review or focus change can make the next action about a different skill.
     repeated = (
@@ -652,6 +687,32 @@ def _cmd_subskill(args: argparse.Namespace, store: SessionStore) -> int:
         store.save(session)
         print(f"Removed subskill '{removed.id}' ({removed.name}).")
         print(render_skill_map(session))
+    elif args.sub_action == "goal":
+        sub = _set_goal(session, args.id, args.goal)
+        store.save(session)
+        print(f"Goal for '{sub.id}': {sub.description}")
+    return 0
+
+
+def _cmd_destination(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    if args.set is not None:
+        set_destination(session, args.set)
+    if args.answer is not None:
+        answer_destination(session, args.answer)
+    changed = _writes_session(args)
+    if changed:
+        store.save(session)
+    lines = destination_lines(session)
+    if not lines:
+        print(f"No destination question yet. Set one with: ./tutor destination {session.slug} --set \"question\"")
+        return 0
+    print("\n".join(lines))
+    if len(lines) == 1:
+        print("No answer saved yet.")
+    if changed:
+        print("")
+        _print_next_action(session)
     return 0
 
 
@@ -838,18 +899,18 @@ def _cmd_final_start(args: argparse.Namespace, store: SessionStore) -> int:
         store.save(session)
     print(f"{'Continuing' if resuming else 'Started'} final mixed assessment (attempt #{fa.attempt_number}).")
     print(render_skill_map(session))
-    plan = next_action(session)
-    print(f"NEXT: {plan['recommendation']}")
-    if plan.get("discipline_pulse"):
-        print("DISCIPLINE PULSE (anti-drift):")
-        for line in plan["discipline_pulse"]:
-            print(f"  ! {line}")
+    print("")
+    _print_next_action(session)
     return 0
 
 
 def _cmd_summary(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     print(render_summary(session))
+    if held := review.retention_line([session]):
+        print(f"\n{held}")
+    if session.destination.get("first") and session.destination.get("last"):
+        print("\n" + "\n".join(destination_lines(session)))
     return 0
 
 
@@ -867,6 +928,8 @@ def _cmd_history(args: argparse.Namespace, store: SessionStore) -> int:
         print(f"  t{c.turn:<3} {c.subskill_id:<22} {c.outcome:<7} {c.kind:<12} ({c.recall}){rev}{da}{flaw}{lvl}")
         if c.question:
             print(f"       Q: {c.question}")
+        if c.answer:
+            print(f"       A: {c.answer}")
         if c.note:
             print(f"       {c.note}")
     return 0
@@ -878,6 +941,12 @@ class _StrictArgumentParser(argparse.ArgumentParser):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, **kwargs)
+
+
+def _add_exchange_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--question", default="", help="The question you asked")
+    p.add_argument("--answer", default="", help="What the learner said, in their words")
+    p.add_argument("--note", "--summary", default="", help="Your own remark on what they showed or missed")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -935,6 +1004,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help="Add competency facet 'subskill:facet_id:description' (repeatable)",
     )
+    sp.add_argument("--goal", action="append", help="Goal for a skill 'subskill:observable task' (repeatable)")
+    sp.add_argument("--destination", default=None, help="The question the course ends on")
     sp.add_argument(
         "--link",
         default=None,
@@ -1031,7 +1102,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("subskill")
     sp.add_argument("--outcome", required=True, choices=VALID_OUTCOMES)
     sp.add_argument("--band", default="medium", choices=["easy", "medium", "hard", "edge-case"])
-    sp.add_argument("--summary", default="", help="Brief note of what the user knew/missed")
+    _add_exchange_flags(sp)
     sp.add_argument("--add-mc", action="append", help="Also log a misconception on this subskill (repeatable)")
     sp.set_defaults(func=_cmd_diagnostic_q)
 
@@ -1063,7 +1134,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("--add-mc", action="append", help="Also log a misconception on this subskill (repeatable)")
     sp.add_argument("--resolve-mc", action="append", help="Also resolve misconception id(s) (repeatable)")
-    sp.add_argument("--note", default="", help="What the learner actually demonstrated or missed")
+    _add_exchange_flags(sp)
     sp.set_defaults(func=_cmd_check)
 
     sp = sub.add_parser("review", help="Mixed review across all courses: what to ask next (mentor view, read-only)")
@@ -1122,14 +1193,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--flatten", action="store_true", help="Merge all branches into one flat course")
     sp.set_defaults(func=_cmd_branch)
 
-    sp = sub.add_parser("subskill", help="Add or remove subskills mid-session")
+    sp = sub.add_parser("subskill", help="Add or remove subskills, or set their goals, mid-session")
     ss_sub = sp.add_subparsers(dest="sub_action", required=True)
     ss_add = ss_sub.add_parser("add", help="Add a subskill to the session")
     ss_add.add_argument("slug")
     ss_add.add_argument("id", help="Subskill identifier (e.g. probability-foundations)")
     ss_add.add_argument("name", help="Human-readable full subskill name")
     ss_add.add_argument("--short-name", default="", help="Optional punchy 2-3 word label for graph cards")
-    ss_add.add_argument("--level", type=int, choices=range(0, 6), default=0)
+    ss_add.add_argument("--level", type=int, choices=range(0, 4), default=0)
     ss_add.add_argument("--branch", default=None, help="Branch id (defaults to active branch)")
     ss_add.add_argument("--position", choices=["start", "end"], default="end")
     ss_add.add_argument("--description", default="")
@@ -1138,7 +1209,17 @@ def build_parser() -> argparse.ArgumentParser:
     ss_rm = ss_sub.add_parser("remove", help="Remove a subskill from the session")
     ss_rm.add_argument("slug")
     ss_rm.add_argument("id")
+    ss_goal = ss_sub.add_parser("goal", help="Set or replace what the learner should be able to do")
+    ss_goal.add_argument("slug")
+    ss_goal.add_argument("id")
+    ss_goal.add_argument("goal", help="An observable task")
     sp.set_defaults(func=_cmd_subskill)
+
+    sp = sub.add_parser("destination", help="Show or set the question the course ends on, and save answers to it")
+    sp.add_argument("slug")
+    sp.add_argument("--set", default=None, metavar="QUESTION", help="Set the question (fixed once it has an answer)")
+    sp.add_argument("--answer", default=None, help="Save the learner's words (the first is kept, later ones replace the latest)")
+    sp.set_defaults(func=_cmd_destination)
 
     sp = sub.add_parser("facet", help="Manage competency facets (internal breadth checklist) on a subskill")
     fa_sub = sp.add_subparsers(dest="facet_action", required=True)
@@ -1299,6 +1380,8 @@ def _writes_session(args: argparse.Namespace) -> bool:
         return False
     if args.command == "graph":
         return bool(args.link or args.unlink or args.sync is not None)
+    if args.command == "destination":
+        return args.set is not None or args.answer is not None
     return args.command not in {"resume", "map", "next", "summary", "history"}
 
 

@@ -6,10 +6,29 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from .assessment import missing_promotion_requirements
-from .curriculum import facet_coverage_summary, select_default_focus, unmet_prereqs
+from .curriculum import closing_question, facet_coverage_summary, select_default_focus, unmet_prereqs
 from .graph import suggest_diagnostic_node, weakest_ancestor_for_remediation
-from .models import LEVEL_LABELS, Misconception, Session
-from .spaced_review import due_reviews
+from .models import LEVEL_LABELS, VALID_OPEN_FLAWS, Misconception, Session, parse_utc_iso
+from .spaced_review import SITTING_GAP, due_reviews, has_cold_pass, waits_until
+
+REVIEW_EVERY_TURNS = 10
+
+# What the next reply to the learner should look like, by action.
+VERDICT = (
+    "Say plainly first whether they were right, half right or wrong, and what exactly was missing. "
+    "Never move on without a verdict."
+)
+ONE_QUESTION = "Then ask one question and stop. No second question, no level or logging talk."
+TEACHING_REPLY = [
+    VERDICT,
+    "Give background facts they cannot work out (who, when, what a thing is) as a short concrete scene. "
+    "Make them work out the why.",
+    ONE_QUESTION,
+]
+REVIEW_REPLY = [VERDICT, "Ask this as part of the conversation. Do not call it a review.", ONE_QUESTION]
+DIAGNOSTIC_REPLY = ["Do not teach, hint or correct anything yet.", "Ask one question, then stop."]
+FINAL_REPLY = ["Give no hints.", VERDICT, ONE_QUESTION]
+CLOSING_REPLY = [VERDICT, "Then tell them in plain words where they stand. No level or logging talk."]
 
 
 def skepticism_tier(level: int, mode: str, difficulty: str) -> tuple[str, str]:
@@ -84,34 +103,31 @@ def weakest_areas(session: Session) -> list[dict[str, Any]]:
     return rows
 
 
-def discipline_pulse(session: Session) -> Optional[list[str]]:
-    """Periodic anti-drift reminder injected on phase entry and every 3 turns/probes distilling SKILL.md."""
-    if session.phase == "diagnostic":
-        active_ids = {s.id for s in session.active_subskills()}
-        done = sum(1 for d in session.diagnostic_log if d.get("subskill_id") in active_ids)
-        if done == 0 or done % 3 == 0:
-            return [
-                "DIAGNOSTIC ONLY: Do not teach, hint, or explain anything until placement is done.",
-                "ONE QUESTION: Ask one question at a time (don't bundle two separate tasks with 'and'); end immediately after '?'.",
-                "STRICT GRADING: Vague or partial = 'partial', never 'pass'; never credit unexpressed insight.",
-            ]
-        return None
-    if session.phase not in ("teaching", "final_assessment"):
-        return None
-    if len(session.checks) == 0 or (session.turn > 0 and session.turn % 3 == 0):
-        return [
-            "SOCRATIC METHOD: teach primarily by asking questions that force the user to reason, predict, and explain — not by lecturing.",
-            "ONE QUESTION: Ask one question at a time (don't bundle two separate tasks with 'and'); end immediately after '?'.",
-            "ON A MISS: Narrow with a sharper question instead of giving the answer; explain briefly only after 2-3 misses or for underivable material, then re-test fresh.",
-            "STRICT GRADING: Vague or partial = 'partial', never 'pass'; never credit unexpressed insight.",
-            "EARN LEVELS: Judge holistic competence, don't flatter, and occasionally play devil's advocate on right answers.",
-        ]
-    return None
+def _check_command(session: Session, sid: str, kind: str = "explain", extra: str = "") -> str:
+    flaw = ' [--flaw ' + "|".join(VALID_OPEN_FLAWS) + "]" if session.mode == "open" else ""
+    return (
+        f"./tutor check {session.slug} {sid} --outcome pass|partial|fail --kind {kind} --recall unprompted "
+        f'--question "<what you asked>" --answer "<their words>" --note "<what it shows>"{extra}{flaw}'
+    )
 
 
 def _next_diagnostic_action(session: Session) -> dict[str, Any]:
     active_ids = {s.id for s in session.active_subskills()}
     done = sum(1 for d in session.diagnostic_log if d.get("subskill_id") in active_ids)
+    destination = session.destination
+    if destination.get("question") and not destination.get("first") and not session.diagnostic_log:
+        return {
+            "action": "DESTINATION_QUESTION",
+            "phase": "diagnostic",
+            "diagnostic_count": done,
+            "reply": DIAGNOSTIC_REPLY,
+            "log_with": f'./tutor destination {session.slug} --answer "<their words>"',
+            "recommendation": (
+                f"Ask this first, exactly as written: \"{destination['question']}\" "
+                "Tell the learner this is where the course ends and they are not expected to get it yet. "
+                "Save their words, then start the 3-5 probes. This one does not count as a probe."
+            ),
+        }
     ext_note = (
         f" External prereqs to keep on radar: {', '.join(session.external_prereqs)}."
         if session.external_prereqs
@@ -127,30 +143,33 @@ def _next_diagnostic_action(session: Session) -> dict[str, Any]:
         )
         if diag_pick.get("conflicts"):
             conflict_note = f" Prereq-postreq conflict(s): {', '.join(diag_pick['conflicts'])}."
+    sid = diag_pick["subskill_id"] if diag_pick else None
+    band = diag_pick["suggested_band"] if diag_pick else "medium"
+    common = {
+        "phase": "diagnostic",
+        "diagnostic_count": done,
+        "suggested_subskill_id": sid,
+        "goal": session.get_subskill(sid).description if sid else "",
+        "diagnostic_graph": diag_pick,
+        "external_prereqs": list(session.external_prereqs),
+        "reply": DIAGNOSTIC_REPLY,
+        "log_with": (
+            f"./tutor diagnostic-q {session.slug} {sid or '<skill>'} --outcome pass|partial|fail --band {band} "
+            '--question "<what you asked>" --answer "<their words>" --summary "<what it shows>"'
+        ),
+    }
     if done < 3:
-        bands = ["easy", "medium", "hard", "edge-case", "transfer"]
-        next_band = diag_pick["suggested_band"] if diag_pick else bands[min(done, len(bands) - 1)]
         return {
             "action": "DIAGNOSTIC_QUESTION",
-            "phase": "diagnostic",
-            "diagnostic_count": done,
-            "suggested_subskill_id": diag_pick["subskill_id"] if diag_pick else None,
-            "diagnostic_graph": diag_pick,
-            "external_prereqs": list(session.external_prereqs),
-            "discipline_pulse": discipline_pulse(session),
+            **common,
             "recommendation": (
-                f"Ask diagnostic question #{done + 1} (difficulty: {next_band}) without teaching.{pick_note}"
+                f"Ask diagnostic question #{done + 1} (difficulty: {band}) without teaching.{pick_note}"
                 f"{conflict_note} Stop immediately after the question.{ext_note}"
             ),
         }
     return {
         "action": "DIAGNOSTIC_OR_PLACE",
-        "phase": "diagnostic",
-        "diagnostic_count": done,
-        "suggested_subskill_id": diag_pick["subskill_id"] if diag_pick else None,
-        "diagnostic_graph": diag_pick,
-        "external_prereqs": list(session.external_prereqs),
-        "discipline_pulse": discipline_pulse(session),
+        **common,
         "recommendation": (
             f"{done} diagnostic questions logged. Either ask 1 more probe (up to 5 total){pick_note}"
             f"{conflict_note} or run 'place' to assign initial 0-5 levels and display the initial ASCII skill map.{ext_note}"
@@ -169,20 +188,66 @@ def _next_final_assessment_action(session: Session) -> dict[str, Any]:
             "subskill_id": remaining[0],
             "remaining_subskills": remaining,
             "integrative_passed": fa.integrative_passed,
-            "discipline_pulse": discipline_pulse(session),
+            "goal": session.get_subskill(remaining[0]).description,
+            "reply": FINAL_REPLY,
+            "log_with": _check_command(session, remaining[0]),
             "recommendation": (
                 f"Ask a mixed-assessment question testing '{remaining[0]}' "
                 f"(remaining subskills: {len(remaining)}, integrative_passed={fa.integrative_passed})."
             ),
         }
+    question = closing_question(session)
+    problem = (
+        f"Pose the question the course ends on, with its details changed so it is a new case: \"{question}\" "
+        if question
+        else "Pose ONE integrative problem combining 2+ subskills. "
+    )
     return {
         "action": "FINAL_INTEGRATIVE_PROBLEM",
         "phase": "final_assessment",
         "integrative_passed": fa.integrative_passed,
-        "discipline_pulse": discipline_pulse(session),
+        "reply": FINAL_REPLY,
+        "log_with": _check_command(session, "<skill>", kind="integrative"),
         "recommendation": (
-            "All individual subskills passed! Pose ONE integrative problem combining 2+ subskills "
-            "(log with --kind integrative)."
+            f"All individual subskills passed! {problem}"
+            "Log it with --kind integrative on the skill it leans on most."
+        ),
+    }
+
+
+def _review_to_offer(session: Session, now: datetime, teaching_id: str) -> Optional[dict[str, Any]]:
+    """One warm-up per sitting if something is due, then at most one review every ten turns."""
+    reviews = [r for r in due_reviews(session, now=now) if r["subskill_id"] != teaching_id]
+    if not reviews:
+        return None
+    asked = [c for c in session.checks if c.is_review or c.mixed]
+    last_turn = max([session.last_stealth_review_turn, *(c.turn for c in asked[-1:])])
+    this_sitting = any((at := parse_utc_iso(c.timestamp)) and now - at < SITTING_GAP for c in asked)
+    if (reviews[0]["day_due"] and not this_sitting) or session.turn - last_turn >= REVIEW_EVERY_TURNS:
+        return reviews[0]
+    return None
+
+
+def _done_for_today(session: Session, waits: dict[str, datetime]) -> dict[str, Any]:
+    at = min(waits.values())
+    skills = "; ".join(s.description or s.name for s in session.active_subskills() if s.id in waits)
+    step, proof, extra = (
+        ("doing a real rep", "a rep on a new day", "more reps today or harder questions")
+        if session.embodied
+        else ("answering again", "the later-day answer", "harder questions")
+    )
+    return {
+        "action": "DONE_FOR_TODAY",
+        "phase": "teaching",
+        "waiting_subskills": list(waits),
+        "available_at": at.isoformat(),
+        "reply": CLOSING_REPLY,
+        "recommendation": (
+            f"Lessons are done for today. Tell the learner in plain words what they can now do ({skills}). "
+            f"Say the next step is {step} on another day, because that is what proves it stuck. "
+            f"The earliest is {at.astimezone():%A %Y-%m-%d %H:%M}. Offer mixed review ('./tutor review'). "
+            f"If they want to keep going, offer {extra} that connect these ideas and log them as usual: "
+            f"they count as practice, but not as {proof}."
         ),
     }
 
@@ -198,13 +263,21 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
                 f"Every active subskill is at >= {session.target_level}/5! "
                 "Run 'final-start' and begin the final mixed assessment."
             ),
+            "reply": CLOSING_REPLY,
         }
 
-    # Check if an unannounced stealth review is due (periodic, not disruptive)
-    reviews = due_reviews(session, now=now)
-    turns_since_stealth = session.turn - session.last_stealth_review_turn
-    if reviews and (turns_since_stealth >= 6 or reviews[0]["days_since"] >= 1.0):
-        top = reviews[0]
+    waits = {s.id: at for s in active if (at := waits_until(session, s, now))}
+    if waits and all(s.id in waits for s in active if s.level < session.target_level):
+        return _done_for_today(session, waits)
+
+    # A pure read: never change the session here.
+    focus_id = session.current_focus
+    if focus_id not in active_ids or session.get_subskill(focus_id).level >= session.target_level:
+        focus_id = select_default_focus(session, now)
+    assert focus_id is not None
+
+    top = _review_to_offer(session, now, focus_id)
+    if top:
         active_theses = [
             t for t in session.theses if t.subskill_id == top["subskill_id"] and t.status == "active"
         ]
@@ -226,7 +299,9 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
             "subskill_id": top["subskill_id"],
             "review_info": top,
             "active_theses": [t.to_dict() for t in active_theses],
-            "discipline_pulse": discipline_pulse(session),
+            "goal": session.get_subskill(top["subskill_id"]).description,
+            "reply": REVIEW_REPLY,
+            "log_with": _check_command(session, top["subskill_id"], extra=" --review"),
             "recommendation": (
                 f"UNANNOUNCED SPACED REVIEW on '{top['subskill_id']}' ({top['name']}, currently {top['level']}/5; "
                 f"last checked {top['turns_since']} turns / {top['days_since']}d ago){ko_hint}. "
@@ -235,11 +310,6 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
             ),
         }
 
-    # Otherwise teach current focus (pure read — never mutate session state here)
-    focus_id = session.current_focus
-    if not focus_id or focus_id not in active_ids or session.get_subskill(focus_id).level >= session.target_level:
-        focus_id = select_default_focus(session)
-    assert focus_id is not None
     sub = session.get_subskill(focus_id)
     missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
     covered_facets, uncovered_facets = facet_coverage_summary(sub)
@@ -326,6 +396,12 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         )
         move = f"Focus on '{sub.id}' ({sub.name}, {sub.level}/{session.target_level}).{floor_txt} {style_hint}"
 
+    if missing and sub.level == 3 and not session.embodied and has_cold_pass(sub):
+        move += (
+            " They have already got this right from memory on a later day. Ask one more question on it from a different angle, "
+            "then promote if it is earned."
+        )
+
     if weak_prereqs:
         wp_str = ", ".join(f"{p.id} ({p.level}/5)" for p in weak_prereqs)
         move += f" Note: prerequisite(s) [{wp_str}] are still below 3/5 — watch for foundational gaps or offer to shore them up."
@@ -349,7 +425,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         if session.mode == "open":
             move += " Consider raising ONE high-leverage counter-example (comparative, not trivia) to test conviction."
         else:
-            move += " Consider playing devil's advocate ('are you sure? what about X?') to test conviction."
+            move += " Consider playing devil's advocate ('are you sure? what about X?') to test conviction, and give the verdict after they defend it."
 
     return {
         "action": "TEACH_FOCUS",
@@ -369,7 +445,11 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         "open_misconceptions": [m.to_dict() for m in sub_open_mcs],
         "active_theses": [t.to_dict() for t in sub_theses],
         "suggest_devil_advocate": suggest_devil,
-        "discipline_pulse": discipline_pulse(session),
+        "goal": sub.description,
+        "reply": TEACHING_REPLY,
+        "log_with": _check_command(
+            session, sub.id, kind="exercise" if session.embodied and sub.level >= 2 else "explain"
+        ),
         "recommendation": move,
     }
 
@@ -398,6 +478,13 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
                 f" Since then these slipped below target: {', '.join(f'{s.id} ({s.level}/5)' for s in slipped)}. "
                 f"If the learner wants to work on them, run {switch}'./tutor focus {session.slug} {first.id}' to reopen."
             )
+        first, last = session.destination.get("first"), session.destination.get("last")
+        then_and_now = (
+            " Show the learner their first answer to the question the course ends on beside their latest one, "
+            f"word for word. First: \"{first}\" Latest: \"{last}\""
+            if first and last
+            else ""
+        )
         return {
             "action": "COMPLETED",
             "phase": "completed",
@@ -411,7 +498,9 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
                     else "Run 'summary' for weakest areas and spaced-review plan."
                 )
                 + slipped_note
+                + then_and_now
             ),
+            "reply": CLOSING_REPLY,
         }
 
     if session.phase == "final_assessment":

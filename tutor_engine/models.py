@@ -67,9 +67,8 @@ APPLIED_KINDS = {
     "synthesis",
 }
 
-# Expanding spaced-review intervals (turns and calendar days)
-TURN_INTERVALS = [7, 12, 18, 28, 40]
-DAY_INTERVALS = [1, 3, 7, 14, 30]
+# Expanding spaced-review intervals in days. The first means the next day (see next_day).
+DAY_INTERVALS = [0.5, 3, 7, 14, 30]
 
 
 def utc_now_iso() -> str:
@@ -183,7 +182,7 @@ class Subskill:
     last_checked_at: Optional[str] = None
     last_reviewed_turn: Optional[int] = None
     last_reviewed_at: Optional[str] = None
-    review_stage: int = 0  # index into TURN_INTERVALS / DAY_INTERVALS
+    review_stage: int = 0  # index into DAY_INTERVALS
     lapses: int = 0
     total_passes: int = 0
     total_partials: int = 0

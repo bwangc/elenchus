@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 
 from .graph import SkillGraph, validate_dag
@@ -12,9 +13,10 @@ from .models import (
     Session,
     Subskill,
     Thesis,
+    parse_utc_iso,
     utc_now_iso,
 )
-from .spaced_review import frontier_compression_score
+from .spaced_review import is_cold, waits_until
 
 
 def active_skill(session: Session, sid: str) -> Subskill:
@@ -29,43 +31,37 @@ def unmet_prereqs(session: Session, subskill: Subskill, min_level: int = 3) -> l
     return SkillGraph(session).unmet_prereqs(subskill, min_level)
 
 
-def select_default_focus(session: Session) -> Optional[str]:
-    """Choose the next frontier subskill (prereqs solid first, lowest level, core fan-out, review compression)."""
-    active = session.active_subskills()
-    candidates = [s for s in active if s.level < session.target_level]
-    if not candidates:
-        return None
+def select_default_focus(session: Session, now: Optional[datetime] = None) -> Optional[str]:
+    """What to teach next: unlocked skills below 3, then ones to answer cold today, then the rest.
 
+    Ties go to the lowest level, then the skill most others depend on.
+    """
+    active = session.active_subskills()
+    now = now or parse_utc_iso(utc_now_iso())
     graph = SkillGraph(session)
     active_ids = {s.id for s in active}
-    frontier = []
-    branch_frontier = []
-    for sub in candidates:
+
+    def _key(sub: Subskill) -> tuple[int, int, int]:
         unmet = graph.unmet_prereqs(sub)
-        if not unmet:
-            frontier.append(sub)
-        elif all(p.id not in active_ids for p in unmet):
-            branch_frontier.append(sub)
+        if any(p.id in active_ids for p in unmet) or waits_until(session, sub, now):
+            tier = 3
+        elif sub.level < 3:
+            tier = 2 if unmet else 0  # unmet here means a prerequisite in another branch
+        else:
+            tier = 1 if is_cold(session, sub, now) else 2
+        return tier, sub.level, -len(graph.descendants(sub.id))
 
-    def _frontier_key(s: Subskill) -> tuple[int, int, float]:
-        # Lowest level first; among ties, prioritize core trunks (most downstream dependents)
-        # then highest FIRe compression score (fends off aging ancestor reviews).
-        core_fanout = len(graph.descendants(s.id))
-        return (s.level, -core_fanout, -frontier_compression_score(graph, s, session.turn))
-
-    # Relax cross-branch prerequisites only when nothing is fully unlocked.
-    if frontier or branch_frontier:
-        return min(frontier or branch_frontier, key=_frontier_key).id
-
-    # Fallback: lowest level in curriculum order
-    return min(candidates, key=lambda s: s.level).id
+    candidates = [s for s in active if s.level < session.target_level]
+    return min(candidates, key=_key).id if candidates else None
 
 
 def set_destination(session: Session, question: str) -> None:
-    """Set the question the course ends on. Changing it drops answers to the old one."""
+    """Set the question the course ends on. It is fixed once the learner has answered it."""
     if not question.strip():
         raise ValueError("Pass the question the course ends on.")
     if question.strip() != session.destination.get("question"):
+        if session.destination.get("first"):
+            raise ValueError("The learner has already answered the destination question, so it cannot change.")
         session.destination = {"question": question.strip()}
 
 
@@ -79,6 +75,12 @@ def answer_destination(session: Session, answer: str) -> str:
     session.destination[slot] = answer.strip()
     session.destination[f"{slot}_at"] = utc_now_iso()
     return slot
+
+
+def closing_question(session: Session) -> str:
+    """The destination question once every other branch is finished, else ""."""
+    others = set(session.branches) - set(session.completed_branches) - {session.active_branch}
+    return "" if others else session.destination.get("question", "")
 
 
 def set_focus(session: Session, subskill_id: str) -> Subskill:
@@ -206,7 +208,6 @@ def add_subskill(
         last_checked_at=now if session.phase != "diagnostic" else None,
         last_reviewed_turn=session.turn if session.phase != "diagnostic" else None,
         last_reviewed_at=now if session.phase != "diagnostic" else None,
-        review_stage=1 if level >= 3 else 0,
         level5_criteria=level5_criteria.strip(),
         prereqs=clean_prereqs,
     )
@@ -226,8 +227,10 @@ def add_subskill(
         if session.active_branch and session.active_branch in session.completed_branches:
             session.completed_branches.remove(session.active_branch)
         session.current_focus = sub.id
-    elif session.phase == "teaching" and session.current_focus is None:
-        session.current_focus = select_default_focus(session)
+    elif session.phase == "teaching":
+        focus = next((s for s in session.subskills if s.id == session.current_focus), None)
+        if focus is None or waits_until(session, focus, parse_utc_iso(now)):
+            session.current_focus = select_default_focus(session)
 
     return sub
 
