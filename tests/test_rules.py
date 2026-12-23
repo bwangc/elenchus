@@ -25,7 +25,6 @@ from tutor_engine.rules import (
     add_thesis,
     apply_diagnostic_placement,
     apply_user_requested_override,
-    calibration_stats,
     due_reviews,
     facet_coverage_summary,
     next_action,
@@ -317,18 +316,13 @@ class TestSocraticRules(unittest.TestCase):
             apply_diagnostic_placement(session, {"s1": 3, "s2": 8})
         self.assertEqual(session.to_dict(), original)
 
-    def test_calibration_and_misconceptions_and_skill_map(self) -> None:
+    def test_misconceptions_and_skill_map(self) -> None:
         s = make_session()
         apply_diagnostic_placement(s, {"s1": 4, "s2": 3, "s3": 1}, focus_id="s2")
         mc = add_misconception(s, "s2", "Confused variance with covariance")
-        record_check(s, "s2", outcome="fail", kind="predict", confidence=0.9)
-        record_check(s, "s2", outcome="pass", kind="apply", confidence=0.8)
+        record_check(s, "s2", outcome="fail", kind="predict")
+        record_check(s, "s2", outcome="pass", kind="apply")
         resolve_misconception(s, mc.id, note="Derived Cov(X,Y) correctly")
-
-        cal = calibration_stats(s)
-        self.assertEqual(cal["count"], 2)
-        self.assertEqual(cal["overconfident_misses"], 1)
-        self.assertAlmostEqual(cal["brier_score"], (0.9**2 + 0.2**2) / 2, places=4)
 
         rendered = render_skill_map(s)
         self.assertIn("████████░░", rendered)

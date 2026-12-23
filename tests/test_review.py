@@ -18,7 +18,6 @@ from tutor_engine.cli import main as cli_main
 from tutor_engine.models import CheckRecord, FinalAssessmentState, Session, Subskill, Thesis, next_day
 from tutor_engine.rules import (
     apply_user_requested_override,
-    calibration_stats,
     due_reviews,
     next_action,
     record_check,
@@ -393,16 +392,29 @@ class TestGrading(unittest.TestCase):
         with self.assertRaises(KeyError):
             review.set_skip(session, "nope", now=NOW)
 
-    def test_a_repair_does_not_disturb_the_advisor_or_calibration(self) -> None:
+    def test_retention_counts_only_later_day_unprompted_answers(self) -> None:
+        def check(days: float, outcome: str = "pass", recall: str = "unprompted", **fields) -> CheckRecord:
+            return CheckRecord(f"chk-{days}", 1, ago(days=days), "x", "teaching", outcome, "apply", recall, **fields)
+
+        session = course("a", skill("x"))
+        self.assertEqual(review.retention_line([session]), "")
+        session.checks = [
+            check(60), check(59.99), check(20), check(17, "fail"), check(8, recall="prompted"),
+            check(5, devil_advocate="caved"),
+        ]
+        self.assertEqual(review.retention([session]), {"1-6 days": (0, 2), "7-29 days": (0, 0), "30+ days": (1, 1)})
+        self.assertEqual(review.retention_line([session]), "Held from memory: 0 of 2 after 1-6 days, 1 of 1 after 30+ days.")
+
+    def test_a_repair_does_not_disturb_the_advisor(self) -> None:
         def advice(session: Session) -> tuple:
             plan = next_action(session, now=NOW)
-            return plan["action"], plan.get("suggest_devil_advocate"), calibration_stats(session)
+            return plan["action"], plan.get("suggest_devil_advocate")
 
         session = course("a", skill("x", days=0, consecutive_failures=1, last_reviewed_turn=9, total_partials=1),
                          current_focus="x")
         session.checks = [
             CheckRecord("chk-0001", 9, ago(hours=1), "x", "teaching", "partial", "apply", "unprompted",
-                        is_review=True, confidence=0.5, mixed="cold", question="Q", note="gap")
+                        is_review=True, mixed="cold", question="Q", note="gap")
         ]
         before = advice(session)
         self.assertEqual(before[:2], ("TEACH_FOCUS", False))

@@ -106,7 +106,6 @@ class CheckRecord:
     recall: str  # unprompted | prompted | post_explanation | scaffold
     is_review: bool = False
     devil_advocate: str = "not_tested"  # not_tested | held | caved
-    confidence: Optional[float] = None  # 0.0 - 1.0 optional calibration estimate
     flaw: Optional[str] = None  # open-mode structured flaw tag
     facet: Optional[str] = None  # optional competency facet tested
     note: str = ""
