@@ -31,6 +31,13 @@ def unmet_prereqs(session: Session, subskill: Subskill, min_level: int = 3) -> l
     return SkillGraph(session).unmet_prereqs(subskill, min_level)
 
 
+def only_waiting(session: Session, skills: list[Subskill], now: datetime) -> dict[str, datetime]:
+    """When each skill below target can move on, if every one of them needs a later day. Otherwise empty."""
+    below = [s for s in skills if s.level < session.target_level]
+    waits = {s.id: at for s in below if (at := waits_until(session, s, now))}
+    return waits if len(waits) == len(below) else {}
+
+
 def select_default_focus(session: Session, now: Optional[datetime] = None) -> Optional[str]:
     """What to teach next: unlocked skills below 3, then ones to answer cold today, then the rest.
 
@@ -78,10 +85,18 @@ def answer_destination(session: Session, answer: str) -> str:
     return slot
 
 
+def other_branches(session: Session) -> list[str]:
+    """Unfinished branches the learner could switch to. One with no skills yet has nothing to study."""
+    with_skills = {s.branch for s in session.subskills}
+    return [
+        b for b in session.branches
+        if b in with_skills and b not in session.completed_branches and b != session.active_branch
+    ]
+
+
 def closing_question(session: Session) -> str:
     """The destination question once every other branch is finished, else ""."""
-    others = set(session.branches) - set(session.completed_branches) - {session.active_branch}
-    return "" if others else session.destination.get("question", "")
+    return "" if other_branches(session) else session.destination.get("question", "")
 
 
 def set_focus(session: Session, subskill_id: str) -> Subskill:

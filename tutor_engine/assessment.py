@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
-from .curriculum import active_skill, closing_question, facet_coverage_summary, select_default_focus
+from .curriculum import active_skill, closing_question, facet_coverage_summary, other_branches, select_default_focus
 from .graph import SkillGraph
 from .models import (
     APPLIED_KINDS,
@@ -469,9 +469,10 @@ def _record_final_assessment_check(
             fa.integrative_passed = True
             if answer and closing_question(session):
                 session.destination.update(last=answer, last_at=now)
-        elif sub.id not in fa.passed_subskills:
-            fa.passed_subskills.append(sub.id)
+        else:
             fa.passed_at[sub.id] = now
+            if sub.id not in fa.passed_subskills:
+                fa.passed_subskills.append(sub.id)
 
         active = session.active_subskills()
         active_ids = {s.id for s in active}
@@ -489,8 +490,7 @@ def _record_final_assessment_check(
             session.phase = "completed"
             if session.active_branch and session.active_branch not in session.completed_branches:
                 session.completed_branches.append(session.active_branch)
-            incomplete_branches = [b for b in session.branches if b not in session.completed_branches]
-            if incomplete_branches:
+            if incomplete_branches := other_branches(session):
                 guidance.append(
                     f"BRANCH '{session.active_branch}' FINAL ASSESSMENT PASSED! "
                     f"Remaining branches: {', '.join(incomplete_branches)}. "
