@@ -107,9 +107,9 @@ class TestPicking(unittest.TestCase):
             ("level 0 after lapses", {}, {"level": 0, "lapses": 2}, True),
             ("level 1", {}, {"level": 1}, False),
             ("placed at 3, never checked", {}, {"total_passes": 0}, True),
-            ("placed at 3, slipped since", {}, {"total_passes": 0, "level": 2}, False),
+            ("placed at 3, slipped since", {}, {"total_passes": 0, "level": 2, "total_fails": 1, "lapses": 1}, True),
             ("placed below 3", {}, {"total_passes": 0, "diagnostic_level": 2}, False),
-            ("checked but never passed", {}, {"total_passes": 0, "total_fails": 1}, False),
+            ("checked but never passed", {}, {"total_passes": 0, "total_fails": 1, "diagnostic_level": 2}, False),
             ("checked 5h ago", {}, {"last_checked_at": ago(hours=5)}, False),
             ("interval not reached", {}, {"review_stage": 4}, False),
             ("many turns but few days", {"turn": 500}, {"review_stage": 4}, False),
@@ -133,7 +133,9 @@ class TestPicking(unittest.TestCase):
         for text in ("CHECKPOINT: 5 questions", "RECAP", "stop here or five more?", "ASK 1/5"):
             self.assertIn(text, view)
         log(sessions, *picked(sessions, 5), minutes=5)
-        self.assertIn("NOTHING DUE", review.render_review(sessions, NOW + timedelta(minutes=6)))
+        last = review.render_review(sessions, NOW + timedelta(minutes=6))
+        self.assertIn("NOTHING DUE", last)
+        self.assertIn("First, on their last answer:", last)
 
     def test_sitting_ends_after_a_three_hour_gap(self) -> None:
         sessions = [course("a", skill("x"), skill("y"), skill("z"))]

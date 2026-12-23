@@ -136,12 +136,6 @@ def _last_seen(sub: Subskill) -> Optional[datetime]:
     return parse_utc_iso(sub.last_reviewed_at or sub.last_checked_at)
 
 
-def _placed_unchecked(sub: Subskill) -> bool:
-    """Placed at 3+ by the diagnostic and never asked about since."""
-    checked = sub.total_passes or sub.total_partials or sub.total_fails
-    return (sub.diagnostic_level or 0) >= 3 and sub.level >= 3 and not checked
-
-
 def _explained_until(session: Session, sub: Subskill) -> datetime:
     explained = parse_utc_iso(session.explained_at.get(sub.id))
     return next_day(explained) if explained else EPOCH
@@ -160,7 +154,7 @@ def _answerable_at(session: Session, sub: Subskill) -> Optional[datetime]:
         not session.review_active
         or session.phase == "diagnostic"
         or _in_assessment(session, sub)
-        or not (sub.total_passes > 0 or _placed_unchecked(sub))
+        or not (sub.total_passes > 0 or (sub.diagnostic_level or 0) >= 3)
         or (sub.level < 2 and not sub.lapses)
         or seen is None
     ):
@@ -487,14 +481,13 @@ def render_review(sessions: list[Session], now: Optional[datetime] = None) -> st
     entries = sitting(sessions, now)
     asked = sum(e.check.mixed == "cold" for e in entries)
     pick = pick_next(sessions, now)
-    lines: list[str] = []
+    lines = [f"First, on their last answer: {VERDICT}", ""] if entries else []
     if asked and asked % BLOCK == 0:
-        lines = [f"CHECKPOINT: {asked} questions done.", *_recap_lines(entries)]
+        lines += [f"CHECKPOINT: {asked} questions done.", *_recap_lines(entries)]
         if pick:
             lines += ["Ask the learner: stop here or five more? Only if they continue:", ""]
     if pick:
-        verdict = [f"First, on their last answer: {VERDICT}", ""] if entries else []
-        return "\n".join(verdict + lines + _ask_lines(pick, asked % BLOCK + 1))
+        return "\n".join(lines + _ask_lines(pick, asked % BLOCK + 1))
     lines.append("NOTHING DUE.")
     if entries and asked % BLOCK:
         lines += _recap_lines(entries)

@@ -988,6 +988,11 @@ class TestLaterDays(unittest.TestCase):
         self.assertEqual(datetime.fromisoformat(plan["available_at"]), day(1, 0))
         for text in ("Subskill A; Subskill B", "another day", day(1, 0).strftime("%Y-%m-%d %H:%M"), "./tutor review"):
             self.assertIn(text, plan["recommendation"])
+        self.assertNotIn("./tutor branch", plan["recommendation"])
+        s.branches, s.active_branch = {"a": "A", "b": "B"}, "a"
+        for sub in s.subskills:
+            sub.branch = "a"
+        self.assertIn("(b) with './tutor branch test-topic <branch>'", next_action(s, now=day(0, 13))["recommendation"])
         with clock(day(0, 14)):
             record_check(s, "s1", "pass", kind="connect")  # practice is still welcome
         self.assertEqual(next_action(s, now=day(0, 15))["action"], "DONE_FOR_TODAY")
@@ -1058,9 +1063,36 @@ class TestLaterDays(unittest.TestCase):
         with clock(day(9)):
             result = record_check(s, "s1", "partial", is_review=True)
             self.assertEqual((sub.level, sub.review_stage, sub.lapses, s.current_focus), (4, 0, 0, "s2"))
-            self.assertIn("one narrower follow-up now", " ".join(result.guidance))
+            self.assertFalse(result.level_changed)
             record_check(s, "s1", "fail", is_review=True)
         self.assertEqual((sub.level, sub.lapses, s.current_focus), (3, 1, "s1"))
+
+    def test_a_half_right_review_gets_one_follow_up_that_earns_nothing_unaided(self) -> None:
+        def owed(s: Session, hour: int = 12) -> tuple[str, str]:
+            plan = next_action(s, now=day(9, hour))
+            return plan["action"], plan.get("subskill_id", "")
+
+        s = placed(focus="s2", at=day(0), s1=2, s2=1, s3=1)
+        with clock(day(9)):
+            record_check(s, "s1", "partial", is_review=True)
+            self.assertEqual(owed(s), ("REVIEW_FOLLOW_UP", "s1"))
+            self.assertIn("check test-topic s1", next_action(s, now=day(9))["log_with"])
+            self.assertIn("--review", next_action(s, now=day(9))["log_with"])
+            self.assertEqual(owed(s, 18), ("TEACH_FOCUS", "s2"))  # a later sitting starts fresh
+            result = record_check(s, "s1", "pass", is_review=True)
+        self.assertEqual(result.check.recall, "prompted")
+        self.assertEqual(owed(s), ("TEACH_FOCUS", "s2"))
+
+        for after in ("partial", "explain"):
+            with self.subTest(after), clock(day(9)):
+                s = placed(focus="s2", at=day(0), s1=3, s2=1, s3=1)
+                record_check(s, "s1", "pass", is_review=True, devil_advocate="caved")
+                self.assertEqual(owed(s), ("REVIEW_FOLLOW_UP", "s1"))
+                if after == "explain":
+                    record_explanation(s, "s1", "the missing piece")
+                else:
+                    record_check(s, "s1", "partial", is_review=True)
+                self.assertEqual(owed(s), ("TEACH_FOCUS", "s2"))
 
     def test_placement_caps_at_3_and_still_rejects_nonsense(self) -> None:
         s = make_session()
@@ -1101,6 +1133,26 @@ class TestFinals(unittest.TestCase):
                     state = start_final_assessment(s, force=True)
                 self.assertEqual((state.passed_subskills, state.failed_subskills), (kept, []))
                 self.assertEqual((state.integrative_passed, state.attempt_number), (False, 2))
+
+    def test_a_pass_cannot_be_carried_from_retake_to_retake(self) -> None:
+        s = self.fail_on_last()
+        for at, kept in ((25, ["s1", "s2"]), (50, [])):
+            with self.subTest(at=at), clock(day(at)):
+                self.assertEqual(start_final_assessment(s, force=True).passed_subskills, kept)
+                record_check(s, "s3", "fail")
+
+    def test_an_older_course_asks_its_destination_question_once(self) -> None:
+        s = placed(focus="s1", s1=1, s2=1, s3=1)
+        set_destination(s, "Why do ships float?")
+        plan = next_action(s)
+        self.assertEqual((plan["action"], plan["phase"]), ("DESTINATION_QUESTION", "teaching"))
+        self.assertNotIn("probes", plan["recommendation"])
+        answer_destination(s, "Magic, maybe")
+        self.assertEqual(next_action(s)["action"], "TEACH_FOCUS")
+
+        s.destination = {"question": "Why do ships float?", "last": "said in the final"}
+        self.assertEqual(next_action(s)["action"], "TEACH_FOCUS")
+        self.assertEqual(answer_destination(s, "said later"), "last")
 
     def test_destination_question_opens_and_closes_the_course(self) -> None:
         s = make_session()

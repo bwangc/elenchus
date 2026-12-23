@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from .models import CheckRecord, Session, Subskill, parse_utc_iso
+from .models import CheckRecord, Session, Subskill, clip, parse_utc_iso
 from .rules import (
     due_reviews,
     facet_coverage_summary,
@@ -81,18 +81,13 @@ def _status_tag(session: Session, sub: Subskill) -> str:
     return ""
 
 
-def _clip(text: str, limit: int = 160) -> str:
-    text = " ".join(text.split())
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
-
 def destination_lines(session: Session) -> list[str]:
     """The question the course ends on, then the learner's first and latest answers."""
     dest = session.destination
     if not dest.get("question"):
         return []
     lines = [dest["question"]]
-    for slot, label in (("first", "First day"), ("last", "Now")):
+    for slot, label in (("first", "First answer"), ("last", "Now")):
         if dest.get(slot):
             at = parse_utc_iso(dest.get(f"{slot}_at"))
             day = f" ({at.astimezone().date()})" if at else ""
@@ -114,7 +109,7 @@ def _check_line(check: CheckRecord) -> str:
     flaw = f" flaw={check.flaw}" if check.flaw else ""
     note = f" — {check.note}" if check.note else ""
     exchange = "".join(
-        f"\n      {label}: {_clip(text)}" for label, text in (("Q", check.question), ("A", check.answer)) if text
+        f"\n      {label}: {clip(text)}" for label, text in (("Q", check.question), ("A", check.answer)) if text
     )
     return (
         f"  - t{check.turn} {check.subskill_id} {check.outcome} "
@@ -162,7 +157,7 @@ def render_resume(session: Session) -> str:
 
 
 def render_verbose_status(session: Session) -> str:
-    """Mentor-side status view showing evidence progress, open misconceptions, theses, reviews, and calibration."""
+    """Mentor-side status view showing evidence progress, open misconceptions, theses, and reviews."""
     lines = [render_skill_map(session)]
     emb = " | Embodied: on" if session.embodied else ""
     lines.append(

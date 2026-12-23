@@ -143,5 +143,5 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
   review interval, propagates upward FIRe penalty, and switches focus back to it (a completed course still at target
   stays completed). A `partial` keeps the level and resets the interval. `./tutor review` has its own rules, listed
   under Mixed Review.
-- **Final retakes**: skills passed in an attempt started within the last 30 days, still at target and not missed
-  since, are not asked again. The integrative problem always is.
+- **Final retakes**: skills answered in a final within the last 30 days, still at target and not missed since, are
+  not asked again. The integrative problem always is.

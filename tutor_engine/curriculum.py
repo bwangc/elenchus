@@ -66,12 +66,12 @@ def set_destination(session: Session, question: str) -> None:
 
 
 def answer_destination(session: Session, answer: str) -> str:
-    """Save the learner's words: the first answer before any teaching, later ones as the latest."""
+    """Save the learner's words: the opening answer once, later ones as the latest."""
     if not session.destination.get("question"):
         raise ValueError(f"'{session.slug}' has no destination question yet.")
     if not answer.strip():
         raise ValueError("Pass what the learner said, in their words.")
-    slot = "last" if session.destination.get("first") else "first"
+    slot = "last" if session.destination.get("first") or session.destination.get("last") else "first"
     session.destination[slot] = answer.strip()
     session.destination[f"{slot}_at"] = utc_now_iso()
     return slot

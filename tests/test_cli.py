@@ -1129,7 +1129,7 @@ class TestTutorCLI(unittest.TestCase):
         self.assertNotIn("ACTION:", shown)
         for out in (shown, self.run_cli("summary", "course")[1]):
             self.assertRegex(
-                out, r"Why does it work\?\nFirst day \(\d{4}-\d\d-\d\d\): No idea\nNow \(\d{4}-\d\d-\d\d\): Because of X\n"
+                out, r"Why does it work\?\nFirst answer \(\d{4}-\d\d-\d\d\): No idea\nNow \(\d{4}-\d\d-\d\d\): Because of X\n"
             )
 
     def test_check_and_probe_save_the_exchange(self) -> None:

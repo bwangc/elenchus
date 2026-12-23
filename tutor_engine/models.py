@@ -87,6 +87,11 @@ def parse_utc_iso(ts: Optional[str]) -> Optional[datetime]:
         return None
 
 
+def clip(text: str, limit: int = 160) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
 def next_day(at: datetime) -> datetime:
     """The earliest a skill touched at this time can be answered cold: a new local day, 6 hours on."""
     midnight = datetime.combine(at.astimezone().date() + timedelta(days=1), time.min).astimezone()
