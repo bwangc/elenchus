@@ -1106,7 +1106,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--add-mc", action="append", help="Also log a misconception on this subskill (repeatable)")
     sp.set_defaults(func=_cmd_diagnostic_q)
 
-    sp = sub.add_parser("place", help="Apply diagnostic 0-5 placements and begin teaching")
+    sp = sub.add_parser("place", help="Apply diagnostic 0-3 placements and begin teaching")
     sp.add_argument("slug")
     sp.add_argument("levels", nargs="+", help="Assignments like subskill_id=2")
     sp.add_argument("--focus", default=None, help="Override initial focus subskill")

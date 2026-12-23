@@ -9,7 +9,7 @@ from .assessment import missing_promotion_requirements
 from .curriculum import closing_question, facet_coverage_summary, select_default_focus, unmet_prereqs
 from .graph import suggest_diagnostic_node, weakest_ancestor_for_remediation
 from .models import LEVEL_LABELS, VALID_OPEN_FLAWS, Misconception, Session, parse_utc_iso
-from .spaced_review import SITTING_GAP, due_reviews, has_cold_pass, waits_until
+from .spaced_review import SITTING_GAP, due_reviews, has_cold_pass, review_follow_up, waits_until
 
 REVIEW_EVERY_TURNS = 10
 
@@ -111,23 +111,45 @@ def _check_command(session: Session, sid: str, kind: str = "explain", extra: str
     )
 
 
+def _destination_action(session: Session) -> Optional[dict[str, Any]]:
+    """The question the course ends on, asked once before anything else, or on return to an older course."""
+    destination = session.destination
+    if not destination.get("question") or destination.get("first") or destination.get("last"):
+        return None
+    after = "start the 3-5 probes. This one does not count as a probe" if session.phase == "diagnostic" else "go on with the lesson"
+    return {
+        "action": "DESTINATION_QUESTION",
+        "phase": session.phase,
+        "reply": DIAGNOSTIC_REPLY,
+        "log_with": f'./tutor destination {session.slug} --answer "<their words>"',
+        "recommendation": (
+            f"Ask this first, exactly as written: \"{destination['question']}\" "
+            "Tell the learner this is where the course ends and they are not expected to get it yet. "
+            f"Save their words, then {after}."
+        ),
+    }
+
+
+def _follow_up_action(session: Session, sid: str) -> dict[str, Any]:
+    return {
+        "action": "REVIEW_FOLLOW_UP",
+        "phase": session.phase,
+        "subskill_id": sid,
+        "goal": session.get_subskill(sid).description,
+        "reply": REVIEW_REPLY,
+        "log_with": _check_command(session, sid, extra=" --review"),
+        "recommendation": (
+            f"Their last answer on '{sid}' was half right. Ask one narrower question aimed at what was missing, "
+            "then go back to the lesson whatever they answer."
+        ),
+    }
+
+
 def _next_diagnostic_action(session: Session) -> dict[str, Any]:
     active_ids = {s.id for s in session.active_subskills()}
     done = sum(1 for d in session.diagnostic_log if d.get("subskill_id") in active_ids)
-    destination = session.destination
-    if destination.get("question") and not destination.get("first") and not session.diagnostic_log:
-        return {
-            "action": "DESTINATION_QUESTION",
-            "phase": "diagnostic",
-            "diagnostic_count": done,
-            "reply": DIAGNOSTIC_REPLY,
-            "log_with": f'./tutor destination {session.slug} --answer "<their words>"',
-            "recommendation": (
-                f"Ask this first, exactly as written: \"{destination['question']}\" "
-                "Tell the learner this is where the course ends and they are not expected to get it yet. "
-                "Save their words, then start the 3-5 probes. This one does not count as a probe."
-            ),
-        }
+    if not session.diagnostic_log and (opening := _destination_action(session)):
+        return opening
     ext_note = (
         f" External prereqs to keep on radar: {', '.join(session.external_prereqs)}."
         if session.external_prereqs
@@ -172,7 +194,7 @@ def _next_diagnostic_action(session: Session) -> dict[str, Any]:
         **common,
         "recommendation": (
             f"{done} diagnostic questions logged. Either ask 1 more probe (up to 5 total){pick_note}"
-            f"{conflict_note} or run 'place' to assign initial 0-5 levels and display the initial ASCII skill map.{ext_note}"
+            f"{conflict_note} or run 'place' to assign initial 0-3 levels and display the initial ASCII skill map.{ext_note}"
         ),
     }
 
@@ -228,8 +250,17 @@ def _review_to_offer(session: Session, now: datetime, teaching_id: str) -> Optio
     return None
 
 
+def _other_branches(session: Session) -> list[str]:
+    return [b for b in session.branches if b not in session.completed_branches and b != session.active_branch]
+
+
 def _done_for_today(session: Session, waits: dict[str, datetime]) -> dict[str, Any]:
     at = min(waits.values())
+    others = _other_branches(session)
+    branch_note = (
+        f" Or start another part of the course today ({', '.join(others)}) with './tutor branch {session.slug} <branch>'."
+        if others else ""
+    )
     skills = "; ".join(s.description or s.name for s in session.active_subskills() if s.id in waits)
     step, proof, extra = (
         ("doing a real rep", "a rep on a new day", "more reps today or harder questions")
@@ -245,7 +276,7 @@ def _done_for_today(session: Session, waits: dict[str, datetime]) -> dict[str, A
         "recommendation": (
             f"Lessons are done for today. Tell the learner in plain words what they can now do ({skills}). "
             f"Say the next step is {step} on another day, because that is what proves it stuck. "
-            f"The earliest is {at.astimezone():%A %Y-%m-%d %H:%M}. Offer mixed review ('./tutor review'). "
+            f"The earliest is {at.astimezone():%A %Y-%m-%d %H:%M}. Offer mixed review ('./tutor review').{branch_note} "
             f"If they want to keep going, offer {extra} that connect these ideas and log them as usual: "
             f"they count as practice, but not as {proof}."
         ),
@@ -269,6 +300,8 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
     waits = {s.id: at for s in active if (at := waits_until(session, s, now))}
     if waits and all(s.id in waits for s in active if s.level < session.target_level):
         return _done_for_today(session, waits)
+    if opening := _destination_action(session):
+        return opening
 
     # A pure read: never change the session here.
     focus_id = session.current_focus
@@ -462,10 +495,11 @@ def next_action(session: Session, now: Optional[datetime] = None) -> dict[str, A
     if session.phase == "diagnostic":
         return _next_diagnostic_action(session)
 
+    if session.phase != "final_assessment" and (sid := review_follow_up(session, now)):
+        return _follow_up_action(session, sid)
+
     if session.phase == "completed":
-        other_branches = [
-            bid for bid in session.branches if bid not in session.completed_branches and bid != session.active_branch
-        ]
+        other_branches = _other_branches(session)
         finished = {None, session.active_branch, *session.completed_branches}
         slipped = [
             s for s in session.subskills if s.lapses and s.level < session.target_level and s.branch in finished

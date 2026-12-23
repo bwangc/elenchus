@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from textwrap import shorten
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from .curriculum import active_skill, closing_question, facet_coverage_summary, select_default_focus
@@ -22,6 +21,7 @@ from .models import (
     FinalAssessmentState,
     Session,
     Subskill,
+    clip,
     parse_utc_iso,
     utc_now_iso,
 )
@@ -360,8 +360,8 @@ def _apply_recall_guardrails(
     sub: Subskill,
     outcome: str,
     recall: str,
-    is_review: bool,
     cold: bool,
+    now: datetime,
 ) -> tuple[str, bool, list[str]]:
     """Apply anti-parroting and retry-after-nudge downgrades to claimed unprompted recall."""
     if recall != "unprompted" or cold:
@@ -378,8 +378,8 @@ def _apply_recall_guardrails(
         )
     # A miss ends a final assessment, so an answer inside one is never a retry. Nor is one given hours later.
     last = parse_utc_iso(sub.last_checked_at)
-    fresh = last is not None and datetime.now(timezone.utc) - last >= timedelta(hours=6)
-    retry = not is_review and not fresh and session.phase != "final_assessment"
+    fresh = last is not None and now - last >= timedelta(hours=6)
+    retry = not fresh and session.phase != "final_assessment"
     if outcome == "pass" and retry and sub.consecutive_failures > 0:
         return (
             "prompted",
@@ -404,7 +404,7 @@ def _evidence_line(session: Session, sub: Subskill, entry: dict[str, Any]) -> st
         None,
     )
     texts = [("Q", check.question), ("A", check.answer) if check.answer else ("Note", check.note)] if check else []
-    said = " | ".join(f"{tag}: {shorten(text, 160, placeholder='...')}" for tag, text in texts if text)
+    said = " | ".join(f"{tag}: {clip(text)}" for tag, text in texts if text)
     facet = f", {entry['facet']}" if entry.get("facet") else ""
     later = ", later day" if entry.get("cold") else ""
     return f"  t{entry.get('turn')} {entry.get('kind')}({entry.get('recall')}{facet}{later}): {said or 'nothing saved'}"
@@ -590,10 +590,7 @@ def _record_teaching_check(
         sub.last_reviewed_at = now
         if outcome == "partial":
             sub.review_stage = 0
-            guidance.append(
-                f"PARTIAL on the review of '{sub.id}'. The level stays at {sub.level}. "
-                "Ask one narrower follow-up now, aimed at what was missing."
-            )
+            guidance.append(f"PARTIAL on the review of '{sub.id}'. The level stays at {sub.level}.")
             return phase_changed, guidance
         fire_guidance = apply_review_lapse(session, sub, facet)
         # A finished course that still meets its target has nothing to revisit.
@@ -700,7 +697,7 @@ def record_check(
     old_level = sub.level
     cold = is_cold(session, sub, parse_utc_iso(now))
     effective_recall, auto_adjusted_recall, guidance = _apply_recall_guardrails(
-        session, sub, outcome, recall, is_review, cold
+        session, sub, outcome, recall, cold, parse_utc_iso(now)
     )
 
     if is_review:
@@ -799,11 +796,17 @@ def record_check(
 
 
 def _still_passed(session: Session, now: str) -> list[str]:
-    """Skills a retake need not ask again: passed in a recent attempt, at target, and not missed since."""
+    """Skills a retake need not ask again: passed in a final lately, still at target, and not missed since."""
     previous = session.final_assessment
     started, at = parse_utc_iso(previous.started_at), parse_utc_iso(now)
-    if not started or at - started > timedelta(days=RETAKE_DAYS):
+    if not started:
         return []
+    # Count from the answer itself, so a pass carried into one retake does not carry forever.
+    answered = {
+        c.subskill_id for c in session.checks
+        if c.phase == "final_assessment" and c.outcome == "pass" and c.kind != "integrative"
+        and (when := parse_utc_iso(c.timestamp)) and at - when <= timedelta(days=RETAKE_DAYS)
+    }
     missed = {
         c.subskill_id for c in session.checks
         if (c.outcome == "fail" or c.level_after < c.level_before)
@@ -811,7 +814,7 @@ def _still_passed(session: Session, now: str) -> list[str]:
     }
     return [
         s.id for s in session.active_subskills()
-        if s.id in previous.passed_subskills and s.level >= session.target_level and s.id not in missed
+        if s.id in previous.passed_subskills and s.id in answered and s.level >= session.target_level and s.id not in missed
     ]
 
 

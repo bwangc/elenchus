@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from .graph import SkillGraph
-from .models import DAY_INTERVALS, Session, Subskill, next_day, parse_utc_iso
+from .models import DAY_INTERVALS, CheckRecord, Session, Subskill, next_day, parse_utc_iso
 
 SITTING_GAP = timedelta(hours=3)
 INTERLEAVE_TURNS = 15
@@ -45,6 +45,24 @@ def is_cold(session: Session, sub: Subskill, now: datetime) -> bool:
 
 def has_cold_pass(sub: Subskill) -> bool:
     return any(e.get("cold") and e.get("devil_advocate") != "caved" for e in sub.evidence_since_level)
+
+
+def review_follow_up(session: Session, now: datetime) -> str:
+    """The skill still owed one narrower question after a half-right lesson review, else ""."""
+
+    def half_right(check: CheckRecord, until: datetime) -> bool:
+        missed = check.outcome == "partial" or (check.outcome == "pass" and check.devil_advocate == "caved")
+        at = parse_utc_iso(check.timestamp)
+        return check.is_review and not check.mixed and missed and at is not None and until - at < SITTING_GAP
+
+    last = session.checks[-1] if session.checks else None
+    if last is None or not half_right(last, now):
+        return ""
+    sub = next((s for s in session.active_subskills() if s.id == last.subskill_id), None)
+    if sub is None or (sub.just_explained_turn or 0) > last.turn:
+        return ""
+    asked_again = any(c.subskill_id == sub.id and half_right(c, now) for c in session.checks[-2:-1])
+    return "" if asked_again else sub.id
 
 
 def waits_until(session: Session, sub: Subskill, now: datetime) -> Optional[datetime]:

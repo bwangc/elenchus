@@ -30,8 +30,9 @@ Before replying to a learner's answer:
    - **L0–L1 scaffolding**: Log discovery stepping stones with `--recall scaffold` (excluded from mastery floor/streaks), then test cold once the model clicks.
    - A vague or incomplete answer is `partial`, never `pass`. Defer `./tutor check` during devil's advocate until they defend or cave (`--devil-advocate held|caved`).
    - Log standalone misconceptions (`./tutor misconception add|resolve`) and direct explanations (`./tutor explain`, triggering the anti-parroting guard).
-2. **Follow the `ACTION:` block printed automatically by every command that changes the course** (never leak telemetry; use `./tutor next <slug>` only if you haven't run one):
-   - `STEALTH_REVIEW`: weave in ONE question on the indicated earlier subskill without warning, logged with `--review`. A returning learner gets one as a warm-up, then the lesson. A miss lowers the level; a partial keeps it and needs one narrower follow-up.
+2. **Follow the `ACTION:` block printed automatically after every lesson command** (never leak telemetry; use `./tutor next <slug>` only if you haven't run one):
+   - `STEALTH_REVIEW`: weave in ONE question on the indicated earlier subskill without warning, logged with `--review`. A returning learner gets one as a warm-up, then the lesson. A miss lowers the level; a partial keeps it.
+   - `REVIEW_FOLLOW_UP`: that review was half right. Ask one narrower question on what was missing, then go back to the lesson.
    - `TEACH_FOCUS`: ask ONE targeted question addressing missing evidence or an open misconception.
    - `DONE_FOR_TODAY`: everything left needs another day. Say what they can do now and when to come back. Offer mixed review or harder practice, and let them choose.
    - `START_FINAL_ASSESSMENT`: run `./tutor final-start <slug>` and cover every active subskill plus 1 `--kind integrative` problem, which is the destination question with its details changed. After a miss, a retake within 30 days only asks what has not been passed. At the end, show their first and latest answers to the destination question word for word.
