@@ -419,6 +419,9 @@ class TestGrading(unittest.TestCase):
         session = course("a", skill("x"))
         session.checks = [CheckRecord("chk-0001", 1, ago(days=8), "x", "teaching", "pass", "apply", "unprompted")]
         check = log([session], "a", "x")
+        self.assertEqual(review.retention([session])["7-29 days"], (1, 1))
+        session.checks.pop(0)  # placed and never checked before: still an answer from memory
+        self.assertEqual(review.retention([session])["7-29 days"], (1, 1))
         self.assertGreater(check.rested_days, 1)
         self.assertNotEqual(review.retention_line([session]), "")
 

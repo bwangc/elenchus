@@ -134,7 +134,7 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
   (in `open` mode: `steelman`/`adversarial`/`source_critique` + `teach_back`/`crux`/`synthesis`).
 - **Embodied mode (`--embodied` / `./tutor embodied <slug> on`)**: For behavioral, physical, or performance skills where verbal chat alone cannot prove independent mastery. Leaves L0→L2 unchanged, requires `>= 1` `--kind exercise` real-world field rep for L2→L3, `>= 2` unprompted `--kind exercise` reps spanning `>= 2` distinct local calendar days (`>= 6h` apart) for L3→L4, and `>= 1` unprompted high-load/transfer `--kind exercise` rep in addition to standard L5 bars for L4→L5.
 - **Anti-parroting, retry-after-nudge & scaffold guards**: Checks within 2 turns of
-  `./tutor explain` auto-downgrade to `post_explanation`; passes immediately following a
+  `./tutor explain` on the same day auto-downgrade to `post_explanation`; passes immediately following a
   `partial`/`fail` nudge (within 6 hours) auto-downgrade to `prompted`; `recall=scaffold` stepping stones never
   count toward the `2+` floor, tallies, or failure streaks.
 - **Spaced reviews go by days** (next day, then 3, 7, 14, 30, scaled by accuracy). Only a pass on a later day widens

@@ -151,7 +151,7 @@ def _follow_up_action(session: Session, sid: str) -> dict[str, Any]:
         "log_with": _check_command(session, sid, extra=" --review"),
         "recommendation": (
             f"Their last answer on '{sid}' was half right. Ask one narrower question aimed at what was missing, "
-            "then go back to the lesson whatever they answer."
+            "log it, then follow the next action. A miss now counts as a miss on the review."
         ),
     }
 
@@ -265,9 +265,12 @@ def _other_branches(session: Session) -> list[str]:
     return [b for b in session.branches if b not in session.completed_branches and b != session.active_branch]
 
 
-def _done_for_today(session: Session, waits: dict[str, datetime]) -> dict[str, Any]:
+def _done_for_today(session: Session, waits: dict[str, datetime], now: datetime) -> dict[str, Any]:
     at = min(waits.values())
-    others = _other_branches(session)
+    now_open = {
+        s.branch for s in session.subskills if s.level < session.target_level and not waits_until(session, s, now)
+    }
+    others = [b for b in _other_branches(session) if b in now_open]
     branch_note = (
         f" Or start another part of the course today ({', '.join(others)}) with './tutor branch {session.slug} <branch>'."
         if others else ""
@@ -295,6 +298,8 @@ def _done_for_today(session: Session, waits: dict[str, datetime]) -> dict[str, A
 
 
 def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Misconception]) -> dict[str, Any]:
+    if opening := _destination_action(session):
+        return opening
     active = session.active_subskills()
     active_ids = {s.id for s in active}
     if active and all(s.level >= session.target_level for s in active):
@@ -310,9 +315,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
 
     waits = {s.id: at for s in active if (at := waits_until(session, s, now))}
     if waits and all(s.id in waits for s in active if s.level < session.target_level):
-        return _done_for_today(session, waits)
-    if opening := _destination_action(session):
-        return opening
+        return _done_for_today(session, waits, now)
 
     # A pure read: never change the session here.
     focus_id = session.current_focus

@@ -218,6 +218,7 @@ class FinalAssessmentState:
     started_at: Optional[str] = None
     attempt_number: int = 0
     passed_subskills: list[str] = field(default_factory=list)
+    passed_at: dict[str, str] = field(default_factory=dict)  # when each was answered, kept across retakes
     integrative_passed: bool = False
     failed_subskills: list[str] = field(default_factory=list)
 

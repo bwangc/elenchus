@@ -471,6 +471,7 @@ def _record_final_assessment_check(
                 session.destination.update(last=answer, last_at=now)
         elif sub.id not in fa.passed_subskills:
             fa.passed_subskills.append(sub.id)
+            fa.passed_at[sub.id] = now
 
         active = session.active_subskills()
         active_ids = {s.id for s in active}
@@ -800,27 +801,23 @@ def record_check(
     )
 
 
-def _still_passed(session: Session, now: str) -> list[str]:
-    """Skills a retake need not ask again: passed in a final lately, still at target, and not missed since."""
-    previous = session.final_assessment
-    started, at = parse_utc_iso(previous.started_at), parse_utc_iso(now)
-    if not started:
-        return []
-    # Count from the answer itself, so a pass carried into one retake does not carry forever.
-    answered = {
-        c.subskill_id for c in session.checks
-        if c.phase == "final_assessment" and c.outcome == "pass" and c.kind != "integrative"
-        and (when := parse_utc_iso(c.timestamp)) and at - when <= timedelta(days=RETAKE_DAYS)
-    }
-    missed = {
-        c.subskill_id for c in session.checks
-        if (c.outcome == "fail" or c.level_after < c.level_before)
-        and (when := parse_utc_iso(c.timestamp)) and when >= started
-    }
-    return [
-        s.id for s in session.active_subskills()
-        if s.id in previous.passed_subskills and s.id in answered and s.level >= session.target_level and s.id not in missed
-    ]
+def _still_passed(session: Session, now: str) -> dict[str, str]:
+    """Skills a retake need not ask again, and when each was answered in a final: lately, and not missed since."""
+    previous, oldest = session.final_assessment, parse_utc_iso(now) - timedelta(days=RETAKE_DAYS)
+    kept: dict[str, str] = {}
+    for sub in session.active_subskills():
+        answered = previous.passed_at.get(sub.id, previous.started_at) if sub.id in previous.passed_subskills else None
+        at = parse_utc_iso(answered)
+        if not at or at < oldest or sub.level < session.target_level:
+            continue
+        missed = any(
+            c.subskill_id == sub.id and (c.outcome == "fail" or c.level_after < c.level_before)
+            and (when := parse_utc_iso(c.timestamp)) and when >= at
+            for c in session.checks
+        )
+        if not missed:
+            kept[sub.id] = answered
+    return kept
 
 
 def start_final_assessment(session: Session, force: bool = False) -> FinalAssessmentState:
@@ -838,11 +835,13 @@ def start_final_assessment(session: Session, force: bool = False) -> FinalAssess
             f"Cannot start final assessment yet — subskills below target ({session.target_level}/5): {details}."
         )
     now = utc_now_iso()
+    kept = _still_passed(session, now)
     session.final_assessment = FinalAssessmentState(
         active=True,
         started_at=now,
         attempt_number=session.final_assessment.attempt_number + 1,
-        passed_subskills=_still_passed(session, now),
+        passed_subskills=list(kept),
+        passed_at=kept,
     )
     session.phase = "final_assessment"
     return session.final_assessment
