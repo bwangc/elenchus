@@ -107,6 +107,8 @@ class CheckRecord:
     level_before: int = 0
     level_after: int = 0
     auto_adjusted_recall: bool = False
+    mixed: str = ""  # "" | cold | repair (cross-course mixed review)
+    question: str = ""  # what was asked, kept for mixed review only
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -246,6 +248,8 @@ class Session:
     final_assessment: FinalAssessmentState = field(default_factory=FinalAssessmentState)
     # The current branch keeps its original on-disk field. Park other attempts here.
     branch_assessments: dict[str, FinalAssessmentState] = field(default_factory=dict)
+    review_active: bool = True  # include this course in mixed review
+    review_skips: dict[str, str] = field(default_factory=dict)  # "*" or subskill id -> ISO expiry
     _loaded_digest: Optional[bytes] = field(default=None, init=False, repr=False, compare=False)
 
     def get_subskill(self, subskill_id: str) -> Subskill:
@@ -294,6 +298,8 @@ class Session:
             "overrides": self.overrides,
             "final_assessment": self.final_assessment.to_dict(),
             "branch_assessments": {bid: fa.to_dict() for bid, fa in self.branch_assessments.items()},
+            "review_active": self.review_active,
+            "review_skips": self.review_skips,
         }
 
     @classmethod
@@ -328,4 +334,6 @@ class Session:
             branch_assessments={
                 bid: FinalAssessmentState.from_dict(fa) for bid, fa in data.get("branch_assessments", {}).items()
             },
+            review_active=data.get("review_active", True),
+            review_skips=data.get("review_skips", {}),
         )

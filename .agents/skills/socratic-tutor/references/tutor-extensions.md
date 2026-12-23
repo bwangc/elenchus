@@ -34,6 +34,14 @@ Before replying to a learner's answer:
 4. **Practical coding/math & embodied field verification**: When coding, SQL, or simulation fits, write small starter + test files directly in `exercises/<slug>/<name>/` and grade against real execution output via `run_command` (log with `--kind exercise`). In `--embodied` courses, debrief real-world field reps conversationally and log them with `--kind exercise` rather than granting L3–L5 on pure theory.
 5. **Per-course notepad (`state/<slug>-notes.md`)**: Keep a simple plain Markdown bullet list in `state/<slug>-notes.md` (gitignored) for high-signal cues and Q&A takeaways without affecting promotion rules. Do nothing extra automatically—only review it when asked.
 
+6. **Mixed review across courses (`./tutor review`)**: Start when the user says `"review"`, `"mixed review"`, `"quiz me on what's due"`, or similar. This is announced, unlike a stealth review.
+   - **Setup**: If they name courses to leave out, run `./tutor review skip <slug>...` first (lasts 12 hours). `./tutor review off <slug>...` / `on <slug>...` is the lasting switch, only when they ask for it.
+   - **Loop**: Run `./tutor review` and do what it prints. It works out the current question or repair from saved answers, so rerun it whenever you lose your place, including in a fresh chat. Ask one question at a time, name the subject but not the skill or facet, and never announce levels mid-sitting.
+   - **Good questions**: Weeks may have passed, so give enough context to answer cold. Ask for a prediction, cause, or application in a new case, never a bare definition and never a question listed under "do not repeat". Conceptual only in every course: no instrument, workout, or ear drill. If a skill has no conceptual angle, use the printed `skip` command.
+   - **Grade before you help**: Log the first unaided answer with `./tutor review log`, with the real question and gap. An answer that needed a hint is `partial`. Add `--add-mc` only for a wrong belief they stated, not for something they forgot.
+   - **After a miss**: Give one nudge, a short explanation if they still need it, then one new case. Log that with `./tutor review fix` and move on either way. After a `partial`, ask one narrower follow-up instead. Never turn a miss into a lesson.
+   - **Finish**: At the checkpoint or when they stop, run `./tutor review recap` and tell them in plain words what held, what got fixed, and what is still shaky (`"continue <course>"`). Mention any level that moved. Offer five more only if something is due. Don't render graphs between questions.
+
 ## 3. Open-Ended Domains (`mode=open`)
 
 - **Anti-orthodoxy**: Never penalize a take merely for disagreeing with consensus. Tag every non-pass with `--flaw` (`factual_error`, `handwavy_mechanism`, `missed_counterevidence`, `miscalibrated`, or `no_crux`).
@@ -50,6 +58,7 @@ Before replying to a learner's answer:
 ## 5. User Commands & Two-Key Overrides
 
 - `"show progress"` / `"show graph"` → display the saved session using the host instructions in §2. A graph request alone does not start or resume a lesson.
+- `"review"` → five mixed questions across active courses (§2.6). `"review, skip guitar"` leaves a course out for today
 - `"harder"` / `"easier"` → `./tutor difficulty <slug> harder|easier`
 - `"just tell me"` → `./tutor explain <slug> <subskill> --reason user_override`, explain concisely, then re-test from a fresh angle
 - **Overrides (never unilateral)**: Run `./tutor override level|skip-review|pass-final|rule <slug> ... --approved-by-user [--proposed-by-tutor] --reason "..."` only on explicit user request or after proposing and receiving user approval.

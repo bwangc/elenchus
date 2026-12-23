@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
+from . import review
 from .files import atomic_write
 from .graph_widget import (
     graph_output_path,
@@ -207,6 +208,14 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     return 0
 
 
+def _warn_damaged(damaged: list[tuple[str, str]]) -> None:
+    for slug, reason in damaged:
+        print(
+            f"Warning: damaged session '{slug}' ({reason}). Run './tutor recover {slug}' to restore.",
+            file=sys.stderr,
+        )
+
+
 def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
     sessions, damaged = store.scan_sessions()
     if not sessions and not damaged:
@@ -214,15 +223,15 @@ def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
         return 0
     for s in sessions:
         emb = " [embodied]" if s.embodied else ""
+        off = "" if s.review_active else " [review inactive]"
         print(
             f"  {s.slug:<28} {s.overall_pct():>3}%  "
-            f"[{s.phase:<16}]  mode={s.mode:<5}  target={s.target_level}/5  turns={s.turn:<3}  {s.topic}{emb}"
+            f"[{s.phase:<16}]  mode={s.mode:<5}  target={s.target_level}/5  turns={s.turn:<3}  {s.topic}{emb}{off}"
         )
-    for slug, reason in damaged:
-        print(
-            f"Warning: damaged session '{slug}' ({reason}). Run './tutor recover {slug}' to restore.",
-            file=sys.stderr,
-        )
+    due = sum(len(review.eligible(s)) for s in sessions)
+    if due:
+        print(f"Reviews due: {due}. Run './tutor review'.")
+    _warn_damaged(damaged)
     return 0
 
 
@@ -494,6 +503,71 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
         print(render_skill_map(session))
     print("")
     _print_next_action(session, plan)
+    return 0
+
+
+def _cmd_review(args: argparse.Namespace, store: SessionStore) -> int:
+    sessions, damaged = store.scan_sessions()
+    _warn_damaged(damaged)
+    render = {"list": review.render_list, "recap": review.render_recap}.get(args.review_action, review.render_review)
+    print(render(sessions))
+    return 0
+
+
+def _cmd_review_answer(args: argparse.Namespace, store: SessionStore) -> int:
+    session = store.load(args.slug)
+    sessions = [session, *(s for s in store.list_sessions() if s.slug != session.slug)]
+    if args.review_action == "fix":
+        check = review.log_repair(
+            session, args.subskill, args.outcome, args.question, args.gap, sessions=sessions
+        )
+    else:
+        check = review.log_cold(
+            session, args.subskill, args.outcome, args.question, args.gap,
+            kind=args.kind, facet=args.facet, flaw=args.flaw, sessions=sessions,
+        )
+        for desc in args.add_mc or []:
+            add_misconception(session, args.subskill, desc)
+        for mc_id in args.resolve_mc or []:
+            resolve_misconception(session, mc_id, note=args.gap)
+    store.save(session)
+    print(
+        f"Logged {'follow-up ' if check.mixed == 'repair' else ''}{check.outcome} on "
+        f"{session.slug} / {check.subskill_id}, level {check.level_before} -> {check.level_after}."
+    )
+    print("")
+    return _cmd_review(args, store)
+
+
+def _cmd_review_skip(args: argparse.Namespace, store: SessionStore) -> int:
+    targets: list[tuple[str, str]] = []
+    for raw in args.targets:
+        slug, slash, sid = raw.partition("/")
+        session = store.load(slug)
+        if slash:
+            session.get_subskill(sid)
+        targets.append((session.slug, sid if slash else "*"))
+    for slug, key in dict.fromkeys(targets):
+        with store.transaction(slug):
+            session = store.load(slug)
+            review.set_skip(session, key, undo=args.undo)
+            store.save(session)
+        name = slug if key == "*" else f"{slug}/{key}"
+        print(f"{name} is back in mixed review." if args.undo else f"Skipped {name} for 12 hours.")
+        if args.undo and key != "*" and "*" in session.review_skips:
+            print(f"The whole course is still skipped. Run './tutor review skip {slug} --undo' to bring it back.")
+    print("Run './tutor review' for the next question.")
+    return 0
+
+
+def _cmd_review_active(args: argparse.Namespace, store: SessionStore) -> int:
+    active = args.review_action == "on"
+    for slug in dict.fromkeys([store.load(raw).slug for raw in args.slugs]):
+        with store.transaction(slug):
+            session = store.load(slug)
+            session.review_active = active
+            store.save(session)
+        print(f"Mixed review is {args.review_action} for '{slug}'.")
     return 0
 
 
@@ -786,12 +860,14 @@ def _cmd_history(args: argparse.Namespace, store: SessionStore) -> int:
         print("No check history yet.")
         return 0
     for c in checks:
-        rev = " [REVIEW]" if c.is_review else ""
+        rev = {"cold": " [MIXED]", "repair": " [REPAIR]"}.get(c.mixed, " [REVIEW]" if c.is_review else "")
         da = f" [DA:{c.devil_advocate}]" if c.devil_advocate != "not_tested" else ""
         conf = f" conf={int(c.confidence * 100)}%" if c.confidence is not None else ""
         flaw = f" flaw={c.flaw}" if c.flaw else ""
         lvl = f" L{c.level_before}->{c.level_after}" if c.level_before != c.level_after else f" L{c.level_after}"
         print(f"  t{c.turn:<3} {c.subskill_id:<22} {c.outcome:<7} {c.kind:<12} ({c.recall}){rev}{da}{flaw}{conf}{lvl}")
+        if c.question:
+            print(f"       Q: {c.question}")
         if c.note:
             print(f"       {c.note}")
     return 0
@@ -991,6 +1067,34 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--resolve-mc", action="append", help="Also resolve misconception id(s) (repeatable)")
     sp.add_argument("--note", default="", help="What the learner actually demonstrated or missed")
     sp.set_defaults(func=_cmd_check)
+
+    sp = sub.add_parser("review", help="Mixed review across all courses: what to ask next (mentor view, read-only)")
+    sp.set_defaults(func=_cmd_review)
+    rv_sub = sp.add_subparsers(dest="review_action")
+    rv_log = rv_sub.add_parser("log", help="Save the learner's first answer, then show what comes next")
+    rv_fix = rv_sub.add_parser("fix", help="Save the one follow-up to a missed question")
+    for rv, outcomes in ((rv_log, VALID_OUTCOMES), (rv_fix, ("pass", "fail"))):
+        rv.add_argument("slug")
+        rv.add_argument("subskill")
+        rv.add_argument("--outcome", required=True, choices=outcomes)
+        rv.add_argument("--question", required=True, help="The question you asked")
+        rv.add_argument("--gap", default="", help="What was missing or wrong (required unless the outcome is pass)")
+        rv.set_defaults(func=_cmd_review_answer)
+    rv_log.add_argument("--kind", default="apply", choices=VALID_KINDS)
+    rv_log.add_argument("--facet", default=None, help="Competency facet id tested")
+    rv_log.add_argument("--flaw", default=None, choices=VALID_OPEN_FLAWS, help="Flaw tag for non-passes in open mode")
+    rv_log.add_argument("--add-mc", action="append", help="Also log a misconception on this subskill (repeatable)")
+    rv_log.add_argument("--resolve-mc", action="append", help="Also resolve misconception id(s) (repeatable)")
+    rv_skip = rv_sub.add_parser("skip", help="Leave a course or skill out for 12 hours")
+    rv_skip.add_argument("targets", nargs="+", metavar="target", help="slug or slug/skill")
+    rv_skip.add_argument("--undo", action="store_true", help="Bring it back now")
+    rv_skip.set_defaults(func=_cmd_review_skip)
+    for state, about in (("on", "Include courses in mixed review"), ("off", "Leave courses out until turned on")):
+        rv = rv_sub.add_parser(state, help=about)
+        rv.add_argument("slugs", nargs="+", metavar="slug")
+        rv.set_defaults(func=_cmd_review_active)
+    rv_sub.add_parser("list", help="Show each course's review status")
+    rv_sub.add_parser("recap", help="Summarise the current sitting (mentor view)")
 
     sp = sub.add_parser("promote", help="Deliberately promote a subskill by +1 once floor is met and earned")
     sp.add_argument("slug")

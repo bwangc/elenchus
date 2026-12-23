@@ -35,6 +35,7 @@ To pick up where you left off in a fresh chat, say `"let's continue electricity"
 
 **Commands during a session:**
 - `"show progress"` / `"show graph"` to render the interactive skill graph
+- `"review"` (or `"review, skip guitar today"`) for five due questions mixed from all your active courses
 - `"harder"` / `"easier"` to adjust difficulty
 - `"just tell me"` to explain the current question directly, then re-test from a fresh angle
 
@@ -52,6 +53,7 @@ Additions:
 - **Upfront curriculum research**: Looks up canonical syllabi online before starting a course so the prerequisite DAG and granular facets mirror how the subject is actually taught, rather than improvising subskills on the fly.
 - **Prerequisite graph, FIRe & knockout reviews**: Every course is mapped as a prerequisite DAG inspired by Math Academy's knowledge graph. Practicing advanced skills implicitly credits the fundamentals underneath them (FIRe), weak fundamentals get pulled forward for remediation, learning-speed scaling adapts review intervals per skill, and knockout reviews pick higher-level skills that refresh multiple prerequisites at once. Reaching `3/5` unlocks downstream skills so you layer and interleave instead of grinding one topic to death.
 - **Programmatic anti-drift & anti-parroting guards**: Enforces the mastery bar in code instead of relying on prompt willpower. Checks right after an explanation or after a hint auto-downgrade so parroting never counts, L0-L1 scaffolding steps don't inflate progress, promotions require an explicit second step after the floor is met, and periodic anti-drift pulses fire every few turns.
+- **Cross-course review**: Say `"review"` and get five questions mixed from whatever's due across your courses, without losing your place in any of them. Misses get fixed on the spot and come back in about a day. You can skip a course for the day or switch it off.
 - **Interactive skill graph**: Auto-syncs with branch filters, level-up animations, and visible prereqs.
 - **Three domain styles**:
   - **Exact subjects** (physics, math, programming, music theory): testable predictions, derivations, and practical coding or interactive drills.

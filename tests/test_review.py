@@ -1,0 +1,413 @@
+"""Mixed review across courses: picking, grading, follow-ups, and the CLI."""
+
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from tutor_engine import review
+from tutor_engine.cli import main as cli_main
+from tutor_engine.models import CheckRecord, FinalAssessmentState, Session, Subskill, Thesis
+from tutor_engine.rules import (
+    calibration_stats,
+    due_reviews,
+    next_action,
+    record_check,
+    set_encompass,
+)
+from tutor_engine.storage import SessionStore
+
+NOW = datetime.now(timezone.utc)
+
+
+def ago(**delta: float) -> str:
+    return (NOW - timedelta(**delta)).isoformat()
+
+
+def skill(sid: str, days: float = 10, **fields) -> Subskill:
+    defaults = dict(
+        id=sid, name=sid.title(), level=3, diagnostic_level=3, total_passes=2, review_stage=1,
+        last_checked_at=ago(days=days), last_reviewed_at=ago(days=days), last_checked_turn=5, last_reviewed_turn=5,
+    )
+    return Subskill(**{**defaults, **fields})
+
+
+def course(slug: str, *skills: Subskill, **fields) -> Session:
+    defaults = dict(
+        topic=slug.title(), created_at=ago(days=30), updated_at=ago(days=10), phase="teaching", turn=9,
+        subskills=list(skills),
+    )
+    return Session(slug=slug, **{**defaults, **fields})
+
+
+def log(sessions: list[Session], slug: str, sid: str, outcome: str = "pass", minutes: float = 0, **fields) -> CheckRecord:
+    session = next(s for s in sessions if s.slug == slug)
+    gap = "" if outcome == "pass" else "missed the cause"
+    return review.log_cold(
+        session, sid, outcome, f"Why {sid}?", gap, now=NOW + timedelta(minutes=minutes), sessions=sessions, **fields
+    )
+
+
+def picked(sessions: list[Session], minutes: float = 0) -> tuple[str, str] | None:
+    pick = review.pick_next(sessions, NOW + timedelta(minutes=minutes))
+    return (pick.session.slug, pick.sub.id) if pick else None
+
+
+class TestPicking(unittest.TestCase):
+    def test_pick_is_repeatable_and_ignores_course_order(self) -> None:
+        sessions = [course(slug, skill("one"), skill("two")) for slug in ("b", "a", "c")]
+        self.assertEqual(picked(sessions), ("a", "one"))
+        self.assertEqual(picked(sessions[::-1]), ("a", "one"))
+        self.assertEqual(review.render_review(sessions, NOW), review.render_review(sessions, NOW))
+
+    def test_courses_interleave_with_at_most_two_each_per_block(self) -> None:
+        sessions = [course("a", *(skill(f"a{i}", days=60) for i in range(5))),
+                    course("b", *(skill(f"b{i}") for i in range(2))),
+                    course("c", skill("c0", days=4))]
+        order = []
+        for minute in range(5):
+            slug, sid = picked(sessions, minute)
+            order.append(slug)
+            log(sessions, slug, sid, minutes=minute)
+        self.assertEqual(order, ["a", "b", "a", "b", "c"])
+
+    def test_one_course_alone_can_fill_a_block(self) -> None:
+        sessions = [course("a", *(skill(f"a{i}") for i in range(4)))]
+        for minute in range(4):
+            log(sessions, *picked(sessions, minute), minutes=minute)
+        self.assertIsNone(picked(sessions, 5))
+
+    def test_ranking_prefers_overdue_then_knockouts_then_recent_lessons(self) -> None:
+        self.assertEqual(picked([course("a", skill("x", days=4)), course("b", skill("y", days=8))]), ("b", "y"))
+
+        broad = course("b", skill("base"), skill("broad"))
+        set_encompass(broad, "broad", "base", 1.0)
+        self.assertEqual(picked([course("a", skill("x")), broad]), ("b", "broad"))
+
+        recent = course("b", skill("y"))
+        recent.checks = [CheckRecord("chk-0001", 5, ago(days=1), "y", "teaching", "pass", "apply", "unprompted")]
+        self.assertEqual(picked([course("a", skill("x")), recent]), ("b", "y"))
+
+    def test_who_is_eligible(self) -> None:
+        cases = [
+            ("current focus", {"current_focus": "x"}, {}, True),
+            ("other branch", {"active_branch": "main", "branches": {"main": "M", "side": "S"}}, {"branch": "side"}, True),
+            ("completed course", {"phase": "completed"}, {}, True),
+            ("level 1 after a lapse", {}, {"level": 1, "lapses": 1}, True),
+            ("level 1", {}, {"level": 1}, False),
+            ("never passed", {}, {"total_passes": 0}, False),
+            ("checked 11h ago", {}, {"last_checked_at": ago(hours=11)}, False),
+            ("interval not reached", {}, {"review_stage": 4}, False),
+            ("many turns but few days", {"turn": 500}, {"review_stage": 4}, False),
+            ("penalty shortens the wait", {}, {"review_stage": 3, "upward_penalty": 1.0}, True),
+            ("diagnostic", {"phase": "diagnostic"}, {}, False),
+            ("final assessment", {"phase": "final_assessment"}, {}, False),
+            ("parked assessment", {"branch_assessments": {"side": FinalAssessmentState(active=True)}},
+             {"branch": "side"}, False),
+            ("reviews off", {"review_active": False}, {}, False),
+        ]
+        for label, course_fields, skill_fields, expected in cases:
+            with self.subTest(label):
+                session = course("a", skill("x", **skill_fields), **course_fields)
+                self.assertEqual(bool(review.eligible(session, NOW)), expected)
+
+    def test_checkpoint_after_five_then_the_count_restarts(self) -> None:
+        sessions = [course(slug, *(skill(f"{slug}{i}") for i in range(2))) for slug in "abc"]
+        for minute in range(5):
+            log(sessions, *picked(sessions, minute), minutes=minute)
+        view = review.render_review(sessions, NOW + timedelta(minutes=5))
+        for text in ("CHECKPOINT: 5 questions", "RECAP", "stop here or five more?", "ASK 1/5"):
+            self.assertIn(text, view)
+        log(sessions, *picked(sessions, 5), minutes=5)
+        self.assertIn("NOTHING DUE", review.render_review(sessions, NOW + timedelta(minutes=6)))
+
+    def test_sitting_ends_after_a_three_hour_gap(self) -> None:
+        sessions = [course("a", skill("x"), skill("y"), skill("z"))]
+        log(sessions, "a", "x")
+        log(sessions, "a", "y", "partial", minutes=170)
+        for minutes, size in ((340, 2), (351, 0)):
+            self.assertEqual(len(review.sitting(sessions, NOW + timedelta(minutes=minutes))), size)
+        later = NOW + timedelta(minutes=351)
+        self.assertEqual(review.pending_repairs(sessions, later), [])
+        self.assertIn("ASK 1/5", review.render_review(sessions, later))
+        log(sessions, "a", "z", minutes=351)
+        self.assertEqual(len(review.sitting(sessions, later)), 1)
+
+    def test_nothing_due_says_what_is_next(self) -> None:
+        sessions = [course("a", skill("x", days=1))]
+        view = review.render_review(sessions, NOW)
+        self.assertIn("NOTHING DUE", view)
+        self.assertIn("Next review: a / x", view)
+        self.assertIn("No review is coming up", review.render_review([], NOW))
+
+
+class TestGrading(unittest.TestCase):
+    def test_level_and_stage_effects(self) -> None:
+        # first answer, follow-up, level, stage, lapses, evidence kept, (passes, partials, fails)
+        cases = [
+            ("pass", None, 3, 2, 0, 2, (3, 0, 0)),
+            ("partial", None, 3, 0, 0, 1, (2, 1, 0)),
+            ("partial", "pass", 3, 0, 0, 1, (2, 1, 0)),
+            ("partial", "fail", 2, 0, 1, 0, (2, 1, 0)),
+            ("fail", None, 2, 0, 1, 0, (2, 0, 1)),
+            ("fail", "pass", 2, 0, 1, 0, (2, 0, 1)),
+            ("fail", "fail", 2, 0, 1, 0, (2, 0, 1)),
+        ]
+        for outcome, repair, level, stage, lapses, evidence, tallies in cases:
+            with self.subTest(outcome=outcome, repair=repair):
+                sub = skill("x", evidence_since_level=[{"kind": "apply", "recall": "unprompted"}],
+                            facets={"f": "Facet"}, covered_facets=["f"], implicit_review_credit=0.7)
+                session = course("a", sub)
+                check = log([session], "a", "x", outcome, facet="f")
+                self.assertEqual((check.mixed, check.is_review, check.recall), ("cold", True, "unprompted"))
+                if repair:
+                    fix = review.log_repair(session, "x", repair, "And now?", "still off", now=NOW + timedelta(minutes=1))
+                    self.assertEqual((fix.mixed, fix.is_review, fix.recall), ("repair", False, "post_explanation"))
+                    with self.assertRaisesRegex(ValueError, "No follow-up is waiting"):
+                        review.log_repair(session, "x", "pass", "Again?", now=NOW + timedelta(minutes=2))
+                self.assertEqual((sub.level, sub.review_stage, sub.lapses), (level, stage, lapses))
+                self.assertEqual(len(sub.evidence_since_level), evidence)
+                self.assertEqual((sub.total_passes, sub.total_partials, sub.total_fails), tallies)
+                self.assertEqual(sub.last_reviewed_at, NOW.isoformat())
+                self.assertEqual((sub.covered_facets, sub.implicit_review_credit), ([], 0.0) if lapses else (["f"], 0.7))
+
+    def test_pass_ignores_an_old_explanation_and_clears_penalties(self) -> None:
+        sub = skill("x", just_explained_turn=9, upward_penalty=1.0, consecutive_failures=2)
+        check = log([course("a", sub)], "a", "x")
+        self.assertEqual(check.recall, "unprompted")
+        self.assertEqual((sub.upward_penalty, sub.consecutive_failures), (0.0, 0))
+
+    def test_embodied_level_three_survives_a_miss(self) -> None:
+        for start, end, kept in ((3, 3, 1), (2, 1, 0)):
+            with self.subTest(level=start):
+                sub = skill("x", level=start, evidence_since_level=[{"kind": "exercise"}])
+                session = course("a", sub, embodied=True, last_promotion={"id": "x"})
+                log([session], "a", "x", "fail")
+                self.assertEqual((sub.level, len(sub.evidence_since_level), sub.lapses), (end, kept, 1))
+                self.assertEqual(session.last_promotion is None, start != end)
+
+    def test_a_miss_leaves_the_parked_course_where_it_was(self) -> None:
+        session = course(
+            "a", skill("x", level=4, branch="side"), skill("y", branch="main"), phase="completed",
+            active_branch="main", branches={"main": "M", "side": "S"}, completed_branches=["main", "side"],
+            current_focus="y", last_stealth_review_turn=3,
+        )
+        fields = ("turn", "active_branch", "current_focus", "phase", "completed_branches", "last_stealth_review_turn")
+        before = {f: session.to_dict()[f] for f in fields}
+        before["completed_branches"] = list(before["completed_branches"])
+        log([session], "a", "x", "fail")
+        self.assertEqual({f: session.to_dict()[f] for f in fields}, before)
+        self.assertEqual(session.get_subskill("x").level, 3)
+
+    def test_refusals_change_nothing_and_name_the_next_command(self) -> None:
+        sessions = [course("a", skill("x"), skill("y")), course("b", skill("z"), skill("off", days=0))]
+        cases = [
+            ("--question", dict(question=" ")),
+            ("--gap", dict(outcome="fail")),
+            ("exercise", dict(kind="exercise")),
+            ("integrative", dict(kind="integrative")),
+        ]
+        for message, change in cases:
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                review.log_cold(sessions[0], "x", now=NOW, **{"outcome": "pass", "question": "Why?", **change})
+        with self.assertRaisesRegex(ValueError, "already reviewed .*run './tutor review'"):
+            log(sessions, "b", "off")
+        self.assertFalse(sessions[0].checks or sessions[1].checks)
+
+        log(sessions, "a", "x", "partial")
+        with self.assertRaisesRegex(ValueError, "review fix a x"):
+            log(sessions, "b", "z", minutes=1)
+        with self.assertRaisesRegex(ValueError, "No follow-up is waiting on 'b/z'"):
+            review.log_repair(sessions[1], "z", "pass", "Why?", now=NOW, sessions=sessions)
+        with self.assertRaisesRegex(ValueError, "--gap"):
+            review.log_repair(sessions[0], "x", "fail", "Why?", now=NOW, sessions=sessions)
+
+    def test_duplicate_log_is_refused(self) -> None:
+        sessions = [course("a", skill("x"))]
+        log(sessions, "a", "x")
+        with self.assertRaisesRegex(ValueError, "already reviewed"):
+            log(sessions, "a", "x", minutes=1)
+        self.assertEqual(len(sessions[0].checks), 1)
+
+    def test_skips_expire_undo_and_release_a_follow_up(self) -> None:
+        session = course("a", skill("x"), skill("y"))
+        review.set_skip(session, "*", now=NOW)
+        self.assertEqual(review.eligible(session, NOW + timedelta(hours=11)), [])
+        self.assertEqual(len(review.eligible(session, NOW + timedelta(hours=12))), 2)
+        review.set_skip(session, "x", now=NOW + timedelta(hours=13))
+        self.assertEqual(list(session.review_skips), ["x"])  # the expired course skip is gone
+        review.set_skip(session, "x", undo=True, now=NOW)
+        self.assertEqual(session.review_skips, {})
+
+        log([session], "a", "x", "partial")
+        self.assertEqual(len(review.pending_repairs([session], NOW)), 1)
+        review.set_skip(session, "x", now=NOW)
+        self.assertEqual(review.pending_repairs([session], NOW), [])
+        with self.assertRaises(KeyError):
+            review.set_skip(session, "nope", now=NOW)
+
+    def test_a_repair_does_not_disturb_the_advisor_or_calibration(self) -> None:
+        def advice(session: Session) -> tuple:
+            plan = next_action(session, now=NOW)
+            return plan["action"], plan.get("suggest_devil_advocate"), calibration_stats(session)
+
+        session = course("a", skill("x", days=0, consecutive_failures=1, last_reviewed_turn=9), current_focus="x")
+        session.checks = [
+            CheckRecord("chk-0001", 9, ago(hours=1), "x", "teaching", "partial", "apply", "unprompted",
+                        is_review=True, confidence=0.5, mixed="cold", question="Q", note="gap")
+        ]
+        before = advice(session)
+        self.assertEqual(before[:2], ("TEACH_FOCUS", False))
+        review.log_repair(session, "x", "pass", "And now?", now=NOW)
+        self.assertEqual(advice(session), before)
+
+
+class TestReviewFixes(unittest.TestCase):
+    def test_lapse_clears_implicit_credit(self) -> None:
+        sub = skill("x", implicit_review_credit=0.9)
+        record_check(course("a", sub), "x", "fail", is_review=True)
+        self.assertEqual(sub.implicit_review_credit, 0.0)
+
+    def test_old_lapse_stops_shortening_the_turn_interval(self) -> None:
+        for stage, threshold in ((0, 6), (1, 6), (2, 18), (4, 40)):
+            session = course("a", skill("x", review_stage=stage, lapses=1), turn=100)
+            self.assertEqual(due_reviews(session, now=NOW)[0]["turn_threshold"], threshold)
+
+    def test_caving_on_a_review_is_one_lapse(self) -> None:
+        sub = skill("x", facets={"f": "Facet"}, covered_facets=["f"])
+        session = course("a", sub, skill("dep"))
+        set_encompass(session, "dep", "x", 0.5)
+        record_check(session, "x", "pass", is_review=True, devil_advocate="caved", facet="f")
+        self.assertEqual((sub.level, sub.lapses, sub.total_passes, sub.total_partials), (2, 1, 2, 1))
+        self.assertEqual(sub.covered_facets, [])
+        self.assertEqual(session.get_subskill("dep").upward_penalty, 0.5)
+
+    def test_completed_course_keeps_focus_while_still_at_target(self) -> None:
+        session = course("a", skill("x", level=5), skill("y", level=4), phase="completed", current_focus=None)
+        record_check(session, "x", "fail", is_review=True)
+        self.assertEqual((session.phase, session.current_focus), ("completed", None))
+        record_check(session, "x", "fail", is_review=True)
+        self.assertEqual((session.phase, session.current_focus), ("teaching", "x"))
+
+
+class TestReviewCLI(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        store = SessionStore(self.dir)
+        for session in (course("alg", skill("groups"), mode="open"), course("bio", skill("cells"))):
+            store.save(session)
+
+    def cli(self, *args: str, code: int = 0) -> str:
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            got = cli_main(["--state-dir", str(self.dir), *args])
+        self.assertEqual(got, code, err.getvalue())
+        return out.getvalue() if code == 0 else err.getvalue()
+
+    def snapshot(self) -> dict[str, bytes]:
+        return {str(p.relative_to(self.dir)): p.read_bytes() for p in self.dir.rglob("*") if p.is_file()}
+
+    def test_miss_is_found_again_then_fixed(self) -> None:
+        self.assertIn("ASK 1/5: Alg, alg / groups", self.cli("review"))
+        view = self.cli("review", "log", "alg", "groups", "--outcome", "partial", "--question", "Why inverses?",
+                        "--gap", "forgot identity", "--add-mc", "Thinks inverses are optional")
+        repair = self.cli("review")  # a new process and store find the same follow-up
+        self.assertTrue(view.endswith(repair))
+        for text in ("REPAIR", "Why inverses?", "forgot identity", "ONE narrower follow-up", "./tutor review fix alg groups"):
+            self.assertIn(text, repair)
+        self.assertIn("review fix alg groups", self.cli(
+            "review", "log", "bio", "cells", "--outcome", "pass", "--question", "Why?", code=1))
+
+        self.assertIn("ASK 2/5: Bio", self.cli(
+            "review", "fix", "alg", "groups", "--outcome", "pass", "--question", "What undoes 3?"))
+        self.assertIn("alg / groups: fixed after a hint", self.cli("review", "recap"))
+        history = self.cli("history", "alg")
+        for text in ("[MIXED]", "[REPAIR]", "Q: Why inverses?", "Q: What undoes 3?"):
+            self.assertIn(text, history)
+        self.assertEqual(len(SessionStore(self.dir).load("alg").misconceptions), 1)
+
+    def test_read_only_views_write_nothing(self) -> None:
+        before = self.snapshot()
+        for args in ((), ("list",), ("recap",)):
+            self.cli("review", *args)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_ask_shows_the_context_a_tutor_needs(self) -> None:
+        store = SessionStore(self.dir)
+        session = store.load("alg")
+        session.embodied = True
+        sub = session.subskills[0]
+        sub.description, sub.facets, sub.covered_facets = "Closure to inverses", {"inv": "Inverses", "id": "Identity"}, ["inv"]
+        session.checks = [
+            CheckRecord(f"chk-{i}", i, ago(days=10), "groups", "teaching", "pass", "apply", "unprompted", note=f"note {i}")
+            for i in range(3)
+        ]
+        session.theses = [Thesis("th-001", "groups", "Symmetry comes first", ago(days=9), 1, ago(days=9))]
+        store.save(session)
+        view = self.cli("review")
+        for text in ("mode open | embodied", "Closure to inverses", "inv: Inverses", "note 1", "note 2",
+                     "do not repeat", "Symmetry comes first", "Skepticism tier", "./tutor review skip alg/groups",
+                     "./tutor review log alg groups --outcome"):
+            self.assertIn(text, view)
+        self.assertNotIn("id: Identity", view)
+        self.assertNotIn("note 0", view)
+
+    def test_recap_offers_promotion_when_the_floor_is_met(self) -> None:
+        store = SessionStore(self.dir)
+        session = store.load("bio")
+        session.subskills[0].evidence_since_level = [{"kind": "apply", "recall": "unprompted"}]
+        store.save(session)
+        self.cli("review", "log", "bio", "cells", "--outcome", "pass", "--question", "Why?")
+        recap = self.cli("review", "recap")
+        self.assertIn("./tutor promote bio cells", recap)
+        self.assertIn("only if earned across all checks", recap)
+
+    def test_on_off_and_skip(self) -> None:
+        self.cli("review", "off", "alg", "missing", code=1)
+        self.cli("review", "skip", "alg", "bio/missing", code=1)
+        self.assertTrue(SessionStore(self.dir).load("alg").review_active)
+        self.assertEqual(SessionStore(self.dir).load("alg").review_skips, {})
+
+        self.assertIn("Reviews due: 2", self.cli("list"))
+        self.cli("review", "off", "alg")
+        listing = self.cli("list")
+        self.assertIn("[review inactive]", listing)
+        self.assertIn("Reviews due: 1", listing)
+        self.assertIn("ASK 1/5: Bio", self.cli("review"))
+        self.assertIn("review on alg", self.cli(
+            "review", "log", "alg", "groups", "--outcome", "pass", "--question", "Why?", code=1))
+
+        self.cli("review", "skip", "bio", "bio/cells")
+        self.assertIn("NOTHING DUE", self.cli("review"))
+        self.assertIn("course skipped until", self.cli("review", "list"))
+        self.assertNotIn("Reviews due", self.cli("list"))
+        self.assertIn("whole course is still skipped", self.cli("review", "skip", "bio/cells", "--undo"))
+        self.cli("review", "skip", "bio", "--undo")
+        self.cli("review", "on", "alg")
+        self.assertIn("Reviews due: 2", self.cli("list"))
+
+    def test_old_saves_load_and_bad_settings_are_refused(self) -> None:
+        path = self.dir / "alg.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        old = {k: v for k, v in data.items() if not k.startswith("review_")}
+        old["checks"] = [{"id": "chk-0001", "turn": 1, "timestamp": ago(days=9), "subskill_id": "groups",
+                          "phase": "teaching", "outcome": "pass", "kind": "apply", "recall": "unprompted"}]
+        path.write_text(json.dumps(old), encoding="utf-8")
+        session = SessionStore(self.dir).load("alg")
+        self.assertEqual((session.review_active, session.review_skips, session.checks[0].mixed), (True, {}, ""))
+        self.assertIn("ASK 1/5: Alg", self.cli("review"))
+        for bad in ({"review_active": "yes"}, {"review_skips": []}, {"review_skips": {"*": 3}}):
+            path.write_text(json.dumps({**data, **bad}), encoding="utf-8")
+            with self.subTest(bad), self.assertRaisesRegex(ValueError, "review settings"):
+                SessionStore(self.dir).load("alg")
+
+
+if __name__ == "__main__":
+    unittest.main()

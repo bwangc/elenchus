@@ -465,6 +465,25 @@ def _record_final_assessment_check(
     return True, guidance
 
 
+def apply_review_lapse(
+    session: Session, sub: Subskill, facet: Optional[str], keep_level: bool = False
+) -> list[str]:
+    """Demote a skill missed on review. Clocks, tallies, focus and phase belong to the caller."""
+    old_level = sub.level
+    if not keep_level:
+        sub.level = max(0, sub.level - 1)
+        sub.evidence_since_level = []
+    sub.review_stage = 0
+    sub.lapses += 1
+    sub.consecutive_failures += 1
+    sub.implicit_review_credit = 0.0
+    if facet in sub.covered_facets:
+        sub.covered_facets.remove(facet)
+    if sub.level < old_level:
+        session.last_promotion = None
+    return apply_fire_penalty(session, sub)
+
+
 def _record_teaching_check(
     session: Session,
     sub: Subskill,
@@ -488,7 +507,7 @@ def _record_teaching_check(
         return phase_changed, guidance
 
     if is_review:
-        if outcome == "pass" and devil_advocate != "caved":
+        if outcome == "pass":
             sub.consecutive_failures = 0
             sub.last_reviewed_turn = session.turn
             sub.last_reviewed_at = now
@@ -513,15 +532,13 @@ def _record_teaching_check(
                     guidance.extend(_eligibility_guidance(session, sub, via_review=True))
         else:
             # Failed or partial spaced review -> lower level and revisit!
-            sub.level = max(0, sub.level - 1)
-            sub.evidence_since_level = []
-            sub.review_stage = 0
-            sub.lapses += 1
-            sub.consecutive_failures += 1
-            session.last_promotion = None
+            fire_guidance = apply_review_lapse(session, sub, facet)
             sub.last_reviewed_turn = session.turn
             sub.last_reviewed_at = now
-            session.current_focus = sub.id
+            # A finished course that still meets its target has nothing to revisit.
+            revisit = session.phase != "completed" or sub.level < session.target_level
+            if revisit:
+                session.current_focus = sub.id
             if session.phase == "completed" and sub.level < session.target_level:
                 session.phase = "teaching"
                 phase_changed = True
@@ -529,8 +546,10 @@ def _record_teaching_check(
                     session.completed_branches.remove(session.active_branch)
             guidance.append(
                 f"SPACED REVIEW LAPSE on '{sub.id}' ({outcome}). "
-                f"Level lowered {old_level} -> {sub.level} and focus switched to '{sub.id}' to revisit."
+                f"Level lowered {old_level} -> {sub.level}"
+                + (f" and focus switched to '{sub.id}' to revisit." if revisit else ". The course stays completed.")
             )
+            guidance.extend(fire_guidance)
         return phase_changed, guidance
 
     if outcome == "pass":
@@ -650,11 +669,14 @@ def record_check(
     elif devil_advocate == "caved":
         sub.devil_advocate_caved += 1
 
+    # Caving on a review is one lapse, not a pass. The saved check keeps the original outcome.
+    graded = "partial" if is_review and outcome == "pass" and devil_advocate == "caved" else outcome
+
     # Update tallies (scaffold discovery steps don't skew mastery error rates or floor)
     if effective_recall != "scaffold":
-        if outcome == "pass":
+        if graded == "pass":
             sub.total_passes += 1
-        elif outcome == "partial":
+        elif graded == "partial":
             sub.total_partials += 1
         else:
             sub.total_fails += 1
@@ -664,13 +686,11 @@ def record_check(
     if note:
         sub.notes.append(f"[turn {session.turn} {outcome}/{kind}]: {note}")
 
-    # Update cumulative facet coverage (only on clean unprompted passes; review lapse clears that facet)
+    # Update cumulative facet coverage (only on clean unprompted passes)
     if facet is not None:
         if outcome == "pass" and devil_advocate != "caved" and effective_recall == "unprompted":
             if facet not in sub.covered_facets:
                 sub.covered_facets.append(facet)
-        elif is_review and outcome != "pass" and facet in sub.covered_facets:
-            sub.covered_facets.remove(facet)
 
     if session.phase == "final_assessment":
         phase_changed, phase_guidance = _record_final_assessment_check(
@@ -678,18 +698,18 @@ def record_check(
         )
     else:
         phase_changed, phase_guidance = _record_teaching_check(
-            session, sub, outcome, kind, effective_recall, is_review, devil_advocate, facet, old_level, now
+            session, sub, graded, kind, effective_recall, is_review, devil_advocate, facet, old_level, now
         )
     guidance.extend(phase_guidance)
 
     # Bidirectional FIRe propagation (Math Academy Way Ch. 29):
     # - Unprompted non-caved pass -> clear own upward_penalty & trickle discounted credit downward
-    # - Fail (or spaced-review lapse), excluding scaffold -> propagate upward penalty to dependents
+    # - Fail, excluding scaffold -> propagate upward penalty to dependents (a review lapse already has)
     if effective_recall != "scaffold":
         if outcome == "pass" and devil_advocate != "caved" and effective_recall == "unprompted":
             sub.upward_penalty = 0.0
             guidance.extend(apply_fire_credit(session, sub, now_iso=now))
-        elif outcome == "fail" or (is_review and outcome != "pass"):
+        elif outcome == "fail" and not is_review:
             guidance.extend(apply_fire_penalty(session, sub))
 
     if session.mode == "open" and effective_recall != "scaffold" and outcome in ("fail", "partial") and flaw is None:

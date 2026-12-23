@@ -285,7 +285,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
     sub_theses = [t for t in session.theses if t.subskill_id == sub.id and t.status == "active"]
     skep_tier, skep_guidance = skepticism_tier(sub.level, session.mode, session.difficulty)
 
-    recent_sub_checks = [c for c in session.checks if c.subskill_id == sub.id][-3:]
+    recent_sub_checks = [c for c in session.checks if c.subskill_id == sub.id and c.mixed != "repair"][-3:]
     just_passed = bool(
         recent_sub_checks
         and recent_sub_checks[-1].outcome == "pass"

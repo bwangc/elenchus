@@ -59,6 +59,23 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
 ./tutor difficulty <slug> easier|normal|harder        # Adjust difficulty
 ```
 
+## Mixed Review Across Courses
+
+```bash
+./tutor review                                        # Current question, repair, or checkpoint (read-only, safe to rerun)
+./tutor review log <slug> <subskill> --outcome pass|partial|fail --question "..." [--gap "..."] \
+  [--kind apply] [--facet <id>] [--flaw ...] [--add-mc "..."] [--resolve-mc mc-001]   # First unaided answer (--gap required unless pass)
+./tutor review fix <slug> <subskill> --outcome pass|fail --question "..." [--gap "..."]  # Close the one repair or follow-up
+./tutor review recap                                  # What held, what got fixed, what is still shaky
+./tutor review skip <slug|slug/subskill>... [--undo]  # Leave out for 12 hours
+./tutor review off|on <slug>...                       # Lasting switch per course (lessons still work)
+./tutor review list                                   # Active courses, due counts, skips
+```
+
+- Nothing about a sitting is stored separately. The place is worked out from saved answers, and a three-hour gap starts a new sitting.
+- **Pass**: counts as a cold unprompted check and widens the interval. **Partial**: keeps the level if the follow-up passes. **Miss**, or a failed follow-up: drops one level and comes back in about a day. Skills at L3+ in `--embodied` courses keep their level.
+- Repairs never count toward promotion. The parked course's focus, branch, phase, and turn count do not change.
+
 ## Misconceptions & Theses
 
 ```bash
@@ -117,4 +134,5 @@ Mutating commands (`init`, `place`, `check`, `promote`, `explain`, `focus`, `bra
   count toward the `2+` floor, tallies, or failure streaks.
 - **Spaced review lapse**: Any `fail` or `partial` on `--review` drops the subskill by 1
   level, clears current evidence, resets the review interval, propagates upward FIRe penalty,
-  and switches focus back to it.
+  and switches focus back to it (a completed course still at target stays completed). `./tutor review`
+  has its own rules, listed under Mixed Review.

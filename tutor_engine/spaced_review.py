@@ -28,6 +28,19 @@ def topic_learning_speed(sub: Subskill) -> float:
     return 1.0
 
 
+def review_day_threshold(sub: Subskill) -> float:
+    """Days until this skill's next review: its interval scaled by learning speed."""
+    stage = min(sub.review_stage, len(DAY_INTERVALS) - 1)
+    return max(0.5, round(DAY_INTERVALS[stage] * topic_learning_speed(sub), 2))
+
+
+def knockouts(graph: SkillGraph, sid: str, due_ids: set[str]) -> tuple[list[str], float]:
+    """Other due skills that reviewing this one also refreshes, and their total credit."""
+    flows = graph.flows(sid)
+    targets = [tid for tid, w in flows.items() if tid in due_ids and w >= 0.25]
+    return targets, sum(flows[tid] for tid in targets)
+
+
 def frontier_compression_score(graph: SkillGraph, sub: Subskill, turn: int) -> float:
     """Measure how much aging review burden on ancestors this frontier subskill implicitly fends off."""
     score = 0.0
@@ -133,7 +146,7 @@ def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[s
         turn_threshold = TURN_INTERVALS[stage]
         if not ever_taught:
             turn_threshold = max(turn_threshold, 10)
-        if sub.lapses > 0:
+        if sub.lapses > 0 and sub.review_stage <= 1:
             turn_threshold = min(turn_threshold, 6)
         if speed != 1.0:
             turn_threshold = max(3, round(turn_threshold * speed))
@@ -142,7 +155,7 @@ def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[s
 
         last_dt = parse_utc_iso(sub.last_reviewed_at or sub.last_checked_at)
         days_since = (now - last_dt).total_seconds() / 86400.0 if last_dt else 0.0
-        day_threshold = max(0.5, round(DAY_INTERVALS[stage] * speed, 2))
+        day_threshold = review_day_threshold(sub)
 
         is_turn_due = turns_since >= turn_threshold
         is_day_due = days_since >= day_threshold
@@ -176,10 +189,8 @@ def due_reviews(session: Session, now: Optional[datetime] = None) -> list[dict[s
     graph = SkillGraph(session)
     due_ids = {item["subskill_id"] for item in due}
     for item in due:
-        flows = graph.flows(item["subskill_id"])
-        knockouts = [tid for tid, w in flows.items() if tid in due_ids and w >= 0.25]
-        ko_credit = sum(flows[tid] for tid in knockouts)
-        item["knockout_targets"] = knockouts
+        targets, ko_credit = knockouts(graph, item["subskill_id"], due_ids)
+        item["knockout_targets"] = targets
         item["knockout_score"] = round(item["urgency"] + ko_credit * 1.5, 2)
 
     due.sort(key=lambda item: (item["knockout_score"], item["urgency"]), reverse=True)

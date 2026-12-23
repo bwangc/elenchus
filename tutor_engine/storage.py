@@ -37,6 +37,12 @@ def _decode_session(data: bytes, slug: str) -> Session:
     if not isinstance(session.embodied, bool):
         raise ValueError(f"Invalid embodied flag for '{slug}'.")
     if (
+        not isinstance(session.review_active, bool)
+        or not isinstance(session.review_skips, dict)
+        or not all(isinstance(until, str) for until in session.review_skips.values())
+    ):
+        raise ValueError(f"Invalid review settings for '{slug}'.")
+    if (
         isinstance(session.target_level, bool)
         or session.target_level not in (4, 5)
         or any(
