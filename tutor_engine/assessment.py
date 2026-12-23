@@ -885,7 +885,7 @@ def apply_user_requested_override(
         session.phase = "completed"
         if session.active_branch and session.active_branch not in session.completed_branches:
             session.completed_branches.append(session.active_branch)
-        entry["new_phase"] = "completed"
+        entry.update({"new_phase": "completed", "branch": session.active_branch})
 
     elif action == "rule" and target_sub is not None:
         entry["subskill_id"] = target_sub.id

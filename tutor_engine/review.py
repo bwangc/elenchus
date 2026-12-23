@@ -103,7 +103,7 @@ def _overtaken(session: Session, sub: Subskill, cold: CheckRecord) -> bool:
     settled = [final.started_at if final else None] + [
         o.get("timestamp")
         for o in session.overrides
-        if o.get("action") == "pass_final"
+        if (o.get("action") == "pass_final" and o.get("branch") == sub.branch)
         or (o.get("action") in ("level", "skip_review") and o.get("subskill_id") == sub.id)
     ]
     asked = (parse_utc_iso(cold.timestamp) or EPOCH).replace(microsecond=0)

@@ -260,6 +260,14 @@ class TestGrading(unittest.TestCase):
                     review.log_repair(session, "x", "fail", "And now?", "still off", now=NOW)
                 self.assertEqual(session.get_subskill("x").level, 4)
 
+    def test_passing_one_branch_keeps_another_branchs_follow_up(self) -> None:
+        for active, waiting in (("rhythm", 1), ("harmony", 0)):
+            session = course("a", skill("x", branch="harmony"), skill("y", branch="rhythm"),
+                             active_branch=active, branches={"harmony": "H", "rhythm": "R"})
+            log([session], "a", "x", "partial")
+            apply_user_requested_override(session, "pass_final", True, "done")
+            self.assertEqual(len(review.pending_repairs([session], NOW)), waiting)
+
     def test_refreshing_or_explaining_a_skill_keeps_its_follow_up(self) -> None:
         session = course("a", skill("x", implicit_review_credit=0.9), skill("y"))
         set_encompass(session, "y", "x", 0.9)
