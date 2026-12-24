@@ -10,7 +10,7 @@ from .rules import (
     due_reviews,
     facet_coverage_summary,
     missing_promotion_requirements,
-    weakest_areas,
+    trouble_spots,
 )
 
 SOLID = "\u2588"  # █
@@ -103,17 +103,18 @@ def _destination_status(session: Session) -> list[str]:
     return [f"Destination: {' '.join(dest['question'].split())} ({saved})"]
 
 
+def _exchange(question: str, answer: str) -> str:
+    return "".join(f"\n      {label}: {clip(text)}" for label, text in (("Q", question), ("A", answer)) if text)
+
+
 def _check_line(check: CheckRecord) -> str:
     review = " [REVIEW]" if check.is_review else ""
     facet = f" facet={check.facet}" if check.facet else ""
     flaw = f" flaw={check.flaw}" if check.flaw else ""
     note = f" — {check.note}" if check.note else ""
-    exchange = "".join(
-        f"\n      {label}: {clip(text)}" for label, text in (("Q", check.question), ("A", check.answer)) if text
-    )
     return (
         f"  - t{check.turn} {check.subskill_id} {check.outcome} "
-        f"({check.kind}/{check.recall}{facet}{flaw}){review}{note}{exchange}"
+        f"({check.kind}/{check.recall}{facet}{flaw}){review}{note}{_exchange(check.question, check.answer)}"
     )
 
 
@@ -121,6 +122,7 @@ def _diagnostic_lines(session: Session) -> list[str]:
     active_ids = {s.id for s in session.active_subskills()}
     return [
         f"  - {q['subskill_id']} {q['outcome']} {q.get('difficulty_band', '')} — {q.get('summary', '')}"
+        + _exchange(q.get("question", ""), q.get("answer", ""))
         for q in session.diagnostic_log if q.get("subskill_id") in active_ids
     ]
 
@@ -236,14 +238,12 @@ def render_summary(session: Session) -> str:
     lines = [render_skill_map(session)]
     lines.append(f"\nSession Summary — {session.topic} (phase: {session.phase}, turns: {session.turn})")
 
-    weak = weakest_areas(session)
-    lines.append("\nWeakest / Most Fragile Areas (prioritize for future review):")
-    for row in weak[:5]:
-        lines.append(
-            f"  - {row['name']} ({row['subskill_id']}): L{row['level']}/5 | "
-            f"lapses={row['lapses']} | err={int(row['error_rate'] * 100)}% | "
-            f"open_mc={row['open_misconceptions']} | da_caved={row['devil_advocate_caved']}"
-        )
+    trouble, untested = trouble_spots(session)
+    if trouble:
+        lines.append("\nWhere answers slipped (tell the learner which one or two matter most, and why):")
+        lines.extend(f"  - {line}" for line in trouble)
+    if untested:
+        lines.append(f"\nNever tested: {', '.join(untested)}")
 
     resolved = [m for m in session.misconceptions if m.status == "resolved"]
     still_open = [m for m in session.misconceptions if m.status == "open"]

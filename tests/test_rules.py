@@ -9,18 +9,9 @@ from typing import Iterator
 from unittest.mock import patch
 
 from tutor_engine.curriculum import answer_destination, closing_question, set_destination
-from tutor_engine.graph import (
-    ancestors,
-    descendants,
-    encompassing_flows,
-    frontier_classification,
-    reverse_encompassing_flows,
-    suggest_diagnostic_node,
-    topological_layers,
-    validate_dag,
-)
+from tutor_engine.graph import SkillGraph, frontier_classification, topological_layers, validate_dag
 from tutor_engine.models import Session, Subskill, utc_now_iso
-from tutor_engine.renderer import render_skill_map
+from tutor_engine.renderer import render_resume, render_skill_map, render_summary
 from tutor_engine.rules import (
     add_facet,
     add_misconception,
@@ -44,8 +35,8 @@ from tutor_engine.rules import (
     select_default_focus,
     set_encompass,
     set_focus,
-    skepticism_tier,
     start_final_assessment,
+    trouble_spots,
     update_thesis,
 )
 
@@ -352,15 +343,15 @@ class TestSocraticRules(unittest.TestCase):
         self.assertIn("<- current focus", rendered)
         self.assertIn("* independent", rendered)
 
-    def test_open_mode_level_gated_skepticism_and_anti_orthodoxy(self) -> None:
+    def test_open_mode_asks_for_a_flaw_and_never_grades_agreement(self) -> None:
         s = placed(target_level=5, focus="s1", s1=1, s2=3, s3=4)
         s.mode = "open"
 
-        # L1 -> skepticism tier must be 'none' and devil's advocate suppressed
         record_check(s, "s1", outcome="pass", kind="explain", recall="unprompted")
-        plan_l1 = next_action(s)
-        self.assertEqual(plan_l1["skepticism_tier"], "none")
-        self.assertFalse(plan_l1["suggest_devil_advocate"])
+        self.assertIn("never whether they agree with the consensus", next_action(s)["recommendation"])
+        s.difficulty = "harder"  # a beginner asking for harder questions still needs the basics first
+        self.assertIn("Get the basic story straight before arguing", next_action(s)["recommendation"])
+        self.assertIn("They asked for harder questions", next_action(s)["recommendation"])
 
         # Non-pass without --flaw in open mode emits anti-orthodoxy reminder
         r_no_flaw = record_check(s, "s1", outcome="partial", kind="explain")
@@ -370,13 +361,6 @@ class TestSocraticRules(unittest.TestCase):
         r_with_flaw = record_check(s, "s1", outcome="fail", kind="explain", flaw="factual_error")
         self.assertEqual(r_with_flaw.check.flaw, "factual_error")
         self.assertFalse(any("ANTI-ORTHODOXY" in g for g in r_with_flaw.guidance))
-
-        # Verify skepticism tiers across levels
-        self.assertEqual(skepticism_tier(2, "open", "normal")[0], "none")
-        self.assertEqual(skepticism_tier(3, "open", "normal")[0], "light")
-        self.assertEqual(skepticism_tier(4, "open", "normal")[0], "proportionate")
-        self.assertEqual(skepticism_tier(5, "open", "normal")[0], "deep")
-        self.assertEqual(skepticism_tier(2, "open", "harder")[0], "deep")
 
     def test_open_mode_level5_and_thesis_stealth_review(self) -> None:
         s = placed(target_level=5, focus="s1", s1=4, s2=2, s3=1)
@@ -474,7 +458,7 @@ class TestSocraticRules(unittest.TestCase):
             record_diagnostic_question(s, "s0" if done < 2 else f"s{done}", "partial", "noted")
         plan = next_action(s)
         self.assertNotIn("ask 1 more", plan["recommendation"])
-        self.assertIn("No evidence yet on: s1, s5, s6. If you place now, say those levels are guesses.", plan["recommendation"])
+        self.assertIn("Not asked about yet: s1, s5, s6. If you place now, say those levels are guesses.", plan["recommendation"])
 
     def test_every_action_says_how_to_reply_and_how_to_log(self) -> None:
         s = make_session()
@@ -488,7 +472,6 @@ class TestSocraticRules(unittest.TestCase):
             self.assertIn("./tutor diagnostic-q test-topic ", plan["log_with"])
             self.assertIn("--band ", plan["log_with"])
             self.assertIn("Do not teach", plan["reply"][0])
-        self.assertEqual(plans[0]["goal"], "Say why it holds")
 
         s = placed(focus="s2", s1=4, s2=2, s3=4)
         s.get_subskill("s2").description = "Say why it holds"
@@ -532,13 +515,10 @@ class TestSocraticRules(unittest.TestCase):
         self.assertIn("A request to level up is not evidence", audit)
         self.assertIn("PRE-PROMOTE AUDIT", audit)
 
-    def test_scaffold_recall_and_foundational_build_mode(self) -> None:
+    def test_scaffold_steps_never_count(self) -> None:
         s = placed(focus="s1", s1=1, s2=4, s3=4)
 
-        # L0-L1 triggers Foundational Build Mode in next_action
-        plan = next_action(s)
-        self.assertIn("FOUNDATIONAL BUILD (L0-L1)", plan["recommendation"])
-        self.assertIn("--recall scaffold", plan["recommendation"])
+        self.assertIn("--recall scaffold", next_action(s)["recommendation"])
 
         # Scaffold stepping stones log turns without inflating evidence_since_level, tallies, or failure streaks
         r1 = record_check(s, "s1", outcome="pass", kind="predict", recall="scaffold", note="stepping stone 1")
@@ -556,31 +536,23 @@ class TestSocraticRules(unittest.TestCase):
         with self.assertRaises(ValueError):
             promote_subskill(s, "s1", reason="scaffold passes must never satisfy promotion floor")
 
-        # Devil's advocate must NOT be suggested at L0-L1 or right after a scaffold pass (even on turn % 3 == 0)
-        s.turn = 6
-        record_check(s, "s1", outcome="pass", kind="predict", recall="scaffold", note="stepping stone")
-        self.assertFalse(next_action(s)["suggest_devil_advocate"])
-        s.turn = 8
-        record_check(s, "s1", outcome="pass", kind="predict", recall="unprompted", note="first cold pass at L1")
-        self.assertFalse(next_action(s)["suggest_devil_advocate"])
+        self.assertNotIn("push back", next_action(s)["recommendation"])
 
         # Scaffold is disallowed on spaced reviews and final assessment
         with self.assertRaises(ValueError):
             record_check(s, "s2", outcome="pass", kind="recall", recall="scaffold", is_review=True)
 
-        # Once subskill reaches L2+, next_action leaves Foundational Build Mode for standard testing
         sub.level = 2
-        plan_l2 = next_action(s)
-        self.assertNotIn("FOUNDATIONAL BUILD (L0-L1)", plan_l2["recommendation"])
-        self.assertIn("predict-outcome", plan_l2["recommendation"])
+        self.assertNotIn("--recall scaffold", next_action(s)["recommendation"])
+        self.assertIn("push back", next_action(s)["recommendation"])
 
     def test_dag_validation_cycle_guard_and_prereq_wiring(self) -> None:
         s = make_session(target_level=4)
         add_prereq(s, "s2", "s1")
         add_prereq(s, "s3", "s2")
         validate_dag(s.subskills)
-        self.assertEqual(ancestors(s, "s3"), {"s2": 1, "s1": 2})
-        self.assertEqual(descendants(s, "s1"), {"s2": 1, "s3": 2})
+        self.assertEqual(SkillGraph(s).ancestors("s3"), {"s2": 1, "s1": 2})
+        self.assertEqual(SkillGraph(s).descendants("s1"), {"s2": 1, "s3": 2})
 
         # Self-cycle and transitive cycle must be rejected cleanly without mutating prereqs
         with self.assertRaises(ValueError):
@@ -605,59 +577,124 @@ class TestSocraticRules(unittest.TestCase):
         remove_subskill(s, "s1")
         self.assertEqual(s.get_subskill("s2").prereqs, [])
 
-    def test_graph_guided_diagnostic_and_targeted_remediation(self) -> None:
-        s = make_session(target_level=4)
+    def test_the_tutor_chooses_opening_questions_and_finds_the_blocker(self) -> None:
+        s = make_session()
         add_prereq(s, "s2", "s1")
         add_prereq(s, "s3", "s2")
-
-        # Initial diagnostic pick should be the midpoint (s2) for minimax DAG split
-        pick1 = suggest_diagnostic_node(s)
-        self.assertIsNotNone(pick1)
-        self.assertEqual(pick1["subskill_id"], "s2")
-        plan1 = next_action(s)
-        self.assertEqual(plan1["suggested_subskill_id"], "s2")
-
-        # Passing s2 infers s1 as soft-known, so next pick steps UP to s3
-        record_diagnostic_question(s, "s2", "pass", "solid on middle layer", "medium")
-        pick2 = suggest_diagnostic_node(s)
-        self.assertEqual(pick2["subskill_id"], "s3")
-        self.assertIn("s1", pick2["inferred_known_ids"])
-
-        # Now test fail propagation: on a fresh session, failing s2 infers s3 unknown -> steps DOWN to s1
-        s2 = make_session(target_level=4)
-        add_prereq(s2, "s2", "s1")
-        add_prereq(s2, "s3", "s2")
-        record_diagnostic_question(s2, "s2", "fail", "missed middle layer", "medium")
-        pick_down = suggest_diagnostic_node(s2)
-        self.assertEqual(pick_down["subskill_id"], "s1")
-        self.assertIn("s3", pick_down["inferred_unknown_ids"])
-
-        # Targeted remediation: 2 consecutive misses on s3 suggests pinpoint check on weakest ancestor (s2 at 3/5 vs s1 at 4/5)
-        apply_diagnostic_placement(s, {"s1": 3, "s2": 3, "s3": 2}, focus_id="s3")
-        s.get_subskill("s1").level = 4
-        record_check(s, "s3", outcome="fail", kind="apply", recall="unprompted")
-        record_check(s, "s3", outcome="fail", kind="apply", recall="unprompted")
-        plan_rem = next_action(s)
-        self.assertEqual(s.current_focus, "s3")  # non-hijacking!
-        self.assertIsNotNone(plan_rem["remediation_candidate"])
-        self.assertEqual(plan_rem["remediation_candidate"]["subskill_id"], "s2")
-        self.assertIn("Targeted remediation check", plan_rem["recommendation"])
-
-    def test_diagnostic_plus_minus_conflict_detection(self) -> None:
-        s = make_session(target_level=4)
-        add_prereq(s, "s2", "s1")
-        add_prereq(s, "s3", "s2")
-
-        # Pass s3 (+1 to s3, s2, s1) then fail s1 (-1 to s1, s2, s3) -> s2 has +1/-1 untested conflict!
-        record_diagnostic_question(s, "s3", "pass", "passed advanced node", "hard")
-        record_diagnostic_question(s, "s1", "fail", "missed root prereq", "easy")
-        pick = suggest_diagnostic_node(s)
-        self.assertIsNotNone(pick)
-        self.assertEqual(pick["subskill_id"], "s2")
-        self.assertIn("s2", pick["conflicts"])
-        self.assertEqual(pick["balances"]["s2"], 0)
+        record_diagnostic_question(s, "s2", "pass", "used the formula", question="12 V, 4 ohm?",
+                                   answer="3 A, no idea what current means")
+        # A right answer on s2 says nothing certain about s1, so both others stay listed.
         plan = next_action(s)
-        self.assertIn("Prereq-postreq conflict", plan["recommendation"])
+        self.assertIn("Not asked about yet: s1, s3.", plan["recommendation"])
+        self.assertIn("what they admitted not knowing", plan["recommendation"])
+        self.assertIn("diagnostic-q test-topic <skill>", plan["log_with"])
+        self.assertIn("A: 3 A, no idea what current means", render_resume(s))
+
+        apply_diagnostic_placement(s, {"s1": 3, "s2": 3, "s3": 2}, focus_id="s3")
+        for _ in range(2):
+            record_check(s, "s3", outcome="fail")
+        plan = next_action(s)
+        self.assertEqual(s.current_focus, "s3")
+        self.assertIn("Reread their wrong answers", plan["recommendation"])
+        self.assertIn("something earlier (s2 (3/5))", plan["recommendation"])
+
+    def test_summary_shows_failures_and_lists_untested_skills_apart(self) -> None:
+        s = make_session()
+        s.subskills = [Subskill(id=f"u{i}", name=f"Untouched {i}") for i in range(5)] + [Subskill(id="r", name="Ratios")]
+        record_diagnostic_question(s, "r", "partial", "mixes up the parts")
+        apply_diagnostic_placement(s, {"r": 2}, focus_id="r")
+        record_check(s, "r", "fail", note="added instead of scaling")
+        record_check(s, "r", "pass", kind="explain")
+        trouble, untested = trouble_spots(s)
+        self.assertEqual(trouble, [
+            "Ratios (r): 2/5, 1 of 2 lesson answers missed or half right, "
+            "1 of 1 opening answers missed or half right. Last gap: added instead of scaling"
+        ])
+        self.assertEqual(untested, [f"u{i}" for i in range(5)])
+        self.assertIn(trouble[0], render_summary(s))
+
+    def test_a_miss_on_one_facet_does_not_taint_another(self) -> None:
+        for missed, now, recall in (("f1", "f2", "unprompted"), ("f1", "f1", "prompted"),
+                                    (None, "f2", "prompted"), ("f1", None, "prompted")):
+            with self.subTest(missed=missed, now=now):
+                s = placed(focus="s1", s1=2, s2=4, s3=4)
+                for fid in ("f1", "f2"):
+                    add_facet(s, "s1", fid, fid)
+                record_check(s, "s1", "fail", facet=missed)
+                self.assertEqual(record_check(s, "s1", "pass", facet=now).check.recall, recall)
+        # Every facet missed in the current run of misses is off limits, not only the last one.
+        s = placed(focus="s1", s1=2, s2=4, s3=4)
+        record_check(s, "s1", "fail", facet="f1")
+        record_check(s, "s1", "partial", facet="f2")
+        self.assertEqual(record_check(s, "s1", "pass", facet="f1").check.recall, "prompted")
+
+    def test_the_same_answer_is_not_saved_twice(self) -> None:
+        s = placed(focus="s1", s1=3, s2=3, s3=3)
+        ask = dict(question="Why?", answer="Because")
+        record_check(s, "s1", "fail", is_review=True, **ask)
+        before = s.to_dict()
+        with self.assertRaisesRegex(ValueError, "already saved as 'fail'"):
+            record_check(s, "s1", "fail", is_review=True, **ask)
+        self.assertEqual(s.to_dict(), before)
+        record_check(s, "s1", "pass", question="Why else?", answer="Because")
+        record_check(s, "s2", "pass", question="Why else?", answer="Because")
+        with clock(datetime.now(timezone.utc) + timedelta(days=2)):  # a real repeat on another day is fine
+            record_check(s, "s2", "pass", question="Why else?", answer="Because")
+        for _ in range(2):  # nothing to compare without the words
+            record_check(s, "s3", "pass")
+
+        d = make_session()
+        record_diagnostic_question(d, "s1", "pass", "ok", **ask)
+        with self.assertRaisesRegex(ValueError, "already saved"):
+            record_diagnostic_question(d, "s1", "pass", "ok", **ask)
+
+    def test_half_right_on_the_final_gets_one_follow_up(self) -> None:
+        def final() -> Session:
+            s = placed(s1=4, s2=4, s3=4)
+            start_final_assessment(s)
+            record_check(s, "s1", "partial")
+            return s
+
+        s = final()
+        self.assertEqual((s.phase, s.get_subskill("s1").level), ("final_assessment", 4))
+        plan = next_action(s)
+        self.assertEqual((plan["action"], plan["subskill_id"]), ("FINAL_FOLLOW_UP", "s1"))
+        with self.assertRaisesRegex(ValueError, "'s1' still needs its follow-up"):
+            record_check(s, "s2", "pass")
+        s = Session.from_dict(s.to_dict())  # survives a save
+        record_check(s, "s1", "pass", recall="prompted")
+        self.assertEqual(s.final_assessment.passed_subskills, ["s1"])
+        self.assertEqual(next_action(s)["action"], "FINAL_ASSESSMENT_QUESTION")
+
+        for outcome, extra in (("partial", {}), ("fail", {}), ("pass", {"devil_advocate": "caved"})):
+            with self.subTest(second=outcome):
+                s = final()
+                record_check(s, "s1", outcome, **extra)
+                self.assertEqual((s.phase, s.get_subskill("s1").level), ("teaching", 3))
+                self.assertEqual(s.final_assessment.follow_up, "")
+
+        s = placed(s1=4, s2=4, s3=4)
+        set_destination(s, "Why do ships float?")
+        answer_destination(s, "magic")
+        start_final_assessment(s)
+        for sid in ("s1", "s2", "s3"):
+            record_check(s, sid, "pass")
+        record_check(s, "s1", "partial", kind="integrative", answer="They push water aside")
+        self.assertEqual(next_action(s)["action"], "FINAL_FOLLOW_UP")
+        record_check(s, "s2", "pass", kind="integrative", answer="and it pushes back")
+        self.assertEqual(s.phase, "completed")
+        self.assertEqual(s.destination["last"], "They push water aside … and it pushes back")
+
+    def test_a_removed_skills_id_is_not_reused(self) -> None:
+        s = placed(s1=1, s2=1, s3=1)
+        add_misconception(s, "s1", "Lists start at 1")
+        s.review_skips["s1"] = s.explained_at["s1"] = utc_now_iso()
+        remove_subskill(s, "s1")
+        self.assertEqual((s.review_skips, s.explained_at), ({}, {}))
+        with self.assertRaisesRegex(ValueError, "Pick a new id"):
+            add_subskill(s, "s1", "Generators")
+        remove_subskill(s, "s2")
+        add_subskill(s, "s2", "No history, so the id is free")
 
     def test_fire_bidirectional_encompassings_discount_and_knockout_compression(self) -> None:
         s = make_session(target_level=4)
@@ -665,14 +702,14 @@ class TestSocraticRules(unittest.TestCase):
         add_prereq(s, "s3", "s2")
         # Full trunk s3 -> s2 (1.0), partial s2 -> s1 (0.5) => s3 -> s1 flow = 0.5
         set_encompass(s, "s3", "s2", 1.0)
-        self.assertEqual(encompassing_flows(s, "s3"), {"s2": 1.0, "s1": 0.5})
-        self.assertEqual(reverse_encompassing_flows(s, "s1"), {"s2": 0.5, "s3": 0.5})
+        self.assertEqual(SkillGraph(s).flows("s3"), {"s2": 1.0, "s1": 0.5})
+        self.assertEqual(SkillGraph(s).flows("s1", reverse=True), {"s2": 0.5, "s3": 0.5})
 
         # Explicit 0.0 weight blocks credit on conceptual-only prereq
         set_encompass(s, "s2", "s1", 0.0)
-        self.assertEqual(encompassing_flows(s, "s2"), {})
+        self.assertEqual(SkillGraph(s).flows("s2"), {})
         remove_encompass(s, "s2", "s1")  # reverts to default 0.5
-        self.assertEqual(encompassing_flows(s, "s2"), {"s1": 0.5})
+        self.assertEqual(SkillGraph(s).flows("s2"), {"s1": 0.5})
 
         apply_diagnostic_placement(s, {"s1": 3, "s2": 3, "s3": 3}, focus_id="s3")
 
@@ -1122,7 +1159,6 @@ class TestLaterDays(unittest.TestCase):
         with clock(day(9)):
             record_check(s, "s1", "partial", is_review=True)
         remove_subskill(s, "s1")
-        add_subskill(s, "s1", "A different skill", level=2)
         self.assertEqual(owed(s), ("TEACH_FOCUS", "s2"))
 
     def test_an_explanation_from_an_earlier_day_does_not_mark_todays_second_answer(self) -> None:

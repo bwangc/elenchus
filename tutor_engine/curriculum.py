@@ -198,6 +198,9 @@ def add_subskill(
         raise ValueError(f"Position must be 'start' or 'end', got {position!r}.")
     if any(s.id == subskill_id for s in session.subskills):
         raise ValueError(f"Subskill '{subskill_id}' already exists.")
+    history = [r.subskill_id for r in (*session.checks, *session.misconceptions, *session.theses)]
+    if subskill_id in history or any(d.get("subskill_id") == subskill_id for d in session.diagnostic_log):
+        raise ValueError(f"'{subskill_id}' belonged to a skill you removed, and its answers are still saved. Pick a new id.")
 
     resolved_branch = branch
     if resolved_branch is None and session.active_branch:
@@ -269,6 +272,10 @@ def remove_subskill(session: Session, subskill_id: str) -> Subskill:
             assessment.passed_subskills.remove(subskill_id)
         if subskill_id in assessment.failed_subskills:
             assessment.failed_subskills.remove(subskill_id)
+        if assessment.follow_up == subskill_id:
+            assessment.follow_up = ""
+    session.review_skips.pop(subskill_id, None)
+    session.explained_at.pop(subskill_id, None)
     if session.last_promotion:
         if session.last_promotion.get("id") == subskill_id:
             session.last_promotion = None

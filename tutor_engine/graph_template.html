@@ -381,9 +381,6 @@
       const pinBlur = el('filter', { id: 'pin-blur', x: '-35%', y: '-45%', width: '170%', height: '190%' });
       pinBlur.appendChild(el('feGaussianBlur', { stdDeviation: '5.5' }));
       defs.appendChild(pinBlur);
-      const pillBlur = el('filter', { id: 'pill-blur', x: '-45%', y: '-65%', width: '190%', height: '230%' });
-      pillBlur.appendChild(el('feGaussianBlur', { stdDeviation: '2' }));
-      defs.appendChild(pillBlur);
       const focusBlur = el('filter', { id: 'focus-blur', x: '-35%', y: '-45%', width: '170%', height: '190%' });
       focusBlur.appendChild(el('feGaussianBlur', { stdDeviation: '4.5' }));
       defs.appendChild(focusBlur);
@@ -484,8 +481,6 @@
 
           const explicitW = target.encompasses[pid];
           const isNonDefaultFire = explicitW !== undefined && Math.abs(explicitW - 0.5) > 0.001;
-          const isHighFire = explicitW !== undefined && explicitW >= 0.7;
-          const isZeroFire = explicitW !== undefined && explicitW === 0;
           const isSpanning = target.col !== src.col + 1;
           const parentGroup = isSpanning ? edgesGroup : directEdgesGroup;
           const pathAttrs = { d, class: 'edge-path' };
@@ -496,7 +491,7 @@
           let badge = null;
           if (isNonDefaultFire) {
             const col = 'var(--muted-foreground)';
-            const label = isZeroFire ? '0' : (explicitW >= 1 ? '1.0' : explicitW.toFixed(2).replace(/^0/, '').replace(/0$/, ''));
+            const label = explicitW === 0 ? '0' : (explicitW >= 1 ? '1.0' : explicitW.toFixed(2).replace(/^0/, '').replace(/0$/, ''));
             badge = el('g');
             badge.appendChild(el('rect', {
               x: mx - 17, y: my - 7.5, width: 34, height: 15, rx: 4,
@@ -509,7 +504,7 @@
             parentGroup.appendChild(badge);
           }
 
-          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire, isZeroFire, isExtraFire: false, isTransitive, isSpanning });
+          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isExtraFire: false, isTransitive, isSpanning });
         });
       });
 
@@ -547,7 +542,7 @@
           }, label));
           parentGroup.appendChild(badge);
 
-          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isHighFire: w >= 0.7, isZeroFire: false, isExtraFire: true, isSpanning });
+          edgeElements.push({ srcId: pid, dstId: target.id, path, badge, isExtraFire: true, isSpanning });
         });
       });
 
@@ -757,7 +752,7 @@
         });
 
         nodesGroup.appendChild(g);
-        nodeElements[n.id] = { g, bgRect, cardRect, glowRect, bColor, glowColor, advTag, node: n };
+        nodeElements[n.id] = { g, bgRect, cardRect, glowRect, bColor, glowColor, advTag };
       });
     }
 
@@ -901,7 +896,6 @@
         const litCard = inspecting ? onChain : branchMatch;
         const lvlGlow = LEVEL_GLOW[Math.min(5, Math.max(0, n.level))];
 
-        g.classList.toggle('is-pinned', isPinned);
 
         if (isPinned) {
           bgRect.style.fill = `color-mix(in srgb, ${glowColor} 14%, var(--card))`;

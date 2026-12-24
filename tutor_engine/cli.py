@@ -259,6 +259,38 @@ def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
     return 0
 
 
+RULES = Path(__file__).resolve().parents[1] / ".agents/skills/socratic-tutor/references/tutor-extensions.md"
+NEW_COURSE = """NEW COURSE (everything in one call; repeat a flag for each item):
+./tutor init <slug> --topic "Title" --mode exact|open --target 4 [--embodied] \\
+  --subskill "id:Full Name|Short Label" --goal "id:something you could watch them do" \\
+  --prereq "id:earlier1,earlier2" --facet "id:facet-id:one part of the skill" \\
+  --destination "the question the course ends on"
+Several branches: add --branch "b1:Full Name|Short Label" and write skills as "b1/id:Full Name|Short Label".
+Optional: --external-prereq "...", --encompass "id:other-id:0.75" (how much practising id also practises other-id)."""
+
+
+def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
+    """Everything a tutor needs before its first message, in one call."""
+    print(RULES.read_text(encoding="utf-8"))
+    print("=" * 80)
+    words = " ".join(args.course).lower().split()
+    sessions, _ = store.scan_sessions()
+    exact = [s for s in sessions if s.slug == "-".join(words)]
+    found = exact or [s for s in sessions if words and all(w in f"{s.slug} {s.topic}".lower() for w in words)]
+    if len(found) == 1:
+        print(f"RESUMING {found[0].slug}\n")
+        return _cmd_resume(argparse.Namespace(slug=found[0].slug), store)
+    if words:
+        print(f"{'Several courses match' if found else 'No saved course matches'} '{' '.join(args.course)}'.")
+    print("SAVED COURSES (continue one with './tutor resume <slug>'):")
+    _cmd_list(args, store)
+    if sessions:
+        print("\nWHAT THEY ALREADY KNOW (build on it, do not re-teach it):")
+        print(render_learner_profile(sessions, brief=True))
+    print(f"\n{NEW_COURSE}")
+    return 0
+
+
 def _cmd_profile(args: argparse.Namespace, store: SessionStore) -> int:
     if args.brief and args.all:
         raise ValueError("Choose --brief for transfer skills or --all for the full profile.")
@@ -361,15 +393,7 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
         if session.last_promotion is not None:
             session.last_promotion = None
             store.save(session)
-        linked = Path(session.graph_artifact).resolve() if session.graph_artifact else None
-        if linked != target:
-            synced = sync_graph_artifact(
-                session,
-                path=target,
-                create_if_missing=False,
-            )
-            if synced is None:
-                raise FileNotFoundError(f"Graph artifact not found at '{raw_path}'. Create it first via write_file.")
+        sync_graph_artifact(session, path=target)
         print(f"Synced interactive knowledge graph -> {target}")
         return 0
     if args.html or snapshot_host:
@@ -394,9 +418,8 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
 def _print_next_action(session: Session, plan: Optional[dict[str, Any]] = None) -> None:
     if plan is None:
         plan = next_action(session)
-    tier = f", skepticism={plan['skepticism_tier']}" if plan.get("skepticism_tier") else ""
     emb = ", embodied=on" if session.embodied else ""
-    print(f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{emb}{tier})")
+    print(f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{emb})")
     if plan.get("goal"):
         print(f"GOAL: {plan['goal']}")
     print(f"GUIDANCE: {plan['recommendation']}")
@@ -1017,6 +1040,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("--overwrite", action="store_true", help="Overwrite an existing session")
     sp.set_defaults(func=_cmd_init)
+
+    sp = sub.add_parser("start", help="Print the tutor rules, then a saved course to resume or what a new one needs")
+    sp.add_argument("course", nargs="*", help="Slug or words from the topic of a saved course")
+    sp.set_defaults(func=_cmd_start)
 
     sp = sub.add_parser("list", help="List all tutoring sessions")
     sp.set_defaults(func=_cmd_list)

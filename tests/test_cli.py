@@ -620,6 +620,14 @@ class TestTutorCLI(unittest.TestCase):
         html_after_add = artifact.read_text(encoding="utf-8")
         self.assertIn('"id":"s3"', html_after_add)
 
+        # --sync repairs a linked file that was overwritten with another course's graph
+        self.run_cli("init", "other", "--topic", "Other", "--mode", "exact", "--subskill", "zz:Zed")
+        self.run_cli("graph", "other", "--html", str(artifact))
+        self.assertIn('"id":"zz"', artifact.read_text(encoding="utf-8"))
+        (self.state_dir / "other.json").unlink()
+        self.run_cli("graph", "autosync-demo", "--sync")
+        self.assertIn('"id":"s3"', artifact.read_text(encoding="utf-8"))
+
         # Plain --sync ('show progress') and focus changes clear the one-shot level-up pulse
         code, _, _ = self.run_cli("graph", "autosync-demo", "--sync")
         self.assertEqual(code, 0)
@@ -1140,7 +1148,7 @@ class TestTutorCLI(unittest.TestCase):
         for command, log, remark in (("diagnostic-q", "diagnostic_log", "summary"), ("check", "checks", "note")):
             for spelling in ("--note", "--summary"):
                 code, out, err = self.run_cli(
-                    command, "course", "a", "--outcome", "pass", "--question", "What is 2+2?",
+                    command, "course", "a", "--outcome", "pass", "--question", f"What is 2+2? {spelling}",
                     "--answer", long_answer, spelling, "Knew it",
                 )
                 self.assertEqual(code, 0, err)
@@ -1148,7 +1156,7 @@ class TestTutorCLI(unittest.TestCase):
                 self.assertEqual(out.count("ACTION:"), 1)
                 entry = self.saved()[log][-1]
                 self.assertEqual((entry["question"], entry["answer"], entry[remark]),
-                                 ("What is 2+2?", long_answer, "Knew it"))
+                                 (f"What is 2+2? {spelling}", long_answer, "Knew it"))
             for partial in ((), ("--question", "Only the question")):
                 code, out, _ = self.run_cli(command, "course", "a", "--outcome", "pass", *partial)
                 self.assertEqual(code, 0)
@@ -1161,6 +1169,25 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("Q: What is 2+2?", verbose)
         self.assertNotIn(long_answer, verbose)
         self.assertLessEqual(max(len(x) for x in verbose.splitlines() if x.startswith("      A: ")), 9 + 160)
+
+    def test_start_prints_rules_then_the_right_course(self) -> None:
+        code, out, _ = self.run_cli("start")
+        self.assertEqual(code, 0)
+        for text in ("What a reply looks like", "No sessions yet", "./tutor init <slug>", "--destination"):
+            self.assertIn(text, out)
+        self.assertNotIn("WHAT THEY ALREADY KNOW", out)
+
+        self.init_course()
+        self.run_cli("init", "greek-myths", "--topic", "Greek Gods and Heroes", "--mode", "open", "--subskill", "z:Zeus")
+        for words in (["course"], ["Greek", "heroes"], ["greek-myths"]):
+            out = self.run_cli("start", *words)[1]
+            self.assertIn(f"RESUMING {'course' if words == ['course'] else 'greek-myths'}", out)
+            self.assertEqual(out.count("\nACTION:"), 1)
+            self.assertNotIn("NEW COURSE", out)
+        out = self.run_cli("start", "chemistry")[1]
+        self.assertIn("No saved course matches 'chemistry'", out)
+        self.assertIn("greek-myths", out)
+        self.assertIn("NEW COURSE", out)
 
     def test_next_action_printer_handles_new_and_missing_keys(self) -> None:
         session = Session(slug="s", topic="S", created_at="", updated_at="", mode="exact",

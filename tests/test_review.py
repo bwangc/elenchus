@@ -428,7 +428,7 @@ class TestGrading(unittest.TestCase):
     def test_a_repair_does_not_disturb_the_advisor(self) -> None:
         def advice(session: Session) -> tuple:
             plan = next_action(session, now=NOW)
-            return plan["action"], plan.get("suggest_devil_advocate")
+            return plan["action"], plan["recommendation"]
 
         session = course("a", skill("x", days=0, consecutive_failures=1, last_reviewed_turn=9, total_partials=1),
                          current_focus="x")
@@ -437,7 +437,7 @@ class TestGrading(unittest.TestCase):
                         is_review=True, mixed="cold", question="Q", note="gap")
         ]
         before = advice(session)
-        self.assertEqual(before[:2], ("TEACH_FOCUS", False))
+        self.assertEqual(before[0], "TEACH_FOCUS")
         review.log_repair(session, "x", "pass", "And now?", now=NOW)
         self.assertEqual(advice(session), before)
 
@@ -547,7 +547,7 @@ class TestReviewCLI(unittest.TestCase):
         store.save(session)
         view = self.cli("review")
         for text in ("mode open | embodied", "Closure to inverses", "inv: Inverses", "note 1", "note 2",
-                     "do not repeat", "Symmetry comes first", "Skepticism tier", "./tutor review skip alg/groups",
+                     "do not repeat", "Symmetry comes first", "never whether they agree", "./tutor review skip alg/groups",
                      "./tutor review log alg groups --outcome"):
             self.assertIn(text, view)
         self.assertNotIn("id: Identity", view)

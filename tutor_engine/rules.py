@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from .advisor import (
     next_action,
-    skepticism_tier,
-    weakest_areas,
+    trouble_spots,
 )
 from .assessment import (
     CheckResult,
@@ -38,12 +37,10 @@ from .curriculum import (
 )
 from .spaced_review import (
     due_reviews,
-    topic_learning_speed as _topic_learning_speed,
 )
 
 __all__ = [
     "CheckResult",
-    "_topic_learning_speed",
     "add_facet",
     "add_misconception",
     "add_prereq",
@@ -67,9 +64,8 @@ __all__ = [
     "select_default_focus",
     "set_encompass",
     "set_focus",
-    "skepticism_tier",
     "start_final_assessment",
     "switch_branch",
+    "trouble_spots",
     "update_thesis",
-    "weakest_areas",
 ]
