@@ -481,6 +481,10 @@ def _cmd_place(args: argparse.Namespace, store: SessionStore) -> int:
     if args.link:
         print(f"Linked and synced interactive knowledge graph -> {session.graph_artifact}")
     print(render_skill_map(session))
+    print(
+        "Before the first lesson question, go back over every opening answer in a sentence or two each: "
+        "right, half right, or wrong, and why."
+    )
     print(f"Proposed starting focus: {session.current_focus} (let the user override).")
     print("")
     _print_next_action(session)

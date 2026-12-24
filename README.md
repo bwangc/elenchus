@@ -45,7 +45,7 @@ To pick up where you left off in a fresh chat, say `"let's continue electricity"
 ## How it works
 
 From Jane Street:
-- **Diagnostic placement first**: New courses begin with 3-5 probing questions to place each skill from `0/5` (unaware) up to `3/5` (can do with help), instead of starting from zero. Nothing gets called mastered from a couple of answers up front.
+- **Diagnostic placement first**: New courses begin with a few questions spread across the topic to place each skill from `0/5` (unaware) up to `3/5` (can do with help), instead of starting from zero. Nothing gets called mastered from a couple of answers up front.
 - **One question at a time**: Teaches through targeted questions rather than lectures, using narrower follow-ups to expose contradictions instead of handing over answers.
 - **No illusion of competence**: Levels are earned across multiple independent, unprompted checks, with occasional devil's advocate challenges and a final mixed assessment before finishing.
 

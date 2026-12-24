@@ -110,6 +110,7 @@ class TestTutorCLI(unittest.TestCase):
             "variance-subtyping=2",
             "poly-variants=3",
         )
+        self.assertIn("go back over every opening answer", out)
         self.assertEqual(code, 0)
         self.assertIn("Placed at 3 for now: hm-inference", out)
         self.assertNotIn("████████░░", out)
