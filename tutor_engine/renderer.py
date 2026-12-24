@@ -99,7 +99,7 @@ def _destination_status(session: Session) -> list[str]:
     dest = session.destination
     if not dest.get("question"):
         return []
-    saved = "first answer saved" if dest.get("first") else "no first answer yet"
+    saved = f"first answer: {clip(dest['first'])}" if dest.get("first") else "no first answer yet"
     return [f"Destination: {' '.join(dest['question'].split())} ({saved})"]
 
 

@@ -16,7 +16,7 @@ from .models import (
     parse_utc_iso,
     utc_now_iso,
 )
-from .spaced_review import is_cold, waits_until
+from .spaced_review import SITTING_GAP, is_cold, waits_until
 
 
 def active_skill(session: Session, sid: str) -> Subskill:
@@ -79,6 +79,10 @@ def answer_destination(session: Session, answer: str) -> str:
         raise ValueError(f"'{session.slug}' has no destination question yet.")
     if not answer.strip():
         raise ValueError("Pass what the learner said, in their words.")
+    for slot in ("first", "last"):
+        at = parse_utc_iso(session.destination.get(f"{slot}_at"))
+        if session.destination.get(slot) == answer.strip() and at and parse_utc_iso(utc_now_iso()) - at < SITTING_GAP:
+            raise ValueError(f"This answer is already saved. Run './tutor next {session.slug}' to go on.")
     slot = "last" if session.destination.get("first") or session.destination.get("last") else "first"
     session.destination[slot] = answer.strip()
     session.destination[f"{slot}_at"] = utc_now_iso()
@@ -198,8 +202,9 @@ def add_subskill(
         raise ValueError(f"Position must be 'start' or 'end', got {position!r}.")
     if any(s.id == subskill_id for s in session.subskills):
         raise ValueError(f"Subskill '{subskill_id}' already exists.")
-    history = [r.subskill_id for r in (*session.checks, *session.misconceptions, *session.theses)]
-    if subskill_id in history or any(d.get("subskill_id") == subskill_id for d in session.diagnostic_log):
+    used = {r.subskill_id for r in (*session.checks, *session.misconceptions, *session.theses)}
+    used |= {d.get("subskill_id") for d in (*session.diagnostic_log, *session.overrides)}
+    if subskill_id in used | set(session.review_skips) | set(session.explained_at):
         raise ValueError(f"'{subskill_id}' belonged to a skill you removed, and its answers are still saved. Pick a new id.")
 
     resolved_branch = branch

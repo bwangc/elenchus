@@ -174,18 +174,20 @@ def missing_promotion_requirements(
     return missing
 
 
-def _refuse_repeat(session: Session, last: Optional[dict[str, Any]], subskill_id: str, question: str, answer: str) -> None:
-    """Saving the same answer twice would count it twice."""
-    if not last or not (question.strip() and answer.strip()):
+def refuse_repeat(
+    session: Session, saved: list[dict[str, Any]], question: str, answer: str, now: Optional[datetime] = None
+) -> None:
+    """Saving the same answer twice in a sitting would count it twice. `saved` is what it could repeat."""
+    question, answer, now = question.strip(), answer.strip(), now or parse_utc_iso(utc_now_iso())
+    if not (question and answer):
         return
-    same = (last["subskill_id"], last["question"], last["answer"]) == (subskill_id, question.strip(), answer.strip())
-    at = parse_utc_iso(last["timestamp"])
-    if same and at and parse_utc_iso(utc_now_iso()) - at < SITTING_GAP:
-        raise ValueError(
-            f"This answer is already saved as '{last['outcome']}', so nothing was changed. "
-            f"Run './tutor next {session.slug}' to go on. To grade it differently, undo the last save first with "
-            f"'./tutor recover {session.slug} --replace'."
-        )
+    for old in reversed(saved):
+        at = parse_utc_iso(old.get("timestamp"))
+        if (old.get("question"), old.get("answer")) == (question, answer) and at and now - at < SITTING_GAP:
+            raise ValueError(
+                f"This answer is already saved as '{old['outcome']}', so nothing was changed. "
+                f"Run './tutor next {session.slug}' to go on. If the grade was wrong, ask a new question and save that."
+            )
 
 
 def record_diagnostic_question(
@@ -202,8 +204,7 @@ def record_diagnostic_question(
     if outcome not in VALID_OUTCOMES:
         raise ValueError(f"Invalid outcome '{outcome}'. Must be one of {VALID_OUTCOMES}.")
     active_skill(session, subskill_id)
-    previous = session.diagnostic_log[-1] if session.diagnostic_log else None
-    _refuse_repeat(session, previous and {"question": "", "answer": "", "timestamp": "", **previous}, subskill_id, question, answer)
+    refuse_repeat(session, [d for d in session.diagnostic_log if d.get("subskill_id") == subskill_id], question, answer)
 
     session.turn += 1
     entry = {
@@ -372,12 +373,15 @@ def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[st
     }
 
 
-def _untouched_facet(session: Session, sub: Subskill, facet: Optional[str]) -> bool:
+def _untouched_facet(session: Session, sub: Subskill, facet: Optional[str], now: datetime) -> bool:
     """True when the recent misses were all on other named facets, so a nudge on them gave nothing away here."""
     if facet is None:
         return False
     answers = [c for c in session.checks if c.subskill_id == sub.id and c.recall != "scaffold"]
-    missed = [c.facet for c in answers[-sub.consecutive_failures:]]
+    missed = [
+        c.facet for c in answers[-sub.consecutive_failures:]
+        if (at := parse_utc_iso(c.timestamp)) and now - at < timedelta(hours=6)
+    ]
     return bool(missed) and None not in missed and facet not in missed
 
 
@@ -409,7 +413,7 @@ def _apply_recall_guardrails(
     last = parse_utc_iso(sub.last_checked_at)
     fresh = last is not None and now - last >= timedelta(hours=6)
     retry = not fresh and session.phase != "final_assessment"
-    if outcome == "pass" and retry and sub.consecutive_failures > 0 and not _untouched_facet(session, sub, facet):
+    if outcome == "pass" and retry and sub.consecutive_failures > 0 and not _untouched_facet(session, sub, facet, now):
         return (
             "prompted",
             True,
@@ -487,8 +491,9 @@ def _record_final_assessment_check(
     guidance: list[str] = []
     key = _final_key(sub, kind)
     follow_up = fa.follow_up == key
-    if outcome == "pass" and devil_advocate != "caved":
-        if effective_recall != "unprompted" and not (follow_up and effective_recall == "prompted"):
+    explained = follow_up and effective_recall == "post_explanation"  # they were told, so this shows nothing
+    if outcome == "pass" and devil_advocate != "caved" and not explained:
+        if effective_recall != "unprompted" and not follow_up:
             guidance.append(
                 f"Final assessment pass requires unprompted recall (got '{effective_recall}'). "
                 f"Re-test '{sub.id}' from a fresh angle without hints or a recent explanation."
@@ -502,8 +507,8 @@ def _record_final_assessment_check(
             fa.integrative_passed = True
             if answer and closing_question(session):
                 # A follow-up only adds the missing piece, so keep what they said before it.
-                earlier = f"{session.checks[-1].answer} … " if follow_up and session.checks[-1].answer else ""
-                session.destination.update(last=earlier + answer, last_at=now)
+                half = next((c.answer for c in reversed(session.checks) if c.kind == kind), "") if follow_up else ""
+                session.destination.update(last=f"{half} … {answer}" if half else answer, last_at=now)
         else:
             fa.passed_at[sub.id] = now
             if sub.id not in fa.passed_subskills:
@@ -718,7 +723,12 @@ def record_check(
         sub = session.get_subskill(subskill_id)
     if facet is not None and sub.facets and facet not in sub.facets:
         raise ValueError(f"Unknown facet '{facet}' for '{sub.id}'. Available: {list(sub.facets.keys())}")
-    _refuse_repeat(session, session.checks[-1].to_dict() if session.checks else None, sub.id, question, answer)
+    # One integrative answer is one answer, whichever skill it is saved on.
+    repeats = [
+        c.to_dict() for c in session.checks
+        if c.subskill_id == sub.id or (kind == "integrative" and c.kind == "integrative")
+    ]
+    refuse_repeat(session, repeats, question, answer)
     owed = session.final_assessment.follow_up if session.phase == "final_assessment" else ""
     if owed and owed != _final_key(sub, kind):
         what = "The integrative problem" if owed == INTEGRATIVE else f"'{owed}'"
