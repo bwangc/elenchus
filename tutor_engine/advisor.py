@@ -51,7 +51,8 @@ def trouble_spots(session: Session) -> tuple[list[str], list[str]]:
     trouble: list[str] = []
     untested: list[str] = []
     for sub in session.active_subskills():
-        checks = [c for c in session.checks if c.subskill_id == sub.id and c.recall != "scaffold" and c.mixed != "repair"]
+        reused = not (sub.total_passes or sub.total_partials or sub.total_fails)  # old courses could reuse an id
+        checks = [] if reused else [c for c in session.checks if c.subskill_id == sub.id and c.recall != "scaffold" and c.mixed != "repair"]
         opening = [d for d in session.diagnostic_log if d.get("subskill_id") == sub.id]
         missed = [c for c in checks if c.outcome != "pass" or c.devil_advocate == "caved"]
         early = [d for d in opening if d.get("outcome") != "pass"]
@@ -369,7 +370,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
     else:
         move += (
             " Now and then, when they are right, push back before the verdict (\"are you sure? what about X?\") "
-            "and log once, after they defend or cave."
+            "and log once, after they defend or cave, with --devil-advocate held|caved."
         )
     if session.difficulty != "normal":
         move += f" They asked for {session.difficulty} questions."
@@ -419,6 +420,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         "log_with": _check_command(
             session, sub.id, kind=_teaching_kind(session, sub.level),
             recall="unprompted|prompted|scaffold" if sub.level <= 1 else "unprompted|prompted",
+            extra="" if sub.level <= 1 else " [--devil-advocate held|caved]",
         ),
         "recommendation": move,
     }
