@@ -9,13 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tutor_engine.graph import (
-    ancestors,
-    descendants,
-    encompassing_flows,
-    reverse_encompassing_flows,
-    suggest_diagnostic_node,
-)
+from tutor_engine.graph import SkillGraph
 from tutor_engine.models import Session, Subskill
 from tutor_engine.rules import (
     add_subskill,
@@ -38,9 +32,9 @@ class TestSkillGraph(unittest.TestCase):
         for source, target in [("a", "b"), ("b", "c"), ("c", "d")]:
             set_encompass(self.session, source, target, 0.666)
 
-        self.assertEqual(encompassing_flows(self.session, "a"), {"b": 0.666, "c": 0.4436, "d": 0.2954})
-        self.assertEqual(reverse_encompassing_flows(self.session, "d"), {"c": 0.666, "b": 0.4436, "a": 0.2954})
-        self.assertNotIn("c", encompassing_flows(self.session, "a", min_weight=0.4436))
+        self.assertEqual(SkillGraph(self.session).flows("a"), {"b": 0.666, "c": 0.4436, "d": 0.2954})
+        self.assertEqual(SkillGraph(self.session).flows("d", reverse=True), {"c": 0.666, "b": 0.4436, "a": 0.2954})
+        self.assertNotIn("c", SkillGraph(self.session).flows("a", min_weight=0.4436))
         for sub in self.session.subskills:
             sub.last_checked_at = "2026-01-01T12:00:00+00:00"
         reviews = due_reviews(self.session)
@@ -55,10 +49,10 @@ class TestSkillGraph(unittest.TestCase):
         set_encompass(self.session, "a", "b", 0.9)
         set_encompass(self.session, "b", "c", 0.8)
 
-        self.assertEqual(ancestors(self.session, "a"), {"b": 1, "c": 1, "d": 2})
-        self.assertEqual(descendants(self.session, "d"), {"c": 1, "a": 2, "b": 2})
-        self.assertEqual(encompassing_flows(self.session, "a"), {"b": 0.9, "c": 0.72, "d": 0.36})
-        self.assertEqual(reverse_encompassing_flows(self.session, "d")["a"], 0.36)
+        self.assertEqual(SkillGraph(self.session).ancestors("a"), {"b": 1, "c": 1, "d": 2})
+        self.assertEqual(SkillGraph(self.session).descendants("d"), {"c": 1, "a": 2, "b": 2})
+        self.assertEqual(SkillGraph(self.session).flows("a"), {"b": 0.9, "c": 0.72, "d": 0.36})
+        self.assertEqual(SkillGraph(self.session).flows("d", reverse=True)["a"], 0.36)
 
     def test_reused_skill_id_does_not_inherit_review_links(self) -> None:
         a = self.session.get_subskill("a")
@@ -69,7 +63,7 @@ class TestSkillGraph(unittest.TestCase):
         add_subskill(self.session, "b", "Different skill")
 
         self.assertEqual(a.prereqs, ["c"])
-        self.assertEqual(encompassing_flows(self.session, "a"), {"c": 0.5})
+        self.assertEqual(SkillGraph(self.session).flows("a"), {"c": 0.5})
         self.assertNotIn("b", self.session.get_subskill("c").encompasses)
 
     def test_prerequisites_are_unique_and_removal_clears_legacy_duplicates(self) -> None:
@@ -86,13 +80,6 @@ class TestSkillGraph(unittest.TestCase):
         b.branch = "other"
         a.prereqs = ["b"]
         b.prereqs = ["c"]
-        self.session.diagnostic_log = [{"subskill_id": "a", "outcome": "pass"}]
-
-        # The path through b provides evidence for c, but b is outside the scope.
-        pick = suggest_diagnostic_node(self.session)
-        self.assertEqual(pick["inferred_known_ids"], ["a", "c"])
-        self.assertEqual(pick["subskill_id"], "d")
-
         a.level, b.level, c.level, d.level = 0, 2, 4, 1
         self.assertEqual(select_default_focus(self.session), "d")
         d.level = 4

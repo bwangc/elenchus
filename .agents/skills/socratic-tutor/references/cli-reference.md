@@ -6,6 +6,7 @@ saved to `state/<slug>.json`.
 ## Discovery & Setup
 
 ```bash
+./tutor start [course]                                # Rules, then the saved course, or courses + profile + the init command
 ./tutor list                                          # List existing sessions
 ./tutor profile [--json | --brief] [--exclude <slug>] [--all]   # Cross-session learner memory digest (3+/5 skills, theses, misconceptions)
 ./tutor media "<query>" [--limit 5] [--width 1200] [--download <path> --index 1]  # Search Wikimedia Commons for direct image URLs
@@ -94,8 +95,8 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 
 ```bash
 ./tutor map <slug> [--all-branches]                   # Exact SKILL.md ASCII map (user-facing)
-./tutor map <slug> --verbose                          # One-shot mentor resume view (evidence, due reviews, recent checks & next move)
-./tutor resume <slug>                                 # Optional compact read-only preview of recent branch context & next action
+./tutor map <slug> --verbose                          # Everything: evidence, facets, due reviews, theses, recent checks & next move
+./tutor resume <slug>                                 # Where the course stands, recent answers, and the next action
 ./tutor graph <slug> --codex <path.html|->               # Read-only Codex inline snapshot
 ./tutor graph <slug> --claude <path.html|-> [--theme dark|light] # Read-only self-contained page for the Claude app side panel (dark by default, right-click light/dark toggle)
 ./tutor graph <slug> --html <path|->                  # Generate compact interactive HTML card-DAG widget (first render)
@@ -104,7 +105,7 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 ./tutor graph <slug> --unlink                         # Detach linked HTML artifact path
 ./tutor final-start <slug> [--force]                  # Unlock final mixed assessment (requires all active >= target unless --force)
 ./tutor recover <slug> [--replace]                    # Restore a missing/damaged session from backup (or roll back one save with --replace)
-./tutor summary <slug>                                # Final map, weakest areas, what has held from memory, first and latest destination answers
+./tutor summary <slug>                                # Final map, where answers slipped, what has held from memory, first and latest destination answers
 ./tutor history <slug> [--limit 20]                   # Recent check log
 ```
 
@@ -118,30 +119,15 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 ./tutor override list <slug>
 ```
 
-## Enforced Promotion Invariants (Built Into `tutor_engine/rules.py`)
+## What the engine enforces
 
-- **Levels 0→1, 1→2, 2→3**: `>= 2` independent passing checks since last level change, at
-  least `1` with `recall=unprompted`, and `devil_advocate != caved`.
-- **Level 3→4 (independent)**: `>= 2` independent passing checks with `>= 2` `recall=unprompted`
-  first-try passes + at least `1` applied kind (`predict`, `explain`, `apply`, `flaw_find`,
-  `connect`, `debug`, `exercise`, `edge_case`, `adversarial`, `teach_back`, `integrative`,
-  `steelman`, `crux`, `source_critique`, `synthesis`). At least `1` of the unprompted passes must be on a
-  later day (a new local date, `>= 6h` on) than the skill was last checked or explained. Mixed review passes count.
-- **Focus moves on at 3**: promoting the focus skill to 3 moves the lesson to the next unlocked skill. When every
-  skill left only needs a later day, the action is `DONE_FOR_TODAY`.
-- **Level 4→5 (mastery)**: Same `>= 2` unprompted first-try floor + at least `1`
-  `edge_case`/`adversarial` (or `devil_advocate=held`) pass AND at least `1` `teach_back` pass
-  (in `open` mode: `steelman`/`adversarial`/`source_critique` + `teach_back`/`crux`/`synthesis`).
-- **Embodied mode (`--embodied` / `./tutor embodied <slug> on`)**: For behavioral, physical, or performance skills where verbal chat alone cannot prove independent mastery. Leaves L0→L2 unchanged, requires `>= 1` `--kind exercise` real-world field rep for L2→L3, `>= 2` unprompted `--kind exercise` reps spanning `>= 2` distinct local calendar days (`>= 6h` apart) for L3→L4, and `>= 1` unprompted high-load/transfer `--kind exercise` rep in addition to standard L5 bars for L4→L5.
-- **Anti-parroting, retry-after-nudge & scaffold guards**: Checks within 2 turns of
-  `./tutor explain` on the same day auto-downgrade to `post_explanation`; passes immediately following a
-  `partial`/`fail` nudge (within 6 hours) auto-downgrade to `prompted`; `recall=scaffold` stepping stones never
-  count toward the `2+` floor, tallies, or failure streaks.
-- **Spaced reviews go by days** (next day, then 3, 7, 14, 30, scaled by accuracy). Only a pass on a later day widens
-  the interval. Lessons offer one review per sitting, then at most one every 10 turns.
-- **Spaced review lapse**: A `fail` on `--review` drops the subskill by 1 level, clears current evidence, resets the
-  review interval, propagates upward FIRe penalty, and switches focus back to it (a completed course still at target
-  stays completed). A `partial` keeps the level and resets the interval. `./tutor review` has its own rules, listed
-  under Mixed Review.
-- **Final retakes**: skills answered in a final within the last 30 days, still at target and not missed since, are
-  not asked again. The integrative problem always is.
+`./tutor` prints what is missing for the next level, so there is no need to memorize this.
+
+- **Up to 3**: two passes since the last level change, at least one unprompted.
+- **3 to 4**: two unprompted passes, one that uses the idea (any kind but `recall`), and one on a later day than the last practice.
+- **4 to 5**: also an edge case or adversarial question (or a defended devil's advocate) and a teach-back. In `open` mode: `steelman`, `adversarial`, or `source_critique`, plus `teach_back`, `crux`, or `synthesis`.
+- **Embodied**: a real rep (`--kind exercise`) for 3, two on different days for 4, another for 5.
+- **What does not count as unprompted**: an answer within two turns of an explanation, or a pass right after a miss. A pass on a different `--facet` from the ones just missed does count.
+- **Same answer twice**: saving it again is refused.
+- **Reviews** come the next day, then after about 3, 7, 14, and 30 days. A miss lowers the level by one. A half-right answer keeps it and gets one follow-up.
+- **Final**: a half-right answer gets one follow-up. A miss ends it and lowers that skill by one. A retake within 30 days only asks what has not been passed, plus the integrative problem.

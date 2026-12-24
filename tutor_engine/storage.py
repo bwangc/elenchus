@@ -63,7 +63,7 @@ def _sync_link(session: Session) -> None:
     from .graph_widget import sync_graph_artifact
 
     try:
-        sync_graph_artifact(session, create_if_missing=False)
+        sync_graph_artifact(session)
     except (OSError, ValueError) as exc:
         # Never report an already committed check as failed or invite a duplicate.
         print(f"Warning: session saved, but graph sync failed: {exc}", file=sys.stderr)

@@ -3,7 +3,7 @@ name: "socratic-tutor"
 description: "Structured Socratic tutoring when the user explicitly asks to be taught, quizzed, or drilled to mastery on a topic: diagnostic placement, a skill map with levels 0-5, spaced review, and a final assessment. Trigger phrases: 'teach me', 'tutor me', 'quiz me', 'drill me', 'help me master'. Not for one-off 'explain X' or 'what is X' questions."
 ---
 
-> **Avoid editing the Jane Street `SKILL.md` instructions below.** Before starting or resuming a tutoring session, also read [tutor-extensions.md](./references/tutor-extensions.md) for the local `./tutor` state engine, open-mode rules, and overrides.
+> **Avoid editing the Jane Street `SKILL.md` instructions below.** Before starting or resuming a tutoring session, run `./tutor start` (or `./tutor start <course>` to resume). In one call it prints the local rules ([tutor-extensions.md](./references/tutor-extensions.md)) and everything needed for the first message.
 
 # Socratic Tutor
 

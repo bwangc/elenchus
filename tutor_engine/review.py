@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import NamedTuple, Optional
 
-from .advisor import VERDICT, skepticism_tier
+from .advisor import OPEN_NOTE, VERDICT
 from .assessment import apply_review_lapse, evidence_entry, missing_promotion_requirements
 from .curriculum import facet_coverage_summary
 from .graph import SkillGraph
@@ -466,7 +466,7 @@ def _ask_lines(pick: Pick, number: int) -> list[str]:
     if theses:
         lines.append(f"Latest thesis: [{theses[-1].id}] {theses[-1].claim}")
     if session.mode == "open":
-        lines.append(skepticism_tier(sub.level, session.mode, session.difficulty)[1])
+        lines.append(OPEN_NOTE)
     optional = (" [--facet F]" if sub.facets else "") + (" [--flaw F]" if session.mode == "open" else "")
     return lines + [
         "Rules:",

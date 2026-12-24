@@ -439,7 +439,6 @@ def graph_output_path(path: str | Path, *, snapshot: bool = False) -> Path:
 def sync_graph_artifact(
     session: Session,
     path: str | Path | None = None,
-    create_if_missing: bool = False,
 ) -> Path | None:
     """Update a linked interactive HTML artifact on disk with live STATE (or full HTML if topology changed)."""
     raw_target = path if path is not None else session.graph_artifact
@@ -447,10 +446,7 @@ def sync_graph_artifact(
         return None
     target = graph_output_path(raw_target)
     if not target.exists():
-        if not create_if_missing:
-            return None
-        atomic_write(target, render_interactive_graph_html(session).encode("utf-8"))
-        return target
+        return None
 
     existing = target.read_text(encoding="utf-8")
     graph_json = render_graph_structure_json(session)

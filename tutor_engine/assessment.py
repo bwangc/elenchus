@@ -11,6 +11,7 @@ from .graph import SkillGraph
 from .models import (
     APPLIED_KINDS,
     DAY_INTERVALS,
+    INTEGRATIVE,
     LEVEL_LABELS,
     VALID_DEVIL_ADVOCATE,
     VALID_KINDS,
@@ -26,7 +27,7 @@ from .models import (
     parse_utc_iso,
     utc_now_iso,
 )
-from .spaced_review import apply_fire_credit, apply_fire_penalty, has_cold_pass, is_cold, rested_days, waits_until
+from .spaced_review import SITTING_GAP, apply_fire_credit, apply_fire_penalty, has_cold_pass, is_cold, rested_days, waits_until
 
 RETAKE_DAYS = 30
 
@@ -40,7 +41,6 @@ class CheckResult:
     guidance: list[str] = field(default_factory=list)
     missing_for_next_level: list[str] = field(default_factory=list)
     phase_changed: bool = False
-    new_phase: str = ""
 
 
 def evidence_entry(
@@ -174,6 +174,20 @@ def missing_promotion_requirements(
     return missing
 
 
+def _refuse_repeat(session: Session, last: Optional[dict[str, Any]], subskill_id: str, question: str, answer: str) -> None:
+    """Saving the same answer twice would count it twice."""
+    if not last or not (question.strip() and answer.strip()):
+        return
+    same = (last["subskill_id"], last["question"], last["answer"]) == (subskill_id, question.strip(), answer.strip())
+    at = parse_utc_iso(last["timestamp"])
+    if same and at and parse_utc_iso(utc_now_iso()) - at < SITTING_GAP:
+        raise ValueError(
+            f"This answer is already saved as '{last['outcome']}', so nothing was changed. "
+            f"Run './tutor next {session.slug}' to go on. To grade it differently, undo the last save first with "
+            f"'./tutor recover {session.slug} --replace'."
+        )
+
+
 def record_diagnostic_question(
     session: Session,
     subskill_id: str,
@@ -188,6 +202,8 @@ def record_diagnostic_question(
     if outcome not in VALID_OUTCOMES:
         raise ValueError(f"Invalid outcome '{outcome}'. Must be one of {VALID_OUTCOMES}.")
     active_skill(session, subskill_id)
+    previous = session.diagnostic_log[-1] if session.diagnostic_log else None
+    _refuse_repeat(session, previous and {"question": "", "answer": "", "timestamp": "", **previous}, subskill_id, question, answer)
 
     session.turn += 1
     entry = {
@@ -356,6 +372,15 @@ def promote_subskill(session: Session, subskill_id: str, reason: str) -> dict[st
     }
 
 
+def _untouched_facet(session: Session, sub: Subskill, facet: Optional[str]) -> bool:
+    """True when the recent misses were all on other named facets, so a nudge on them gave nothing away here."""
+    if facet is None:
+        return False
+    answers = [c for c in session.checks if c.subskill_id == sub.id and c.recall != "scaffold"]
+    missed = [c.facet for c in answers[-sub.consecutive_failures:]]
+    return bool(missed) and None not in missed and facet not in missed
+
+
 def _apply_recall_guardrails(
     session: Session,
     sub: Subskill,
@@ -363,6 +388,7 @@ def _apply_recall_guardrails(
     recall: str,
     cold: bool,
     now: datetime,
+    facet: Optional[str] = None,
 ) -> tuple[str, bool, list[str]]:
     """Apply anti-parroting and retry-after-nudge downgrades to claimed unprompted recall."""
     if recall != "unprompted" or cold:
@@ -383,14 +409,14 @@ def _apply_recall_guardrails(
     last = parse_utc_iso(sub.last_checked_at)
     fresh = last is not None and now - last >= timedelta(hours=6)
     retry = not fresh and session.phase != "final_assessment"
-    if outcome == "pass" and retry and sub.consecutive_failures > 0:
+    if outcome == "pass" and retry and sub.consecutive_failures > 0 and not _untouched_facet(session, sub, facet):
         return (
             "prompted",
             True,
             [
                 "GUARDRAIL: Recall downgraded from 'unprompted' to 'prompted' because this pass immediately "
                 f"followed a miss/partial nudge on '{sub.id}' (consecutive_failures={sub.consecutive_failures}). "
-                "A clean first-try pass on a fresh problem is required for 'unprompted'."
+                "A first-try pass on a facet they have not just missed (log it with --facet) counts as 'unprompted'."
             ],
         )
     return recall, False, []
@@ -442,6 +468,10 @@ def _eligibility_guidance(session: Session, target_sub: Subskill, via_review: bo
     return lines_out
 
 
+def _final_key(sub: Subskill, kind: str) -> str:
+    return INTEGRATIVE if kind == "integrative" else sub.id
+
+
 def _record_final_assessment_check(
     session: Session,
     sub: Subskill,
@@ -455,20 +485,25 @@ def _record_final_assessment_check(
 ) -> tuple[bool, list[str]]:
     fa = session.final_assessment
     guidance: list[str] = []
+    key = _final_key(sub, kind)
+    follow_up = fa.follow_up == key
     if outcome == "pass" and devil_advocate != "caved":
-        if effective_recall != "unprompted":
+        if effective_recall != "unprompted" and not (follow_up and effective_recall == "prompted"):
             guidance.append(
                 f"Final assessment pass requires unprompted recall (got '{effective_recall}'). "
                 f"Re-test '{sub.id}' from a fresh angle without hints or a recent explanation."
             )
             return False, guidance
+        fa.follow_up = ""
         sub.consecutive_failures = 0
         sub.last_reviewed_turn = session.turn
         sub.last_reviewed_at = now
         if kind == "integrative":
             fa.integrative_passed = True
             if answer and closing_question(session):
-                session.destination.update(last=answer, last_at=now)
+                # A follow-up only adds the missing piece, so keep what they said before it.
+                earlier = f"{session.checks[-1].answer} … " if follow_up and session.checks[-1].answer else ""
+                session.destination.update(last=earlier + answer, last_at=now)
         else:
             fa.passed_at[sub.id] = now
             if sub.id not in fa.passed_subskills:
@@ -508,6 +543,11 @@ def _record_final_assessment_check(
             guidance.append("Final assessment still needs 1 passing integrative problem.")
         return False, guidance
 
+    if outcome != "fail" and not follow_up:
+        fa.follow_up = key
+        guidance.append("HALF RIGHT in the final. The level stays. They get one narrower question on what was missing.")
+        return False, guidance
+
     # Failed final assessment -> drop level below target, back to teaching loop!
     if sub.id not in fa.failed_subskills:
         fa.failed_subskills.append(sub.id)
@@ -518,6 +558,7 @@ def _record_final_assessment_check(
     sub.consecutive_failures = 1
     session.last_promotion = None
     fa.active = False
+    fa.follow_up = ""
     session.phase = "teaching"
     session.current_focus = sub.id
     guidance.append(
@@ -613,37 +654,19 @@ def _record_teaching_check(
         guidance.extend(fire_guidance)
         return phase_changed, guidance
 
-    if outcome == "pass":  # caved
-        sub.consecutive_failures += 1
+    sub.consecutive_failures += 1
+    if outcome == "pass":
+        guidance.append("They were right but CAVED when pushed. Does not count toward the level. Find out why they doubted it.")
+    elif sub.consecutive_failures < 2:
         guidance.append(
-            "User got the right answer initially but CAVED under devil's advocate. "
-            "Does NOT count toward promotion — probe why they doubted it and re-test later."
+            "Not a pass. Do not give the answer: ask a narrower question about what was missing, "
+            "or one that shows them the contradiction."
         )
-    elif outcome == "partial":
-        sub.consecutive_failures += 1
+    else:
         guidance.append(
-            "PARTIAL answer is NOT a pass (SKILL.md). Probe specifically for the missing "
-            "piece without attributing unexpressed insight."
+            f"{sub.consecutive_failures} misses in a row. A short explanation is allowed now (log it with 'explain'), "
+            "then test the same idea from a different angle."
         )
-        if sub.consecutive_failures >= 2:
-            guidance.append(
-                f"Consecutive non-passes: {sub.consecutive_failures}. "
-                "If stuck after 2-3 attempts, brief explanation is now permitted via 'explain', "
-                "followed immediately by re-testing from a different angle."
-            )
-    else:  # fail
-        sub.consecutive_failures += 1
-        if sub.consecutive_failures < 2:
-            guidance.append(
-                "WRONG answer (attempt 1). Do NOT give the answer — ask a narrower question "
-                "that exposes the contradiction in their reasoning."
-            )
-        else:
-            guidance.append(
-                f"WRONG answer (attempt {sub.consecutive_failures}). "
-                "After 2-3 failed attempts you may give a brief explanation (log with 'explain'), "
-                "then immediately re-test the same idea from a different angle."
-            )
     return phase_changed, guidance
 
 
@@ -695,6 +718,11 @@ def record_check(
         sub = session.get_subskill(subskill_id)
     if facet is not None and sub.facets and facet not in sub.facets:
         raise ValueError(f"Unknown facet '{facet}' for '{sub.id}'. Available: {list(sub.facets.keys())}")
+    _refuse_repeat(session, session.checks[-1].to_dict() if session.checks else None, sub.id, question, answer)
+    owed = session.final_assessment.follow_up if session.phase == "final_assessment" else ""
+    if owed and owed != _final_key(sub, kind):
+        what = "The integrative problem" if owed == INTEGRATIVE else f"'{owed}'"
+        raise ValueError(f"{what} still needs its follow-up question. Run './tutor next {session.slug}'.")
 
     session.turn += 1
     now = utc_now_iso()
@@ -702,7 +730,7 @@ def record_check(
     cold = is_cold(session, sub, parse_utc_iso(now))
     rested = rested_days(session, sub, parse_utc_iso(now))
     effective_recall, auto_adjusted_recall, guidance = _apply_recall_guardrails(
-        session, sub, outcome, recall, cold, parse_utc_iso(now)
+        session, sub, outcome, recall, cold, parse_utc_iso(now), facet
     )
 
     if is_review:
@@ -797,7 +825,6 @@ def record_check(
         guidance=guidance,
         missing_for_next_level=missing,
         phase_changed=phase_changed,
-        new_phase=session.phase,
     )
 
 

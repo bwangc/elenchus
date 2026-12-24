@@ -48,24 +48,8 @@ VALID_DEVIL_ADVOCATE = ("not_tested", "held", "caved")
 VALID_DIFFICULTIES = ("easier", "normal", "harder")
 VALID_PHASES = ("diagnostic", "teaching", "final_assessment", "completed")
 
-# Non-trivial kinds required for level 4 ("can do independently")
-APPLIED_KINDS = {
-    "predict",
-    "explain",
-    "apply",
-    "flaw_find",
-    "connect",
-    "debug",
-    "edge_case",
-    "adversarial",
-    "teach_back",
-    "exercise",
-    "integrative",
-    "steelman",
-    "crux",
-    "source_critique",
-    "synthesis",
-}
+# Kinds that count as using an idea, required for level 4 ("can do independently")
+APPLIED_KINDS = set(VALID_KINDS) - {"recall"}
 
 # Expanding spaced-review intervals in days. The first means the next day (see next_day).
 DAY_INTERVALS = [0.5, 3, 7, 14, 30]
@@ -212,6 +196,9 @@ class Subskill:
         return cls(**data)
 
 
+INTEGRATIVE = "*integrative"  # never a valid skill id
+
+
 @dataclass
 class FinalAssessmentState:
     active: bool = False
@@ -221,6 +208,7 @@ class FinalAssessmentState:
     passed_at: dict[str, str] = field(default_factory=dict)  # when each was answered, kept across retakes
     integrative_passed: bool = False
     failed_subskills: list[str] = field(default_factory=list)
+    follow_up: str = ""  # a skill id, or INTEGRATIVE, still owed one narrower question after a half-right answer
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

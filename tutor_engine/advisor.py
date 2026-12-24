@@ -1,4 +1,4 @@
-"""Pedagogical next-action advisor, skepticism tiers, and fragility analytics."""
+"""What the tutor should do next, and the facts it needs to choose the question itself."""
 
 from __future__ import annotations
 
@@ -14,8 +14,7 @@ from .curriculum import (
     select_default_focus,
     unmet_prereqs,
 )
-from .graph import suggest_diagnostic_node, weakest_ancestor_for_remediation
-from .models import LEVEL_LABELS, VALID_OPEN_FLAWS, Misconception, Session, parse_utc_iso
+from .models import INTEGRATIVE, LEVEL_LABELS, VALID_OPEN_FLAWS, Misconception, Session, clip, parse_utc_iso
 from .spaced_review import SITTING_GAP, due_reviews, has_cold_pass, review_follow_up
 
 REVIEW_EVERY_TURNS = 10
@@ -36,79 +35,41 @@ REVIEW_REPLY = [VERDICT, "Ask this as part of the conversation. Do not call it a
 MIN_PROBES, MAX_PROBES = 3, 5
 DIAGNOSTIC_REPLY = ["Do not teach, hint or correct anything yet.", "Ask one question, then stop."]
 FINAL_REPLY = ["Give no hints.", VERDICT, ONE_QUESTION]
+OPEN_NOTE = (
+    "Judge facts, causes and evidence, never whether they agree with the consensus. Get the basic story straight before "
+    "arguing with it. Later, raise the strongest rival view, but do not invent a dispute where the evidence is settled."
+)
 CLOSING_REPLY = [VERDICT, "Then tell them in plain words where they stand. No level or logging talk."]
 
 
-def skepticism_tier(level: int, mode: str, difficulty: str) -> tuple[str, str]:
-    """Return (tier_name, mentor_guidance) calibrating skepticism to level & user goal."""
-    if mode != "open":
-        if level <= 1 and difficulty != "harder":
-            return ("foundational", "Focus on building core mechanics before adversarial twists.")
-        if level >= 4 or difficulty == "harder":
-            return ("deep", "Use edge cases, subtle flaws, and occasional devil's advocate.")
-        return ("standard", "Probe predictions, mechanisms, and concrete applications.")
-
-    if level <= 2 and difficulty != "harder":
-        return (
-            "none",
-            "Skepticism tier: NONE (L0-2). Build the factual, chronological, and basic causal map first. "
-            "No adversarial nitpicking.",
-        )
-    if level == 3 and difficulty != "harder":
-        return (
-            "light",
-            "Skepticism tier: LIGHT (L3). Sanity-check clear factual or causal gaps only; "
-            "reward honest 'I don't know' calibration.",
-        )
-    if level == 4 and difficulty != "harder":
-        return (
-            "proportionate",
-            "Skepticism tier: PROPORTIONATE (L4). Good-faith Skeptical Peer bar: raise at most 1-2 "
-            "highest-leverage rival explanations (never obscure trivia or infinite nitpicks). "
-            "No fake both-sidesism: if consensus is overwhelming, test what decisive evidence grounds it "
-            "(source_critique) or focus debate on genuine open sub-questions. Compare alternatives rather "
-            "than demanding 100% proof; reward honest uncertainty.",
-        )
-    return (
-        "deep",
-        "Skepticism tier: DEEP (L5 / harder). Full Skeptical Peer cross-examination unlocked: "
-        "probe rival schools, boundary conditions, and falsifying cruxes — EXCEPT on overwhelming-consensus "
-        "points, where you test decisive independent lines of evidence (source_critique) rather than "
-        "manufacturing fringe counter-arguments.",
-    )
-
-
-def weakest_areas(session: Session) -> list[dict[str, Any]]:
-    """Rank subskills from weakest/most-fragile to strongest for final summary."""
-    rows: list[dict[str, Any]] = []
+def trouble_spots(session: Session) -> tuple[list[str], list[str]]:
+    """What went wrong on each skill, and the skills nobody has tested. Ranking them is the tutor's call."""
+    trouble: list[str] = []
+    untested: list[str] = []
     for sub in session.active_subskills():
-        total = sub.total_passes + sub.total_partials + sub.total_fails
-        error_rate = ((sub.total_fails + 0.5 * sub.total_partials) / total) if total else 0.0
-        open_mcs = [m for m in session.misconceptions if m.subskill_id == sub.id and m.status == "open"]
-        all_mcs = [m for m in session.misconceptions if m.subskill_id == sub.id]
-        fragility = (
-            (5 - sub.level) * 2.0
-            + sub.lapses * 2.5
-            + error_rate * 3.0
-            + len(open_mcs) * 2.0
-            + sub.devil_advocate_caved * 1.5
-        )
-        rows.append(
-            {
-                "subskill_id": sub.id,
-                "name": sub.name,
-                "level": sub.level,
-                "lapses": sub.lapses,
-                "error_rate": round(error_rate, 2),
-                "total_checks": total,
-                "misconceptions_caught": len(all_mcs),
-                "open_misconceptions": len(open_mcs),
-                "devil_advocate_caved": sub.devil_advocate_caved,
-                "fragility_score": round(fragility, 2),
-            }
-        )
-    rows.sort(key=lambda r: r["fragility_score"], reverse=True)
-    return rows
+        checks = [c for c in session.checks if c.subskill_id == sub.id and c.recall != "scaffold" and c.mixed != "repair"]
+        opening = [d for d in session.diagnostic_log if d.get("subskill_id") == sub.id]
+        missed = [c for c in checks if c.outcome != "pass" or c.devil_advocate == "caved"]
+        early = [d for d in opening if d.get("outcome") != "pass"]
+        still_open = [m.description for m in session.misconceptions if m.subskill_id == sub.id and m.status == "open"]
+        if not checks and not opening:
+            untested.append(sub.id)
+        if not (missed or early or still_open or sub.lapses):
+            continue
+        facts = [f"{sub.level}/5"]
+        if checks:
+            facts.append(f"{len(missed)} of {len(checks)} lesson answers missed or half right")
+        if early:
+            facts.append(f"{len(early)} of {len(opening)} opening answers missed or half right")
+        if sub.lapses:
+            facts.append(f"slipped on review {sub.lapses}x")
+        line = f"{sub.name} ({sub.id}): {', '.join(facts)}"
+        if gap := (missed[-1].note or missed[-1].question) if missed else (early[-1].get("summary", "") if early else ""):
+            line += f". Last gap: {clip(gap)}"
+        if still_open:
+            line += f". Still believes: {'; '.join(still_open)}"
+        trouble.append(line)
+    return trouble, untested
 
 
 def _teaching_kind(session: Session, level: int) -> str:
@@ -165,67 +126,42 @@ def _follow_up_action(session: Session, sid: str) -> dict[str, Any]:
 
 
 def _next_diagnostic_action(session: Session) -> dict[str, Any]:
-    active_ids = {s.id for s in session.active_subskills()}
-    done = sum(1 for d in session.diagnostic_log if d.get("subskill_id") in active_ids)
+    active = session.active_subskills()
+    asked = [d["subskill_id"] for d in session.diagnostic_log if d.get("subskill_id") in {s.id for s in active}]
     if not session.diagnostic_log and (opening := _destination_action(session)):
         return opening
+    done = len(asked)
+    untouched = [s.id for s in active if s.id not in asked]
+    untouched_note = f" Not asked about yet: {', '.join(untouched)}." if untouched else ""
     ext_note = (
         f" External prereqs to keep on radar: {', '.join(session.external_prereqs)}."
         if session.external_prereqs
         else ""
     )
-    diag_pick = suggest_diagnostic_node(session)
-    pick_note = ""
-    conflict_note = ""
-    if diag_pick:
-        pick_note = (
-            f" Suggested node: '{diag_pick['subskill_id']}' ({diag_pick['name']}, "
-            f"band: {diag_pick['suggested_band']} — {diag_pick['reason']})."
-        )
-        if diag_pick.get("conflicts"):
-            conflict_note = f" Prereq-postreq conflict(s): {', '.join(diag_pick['conflicts'])}."
-    sid = diag_pick["subskill_id"] if diag_pick else None
-    band = diag_pick["suggested_band"] if diag_pick else "medium"
-    common = {
+    choose = (
+        "Go by what they actually said, including what they admitted not knowing: pick the skill and difficulty "
+        "that would tell you most about where to start. That can be a second look at the last skill."
+    )
+    if done < MIN_PROBES:
+        action = "DIAGNOSTIC_QUESTION"
+        move = f"Ask opening question #{done + 1} without teaching. {choose} Aim at a main idea, not a detail.{untouched_note}"
+    else:
+        action = "DIAGNOSTIC_OR_PLACE"
+        more = f", or ask 1 more if it would change where they start. {choose}" if done < MAX_PROBES else "."
+        guesses = f"{untouched_note} If you place now, say those levels are guesses." if untouched else ""
+        move = f"{done} opening questions logged. Run 'place' to set levels 0-3 and show the skill map{more}{guesses}"
+    return {
+        "action": action,
         "phase": "diagnostic",
         "diagnostic_count": done,
-        "suggested_subskill_id": sid,
-        "goal": session.get_subskill(sid).description if sid else "",
-        "diagnostic_graph": diag_pick,
+        "untouched_subskills": untouched,
         "external_prereqs": list(session.external_prereqs),
         "reply": DIAGNOSTIC_REPLY,
         "log_with": (
-            f"./tutor diagnostic-q {session.slug} {sid or '<skill>'} --outcome pass|partial|fail --band {band} "
+            f"./tutor diagnostic-q {session.slug} <skill> --outcome pass|partial|fail --band easy|medium|hard "
             '--question "<what you asked>" --answer "<their words>" --summary "<what it shows>"'
         ),
-    }
-    # Skills with no evidence at all, direct or through their prerequisites.
-    unseen = diag_pick["uncertain_ids"] if diag_pick else []
-    unseen_note = f" No evidence yet on: {', '.join(unseen)}." if unseen else ""
-    if done < MIN_PROBES:
-        return {
-            "action": "DIAGNOSTIC_QUESTION",
-            **common,
-            "recommendation": (
-                f"Ask diagnostic question #{done + 1} (difficulty: {band}) without teaching. "
-                f"Aim at the main idea of the skill, not a detail.{pick_note}{unseen_note} "
-                "Stay on the last skill instead if a second look would tell you more."
-                f"{conflict_note} Stop immediately after the question.{ext_note}"
-            ),
-        }
-    return {
-        "action": "DIAGNOSTIC_OR_PLACE",
-        **common,
-        "recommendation": (
-            f"{done} diagnostic questions logged. Run 'place' to assign initial 0-3 levels and show the skill map"
-            + (
-                f", or ask 1 more if it would change where they start.{pick_note}{conflict_note}"
-                if done < MAX_PROBES
-                else "."
-            )
-            + (f"{unseen_note} If you place now, say those levels are guesses." if unseen else "")
-            + ext_note
-        ),
+        "recommendation": move + ext_note,
     }
 
 
@@ -233,6 +169,23 @@ def _next_final_assessment_action(session: Session) -> dict[str, Any]:
     fa = session.final_assessment
     active_ids = [s.id for s in session.active_subskills()]
     remaining = [sid for sid in active_ids if sid not in fa.passed_subskills]
+    if owed := fa.follow_up:
+        whole = owed == INTEGRATIVE
+        return {
+            "action": "FINAL_FOLLOW_UP",
+            "phase": "final_assessment",
+            "subskill_id": None if whole else owed,
+            "goal": "" if whole else session.get_subskill(owed).description,
+            "reply": FINAL_REPLY,
+            "log_with": (
+                _check_command(session, "<skill>", kind="integrative") if whole else _check_command(session, owed)
+            ),
+            "recommendation": (
+                f"Their last answer on {'the integrative problem' if whole else repr(owed)} was half right. Ask one "
+                "narrower question aimed at what was missing, without giving it away. A right answer passes. "
+                "Anything else ends the final."
+            ),
+        }
     if remaining:
         return {
             "action": "FINAL_ASSESSMENT_QUESTION",
@@ -377,48 +330,18 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
     weak_prereqs = unmet_prereqs(session, sub)
     sub_open_mcs = [m for m in open_mcs if m.subskill_id == sub.id]
     sub_theses = [t for t in session.theses if t.subskill_id == sub.id and t.status == "active"]
-    skep_tier, skep_guidance = skepticism_tier(sub.level, session.mode, session.difficulty)
 
-    recent_sub_checks = [c for c in session.checks if c.subskill_id == sub.id and c.mixed != "repair"][-3:]
-    just_passed = bool(
-        recent_sub_checks
-        and recent_sub_checks[-1].outcome == "pass"
-        and recent_sub_checks[-1].recall != "scaffold"
-    )
-    allow_devil = (
-        not (session.mode == "open" and skep_tier == "none")
-        and not (sub.level <= 1 and session.difficulty != "harder")
-    )
-    suggest_devil = (
-        allow_devil
-        and just_passed
-        and recent_sub_checks[-1].devil_advocate == "not_tested"
-        and (session.difficulty == "harder" or (session.turn % 3 == 0))
-    )
-
-    remediation_candidate: Optional[dict[str, Any]] = None
     if sub.consecutive_failures >= 2:
-        remediation_candidate = weakest_ancestor_for_remediation(session, sub.id)
-        if sub.level <= 1:
-            move = (
-                f"User has {sub.consecutive_failures} consecutive misses on '{sub.id}' ({sub.level}/5). "
-                "Drop to a smaller stepping-stone question anchored to something they already know "
-                "(log discovery steps with --recall scaffold), or state at most ONE underivable premise "
-                "via 'explain' before asking them to derive what follows."
-            )
-        else:
-            move = (
-                f"User has {sub.consecutive_failures} consecutive misses on '{sub.id}'. "
-                "You may give a concise explanation of the single missing piece (log via 'explain'), "
-                "then ask a question that tests it from a different angle."
-            )
-        if remediation_candidate:
-            move += (
-                f" Targeted remediation check: consider 1 pinpoint probe on upstream prereq "
-                f"'{remediation_candidate['subskill_id']}' ({remediation_candidate['level']}/5, "
-                f"checked {remediation_candidate['turns_since_checked']}t ago) to verify it isn't the real blocker "
-                "(only pull focus back if that check fails)."
-            )
+        earlier = ", ".join(
+            f"{p.id} ({p.level}/5)" for p in (session.get_subskill(pid) for pid in sub.prereqs)
+        )
+        move = (
+            f"{sub.consecutive_failures} misses in a row on '{sub.id}'. Reread their wrong answers and work out what is "
+            "really blocking them: this idea, a slip"
+            + (f", or something earlier ({earlier})" if earlier else ", or something more basic")
+            + ". Ask one smaller question that would tell you, or explain the single missing piece (log via 'explain') "
+            "and test it from a different angle."
+        )
     elif sub.level == 4 and session.target_level == 5:
         move = (
             f"Target is 5/5 mastery on '{sub.id}'. Missing: {'; '.join(missing)}. "
@@ -427,35 +350,25 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
     elif sub_open_mcs:
         move = (
             f"Target open misconception [{sub_open_mcs[0].id}]: {sub_open_mcs[0].description}. "
-            "Ask a concrete prediction or flaw-finding question that tests whether it's truly resolved."
+            "Ask a question they would get wrong if they still believed it."
         )
     else:
-        if sub.level <= 1 and session.difficulty != "harder":
-            style_hint = (
-                "FOUNDATIONAL BUILD (L0-L1): Build one atomic idea via small stepping stones "
-                "(--recall scaffold), then test cold."
-            )
-        elif session.mode == "open":
-            style_hint = {
-                "easier": "Ask a concrete chronological, actor-incentive, or cause-and-effect question.",
-                "normal": "Probe causal mechanisms, competing explanations, or concrete cases (audit facts/mechanism/calibration, not orthodoxy).",
-                "harder": "Probe rival schools, boundary conditions, source limits, or falsifying cruxes.",
-            }[session.difficulty]
-        else:
-            style_hint = {
-                "easier": "Use a concrete, small-scale example or prediction question.",
-                "normal": "Prefer predict-outcome, explain-why, flaw-finding, or a runnable exercise.",
-                "harder": "Use an edge-case, adversarial, transfer, or runnable code/math exercise.",
-            }[session.difficulty]
-        floor_txt = (
-            ""
-            if missing
-            else (
-                f" Floor met for level {min(5, sub.level + 1)} ({LEVEL_LABELS[min(5, sub.level + 1)]}) — "
+        move = f"Focus on '{sub.id}' ({sub.name}, {sub.level}/{session.target_level})."
+        if not missing:
+            next_level = min(5, sub.level + 1)
+            move += (
+                f" Floor met for level {next_level} ({LEVEL_LABELS[next_level]}): "
                 "probe untested facets or run 'promote' if earned."
             )
+    if sub.level <= 1:
+        move += " Build new ideas in small steps (log those with --recall scaffold), then test without help."
+    else:
+        move += (
+            " Now and then, when they are right, push back before the verdict (\"are you sure? what about X?\") "
+            "and log once, after they defend or cave."
         )
-        move = f"Focus on '{sub.id}' ({sub.name}, {sub.level}/{session.target_level}).{floor_txt} {style_hint}"
+    if session.difficulty != "normal":
+        move += f" They asked for {session.difficulty} questions."
 
     if missing and sub.level == 3 and not session.embodied and has_cold_pass(sub):
         move += (
@@ -468,7 +381,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         move += f" Note: prerequisite(s) [{wp_str}] are still below 3/5 — watch for foundational gaps or offer to shore them up."
 
     if session.mode == "open":
-        move += f" {skep_guidance}"
+        move += f" {OPEN_NOTE}"
 
     if session.embodied and sub.level >= 2:
         if any("distinct days" in m for m in missing):
@@ -482,24 +395,11 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
                 "Debrief a real rep or assign ONE concrete, low-friction rep before promoting."
             )
 
-    if suggest_devil:
-        if session.mode == "open":
-            move += (
-                " On their next right answer, consider raising ONE high-leverage counter-example (comparative, not trivia) "
-                "before the verdict. Log it once, after they defend or cave."
-            )
-        else:
-            move += (
-                " On their next right answer, consider playing devil's advocate ('are you sure? what about X?') "
-                "before the verdict. Log it once, after they defend or cave."
-            )
-
     return {
         "action": "TEACH_FOCUS",
         "phase": "teaching",
         "mode": session.mode,
         "embodied": session.embodied,
-        "skepticism_tier": skep_tier,
         "subskill_id": sub.id,
         "level": sub.level,
         "target_level": session.target_level,
@@ -508,10 +408,8 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         "covered_facets": covered_facets,
         "uncovered_facets": uncovered_facets,
         "unmet_prereqs": [{"id": p.id, "name": p.name, "level": p.level} for p in weak_prereqs],
-        "remediation_candidate": remediation_candidate,
         "open_misconceptions": [m.to_dict() for m in sub_open_mcs],
         "active_theses": [t.to_dict() for t in sub_theses],
-        "suggest_devil_advocate": suggest_devil,
         "goal": sub.description,
         "reply": TEACHING_REPLY,
         "log_with": _check_command(

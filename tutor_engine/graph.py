@@ -1,11 +1,10 @@
-"""Knowledge-graph primitives: DAG validation, topological layers, frontier status, adaptive diagnostic, and remediation."""
+"""Knowledge-graph primitives: DAG validation, review links, topological layers, and frontier status."""
 
 from __future__ import annotations
 
 import heapq
 from collections import deque
 from functools import cached_property
-from typing import Any, Optional
 
 from .models import Session, Subskill
 
@@ -148,31 +147,6 @@ class SkillGraph:
         return {sid: round(weight, 4) for sid, weight in best.items()}
 
 
-def ancestors(session: Session, subskill_id: str) -> dict[str, int]:
-    """Return minimum hop distances to upstream prerequisites."""
-    return SkillGraph(session).ancestors(subskill_id)
-
-
-def descendants(session: Session, subskill_id: str) -> dict[str, int]:
-    """Return minimum hop distances to downstream dependents."""
-    return SkillGraph(session).descendants(subskill_id)
-
-
-def encompassing_weights_for(session: Session, subskill_id: str) -> dict[str, float]:
-    """Return direct FIRe links, including explicit overrides and non-prerequisites."""
-    return SkillGraph(session).weights_for(subskill_id)
-
-
-def encompassing_flows(session: Session, source_id: str, min_weight: float = 0.05) -> dict[str, float]:
-    """Return downward FIRe review credit weights."""
-    return SkillGraph(session).flows(source_id, min_weight)
-
-
-def reverse_encompassing_flows(session: Session, source_id: str, min_weight: float = 0.05) -> dict[str, float]:
-    """Return upward FIRe failure penalty weights."""
-    return SkillGraph(session).flows(source_id, min_weight, reverse=True)
-
-
 def topological_layers(session: Session, scope: str = "active") -> list[list[Subskill]]:
     """Group subskills in scope into topological depth layers (Layer 0 = roots)."""
     items = session.active_subskills() if scope == "active" else list(session.subskills)
@@ -230,145 +204,3 @@ def frontier_classification(
         unmet = graph.unmet_prereqs(sub, min_prereq_level)
         statuses[sub.id] = "locked" if unmet else "frontier"
     return statuses
-
-
-def suggest_diagnostic_node(session: Session) -> Optional[dict[str, Any]]:
-    """Pick the highest-information-gain next diagnostic node via Math Academy plus-minus DAG propagation.
-
-    - A diagnostic 'pass' adds +1 evidence to the node and its ancestors (downward credit).
-    - A diagnostic 'fail' adds -1 evidence to the node and its descendants (upward deficit).
-    - A 'partial' marks the node tested without propagating either way.
-    - Nodes receiving BOTH positive and negative signals are flagged as prereq-postreq conflicts
-      (Swiss-cheese gaps) and prioritized for direct probing.
-    """
-    active = session.active_subskills()
-    if not active:
-        return None
-
-    graph = SkillGraph(session)
-    order_idx = {s.id: i for i, s in enumerate(active)}
-    active_ids = order_idx.keys()
-    layers = topological_layers(session, scope="active")
-    layer_of = {s.id: i for i, layer in enumerate(layers) for s in layer}
-
-    tested: set[str] = set()
-    plus_counts: dict[str, int] = {s.id: 0 for s in active}
-    minus_counts: dict[str, int] = {s.id: 0 for s in active}
-
-    for entry in session.diagnostic_log:
-        sid = entry.get("subskill_id")
-        outcome = entry.get("outcome")
-        if sid not in active_ids:
-            continue
-        tested.add(sid)
-        if outcome == "pass":
-            plus_counts[sid] += 1
-            for aid in graph.ancestors(sid):
-                if aid in active_ids:
-                    plus_counts[aid] += 1
-        elif outcome == "fail":
-            minus_counts[sid] += 1
-            for did in graph.descendants(sid):
-                if did in active_ids:
-                    minus_counts[did] += 1
-
-    balances = {sid: plus_counts[sid] - minus_counts[sid] for sid in active_ids}
-    conflicts = [sid for sid in active_ids if plus_counts[sid] > 0 and minus_counts[sid] > 0]
-    inferred_known = [sid for sid in active_ids if plus_counts[sid] > 0 and minus_counts[sid] == 0]
-    inferred_unknown = [sid for sid in active_ids if minus_counts[sid] > 0 and plus_counts[sid] == 0]
-
-    untested_conflicts = [sid for sid in conflicts if sid not in tested]
-    uncertain = [
-        s.id for s in active
-        if s.id not in tested and plus_counts[s.id] == 0 and minus_counts[s.id] == 0
-    ]
-
-    pool = untested_conflicts or uncertain or [sid for sid in active_ids if sid not in tested]
-    if not pool:
-        return None
-
-    candidates = set(pool)
-    gains = {
-        sid: (
-            1 + len(candidates.intersection(graph.ancestors(sid))),
-            1 + len(candidates.intersection(graph.descendants(sid))),
-        )
-        for sid in pool
-    }
-    mid_layer = (len(layers) - 1) / 2.0
-
-    def _score(sid: str) -> tuple[int, int, int, int]:
-        gain_pass, gain_fail = gains[sid]
-        dist_from_mid = int(abs(layer_of.get(sid, 0) - mid_layer) * 10)
-        return (min(gain_pass, gain_fail), gain_pass + gain_fail, -dist_from_mid, -order_idx[sid])
-
-    best_id = max(pool, key=_score)
-    best_sub = graph.by_id[best_id]
-    num_layers = max(1, len(layers))
-    li = layer_of.get(best_id, 0)
-    if num_layers == 1:
-        band = "medium"
-    elif li == 0:
-        band = "easy"
-    elif li >= num_layers - 1:
-        band = "hard"
-    else:
-        band = "medium"
-
-    if best_id in untested_conflicts:
-        reason = (
-            f"prereq-postreq conflict detected (+{plus_counts[best_id]}/-{minus_counts[best_id]}) — "
-            "probe directly to resolve Swiss-cheese gap"
-        )
-    elif not tested:
-        reason = "topological midpoint of active DAG (maximum initial frontier split)"
-    elif best_id in uncertain:
-        gain_pass, gain_fail = gains[best_id]
-        reason = (
-            f"highest graph info-gain among {len(uncertain)} uncertain node(s) "
-            f"(pass covers {gain_pass}, fail narrows {gain_fail})"
-        )
-    else:
-        reason = "all nodes soft-inferred; verify boundary directly to catch Swiss-cheese gaps"
-
-    return {
-        "subskill_id": best_id,
-        "name": best_sub.name,
-        "suggested_band": band,
-        "layer": li,
-        "balances": balances,
-        "conflicts": conflicts,
-        "uncertain_ids": uncertain,
-        "inferred_known_ids": inferred_known,
-        "inferred_unknown_ids": inferred_unknown,
-        "reason": reason,
-    }
-
-
-def weakest_ancestor_for_remediation(session: Session, subskill_id: str) -> Optional[dict[str, Any]]:
-    """Identify the weakest/stalest upstream prerequisite for a targeted pinpoint check after repeated misses."""
-    graph = SkillGraph(session)
-    anc_map = graph.ancestors(subskill_id)
-    if not anc_map:
-        return None
-
-    candidates = [graph.by_id[aid] for aid in anc_map]
-
-    def _priority(s: Subskill) -> tuple[int, int, int, int, int]:
-        # Prefer below-target prereqs first, then lowest level, direct hop, most lapses, stalest turn
-        at_target = 1 if s.level >= session.target_level else 0
-        last_t = s.last_checked_turn if s.last_checked_turn is not None else -1
-        staleness = max(0, session.turn - last_t)
-        return (at_target, s.level, anc_map[s.id], -s.lapses, -staleness)
-
-    weakest = min(candidates, key=_priority)
-    last_t = weakest.last_checked_turn if weakest.last_checked_turn is not None else 0
-    turns_since = max(0, session.turn - last_t)
-    return {
-        "subskill_id": weakest.id,
-        "name": weakest.name,
-        "level": weakest.level,
-        "hop_distance": anc_map[weakest.id],
-        "lapses": weakest.lapses,
-        "turns_since_checked": turns_since,
-    }
