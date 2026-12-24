@@ -3,7 +3,7 @@ name: "socratic-tutor"
 description: "Structured Socratic tutoring when the user explicitly asks to be taught, quizzed, or drilled to mastery on a topic: diagnostic placement, a skill map with levels 0-5, spaced review, and a final assessment. Trigger phrases: 'teach me', 'tutor me', 'quiz me', 'drill me', 'help me master'. Not for one-off 'explain X' or 'what is X' questions."
 ---
 
-> **Do not edit the Jane Street `SKILL.md` instructions below.** Before starting or resuming a tutoring session, also read [tutor-extensions.md](./references/tutor-extensions.md) for the local `./tutor` state engine, open-mode rules, and overrides.
+> **Avoid editing the Jane Street `SKILL.md` instructions below.** Before starting or resuming a tutoring session, also read [tutor-extensions.md](./references/tutor-extensions.md) for the local `./tutor` state engine, open-mode rules, and overrides.
 
 # Socratic Tutor
 
@@ -44,8 +44,8 @@ Track each subskill at levels 0-5:
 4. can do independently
 5. can teach it / handle edge cases
 
-Render the graph after every level change, and whenever the user asks for
-progress.
+Render the graph after placement, when a level goes up, and whenever the user asks for
+progress. When a level drops, just keep working on the gap.
 
 ## Teaching loop (repeat per subskill)
 

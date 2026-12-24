@@ -29,10 +29,11 @@ ONE_QUESTION = "Then ask one question and stop. No second question, no level or 
 TEACHING_REPLY = [
     VERDICT,
     "Give background facts they cannot work out (who, when, what a thing is) as a short concrete scene. "
-    "Make them work out the why.",
+    "Make them work out the why. Redo any arithmetic, and do not state a tendency as a rule.",
     ONE_QUESTION,
 ]
 REVIEW_REPLY = [VERDICT, "Ask this as part of the conversation. Do not call it a review.", ONE_QUESTION]
+MIN_PROBES, MAX_PROBES = 3, 6
 DIAGNOSTIC_REPLY = ["Do not teach, hint or correct anything yet.", "Ask one question, then stop."]
 FINAL_REPLY = ["Give no hints.", VERDICT, ONE_QUESTION]
 CLOSING_REPLY = [VERDICT, "Then tell them in plain words where they stand. No level or logging talk."]
@@ -134,7 +135,7 @@ def _destination_action(session: Session) -> Optional[dict[str, Any]]:
     destination = session.destination
     if not destination.get("question") or destination.get("first") or destination.get("last"):
         return None
-    after = "start the 3-5 probes. This one does not count as a probe" if session.phase == "diagnostic" else "go on with the lesson"
+    after = "start the probes. This one does not count as a probe" if session.phase == "diagnostic" else "go on with the lesson"
     return {
         "action": "DESTINATION_QUESTION",
         "phase": session.phase,
@@ -198,12 +199,15 @@ def _next_diagnostic_action(session: Session) -> dict[str, Any]:
             '--question "<what you asked>" --answer "<their words>" --summary "<what it shows>"'
         ),
     }
-    if done < 3:
+    # Keep going while some skill has no evidence at all, direct or through its prerequisites.
+    unseen = diag_pick["uncertain_ids"] if diag_pick else []
+    if done < MIN_PROBES or (unseen and done < MAX_PROBES):
         return {
             "action": "DIAGNOSTIC_QUESTION",
             **common,
             "recommendation": (
-                f"Ask diagnostic question #{done + 1} (difficulty: {band}) without teaching.{pick_note}"
+                f"Ask diagnostic question #{done + 1} (difficulty: {band}) without teaching. "
+                f"Aim at the main idea of the skill, not a detail.{pick_note}"
                 f"{conflict_note} Stop immediately after the question.{ext_note}"
             ),
         }
@@ -211,8 +215,14 @@ def _next_diagnostic_action(session: Session) -> dict[str, Any]:
         "action": "DIAGNOSTIC_OR_PLACE",
         **common,
         "recommendation": (
-            f"{done} diagnostic questions logged. Either ask 1 more probe (up to 5 total){pick_note}"
-            f"{conflict_note} or run 'place' to assign initial 0-3 levels and display the initial ASCII skill map.{ext_note}"
+            f"{done} diagnostic questions logged. Run 'place' to assign initial 0-3 levels and show the skill map"
+            + (
+                f", or ask 1 more if it would change where they start.{pick_note}{conflict_note}"
+                if done < MAX_PROBES
+                else "."
+            )
+            + (f" Say these levels are guesses, since you never asked: {', '.join(unseen)}." if unseen else "")
+            + ext_note
         ),
     }
 
