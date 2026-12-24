@@ -33,7 +33,7 @@ TEACHING_REPLY = [
     ONE_QUESTION,
 ]
 REVIEW_REPLY = [VERDICT, "Ask this as part of the conversation. Do not call it a review.", ONE_QUESTION]
-MIN_PROBES, MAX_PROBES = 3, 6
+MIN_PROBES, MAX_PROBES = 3, 5
 DIAGNOSTIC_REPLY = ["Do not teach, hint or correct anything yet.", "Ask one question, then stop."]
 FINAL_REPLY = ["Give no hints.", VERDICT, ONE_QUESTION]
 CLOSING_REPLY = [VERDICT, "Then tell them in plain words where they stand. No level or logging talk."]
@@ -199,15 +199,17 @@ def _next_diagnostic_action(session: Session) -> dict[str, Any]:
             '--question "<what you asked>" --answer "<their words>" --summary "<what it shows>"'
         ),
     }
-    # Keep going while some skill has no evidence at all, direct or through its prerequisites.
+    # Skills with no evidence at all, direct or through their prerequisites.
     unseen = diag_pick["uncertain_ids"] if diag_pick else []
-    if done < MIN_PROBES or (unseen and done < MAX_PROBES):
+    unseen_note = f" No evidence yet on: {', '.join(unseen)}." if unseen else ""
+    if done < MIN_PROBES:
         return {
             "action": "DIAGNOSTIC_QUESTION",
             **common,
             "recommendation": (
                 f"Ask diagnostic question #{done + 1} (difficulty: {band}) without teaching. "
-                f"Aim at the main idea of the skill, not a detail.{pick_note}"
+                f"Aim at the main idea of the skill, not a detail.{pick_note}{unseen_note} "
+                "Stay on the last skill instead if a second look would tell you more."
                 f"{conflict_note} Stop immediately after the question.{ext_note}"
             ),
         }
@@ -221,7 +223,7 @@ def _next_diagnostic_action(session: Session) -> dict[str, Any]:
                 if done < MAX_PROBES
                 else "."
             )
-            + (f" Say these levels are guesses, since you never asked: {', '.join(unseen)}." if unseen else "")
+            + (f"{unseen_note} If you place now, say those levels are guesses." if unseen else "")
             + ext_note
         ),
     }

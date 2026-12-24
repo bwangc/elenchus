@@ -462,32 +462,19 @@ class TestSocraticRules(unittest.TestCase):
         s.get_subskill("s1").level = 3
         self.assertEqual(select_default_focus(s), "s2")
 
-    def test_opening_questions_reach_every_skill_before_placement(self) -> None:
-        def ask_until_placement(skills: int, outcome: str = "partial", chain: bool = False) -> tuple[Session, list[str]]:
-            s = make_session()
-            s.subskills = [
-                Subskill(id=f"s{i}", name=f"Skill {i}", prereqs=[f"s{i - 1}"] if chain and i else [])
-                for i in range(skills)
-            ]
-            asked: list[str] = []
-            while (plan := next_action(s))["action"] == "DIAGNOSTIC_QUESTION":
-                asked.append(plan["suggested_subskill_id"] or "s0")
-                record_diagnostic_question(s, asked[-1], outcome, "noted")
-            self.assertEqual(plan["action"], "DIAGNOSTIC_OR_PLACE")
-            return s, asked
-
-        for skills in (3, 4, 5, 6):
-            _, asked = ask_until_placement(skills)
-            self.assertEqual((len(asked), len(set(asked))), (skills, skills))
-        s, asked = ask_until_placement(8)
-        self.assertEqual((len(asked), len(set(asked))), (6, 6))
+    def test_opening_questions_show_untouched_skills_but_leave_the_choice_open(self) -> None:
+        s = make_session()
+        s.subskills = [Subskill(id=f"s{i}", name=f"Skill {i}") for i in range(7)]
+        for done in range(5):
+            plan = next_action(s)
+            self.assertEqual(plan["action"], "DIAGNOSTIC_QUESTION" if done < 3 else "DIAGNOSTIC_OR_PLACE")
+            if done >= 3:
+                self.assertIn("ask 1 more", plan["recommendation"])
+            # Asking about the same skill twice is allowed, and the rest stay listed.
+            record_diagnostic_question(s, "s0" if done < 2 else f"s{done}", "partial", "noted")
         plan = next_action(s)
         self.assertNotIn("ask 1 more", plan["recommendation"])
-        for sid in {sub.id for sub in s.subskills} - set(asked):
-            self.assertIn(sid, plan["recommendation"].split("never asked:")[1])
-        # A prerequisite chain gives evidence about skills it never asks, so it can stop sooner.
-        _, asked = ask_until_placement(7, outcome="fail", chain=True)
-        self.assertLess(len(asked), 6)
+        self.assertIn("No evidence yet on: s1, s5, s6. If you place now, say those levels are guesses.", plan["recommendation"])
 
     def test_every_action_says_how_to_reply_and_how_to_log(self) -> None:
         s = make_session()
