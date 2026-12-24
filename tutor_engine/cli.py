@@ -273,16 +273,21 @@ Several branches: add --branch "b1:Full Name|Short Label" and write skills as "b
 Optional: --external-prereq "...", --encompass "id:other-id:0.75" (how much practising id also practises other-id)."""
 
 
+def _words(text: str) -> set[str]:
+    return {word for raw in text.lower().split() if (word := raw.strip(".,:;!?()'\""))}
+
+
 def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
     """Everything a tutor needs before its first message, in one call."""
     print(RULES.read_text(encoding="utf-8"))
     print("=" * 80)
-    words = re.findall(r"\w+", " ".join(args.course).lower())
-    if words and store.exists("-".join(words)):
-        print(f"RESUMING {'-'.join(words)}\n")
-        return _cmd_resume(argparse.Namespace(slug="-".join(words)), store)
+    asked = " ".join(args.course).lower()
+    words = _words(asked)
+    if re.fullmatch(r"[a-z0-9_-]+", asked) and store.session_path(asked).stem == asked and store.exists(asked):
+        print(f"RESUMING {asked}\n")
+        return _cmd_resume(argparse.Namespace(slug=asked), store)
     sessions, damaged = store.scan_sessions()
-    found = [s for s in sessions if words and set(words) <= set(re.findall(r"\w+", f"{s.slug} {s.topic}".lower()))]
+    found = [s for s in sessions if words and words <= _words(s.topic) | {s.slug, *re.split("[-_]", s.slug)}]
     if len(found) == 1:
         print(f"RESUMING {found[0].slug}\n")
         return _cmd_resume(argparse.Namespace(slug=found[0].slug), store)

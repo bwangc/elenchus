@@ -1148,7 +1148,7 @@ class TestTutorCLI(unittest.TestCase):
         for command, log, remark in (("diagnostic-q", "diagnostic_log", "summary"), ("check", "checks", "note")):
             for spelling in ("--note", "--summary"):
                 code, out, err = self.run_cli(
-                    command, "course", "a", "--outcome", "pass", "--question", f"What is 2+2? {spelling}",
+                    command, "course", "a", "--outcome", "pass", "--question", f"{command}: What is 2+2? {spelling}",
                     "--answer", long_answer, spelling, "Knew it",
                 )
                 self.assertEqual(code, 0, err)
@@ -1156,7 +1156,7 @@ class TestTutorCLI(unittest.TestCase):
                 self.assertEqual(out.count("ACTION:"), 1)
                 entry = self.saved()[log][-1]
                 self.assertEqual((entry["question"], entry["answer"], entry[remark]),
-                                 (f"What is 2+2? {spelling}", long_answer, "Knew it"))
+                                 (f"{command}: What is 2+2? {spelling}", long_answer, "Knew it"))
             for partial in ((), ("--question", "Only the question")):
                 code, out, _ = self.run_cli(command, "course", "a", "--outcome", "pass", *partial)
                 self.assertEqual(code, 0)
@@ -1166,7 +1166,7 @@ class TestTutorCLI(unittest.TestCase):
 
         self.assertIn(f"A: {long_answer}\n", self.run_cli("history", "course")[1])
         verbose = self.run_cli("map", "course", "--verbose")[1]
-        self.assertIn("Q: What is 2+2?", verbose)
+        self.assertIn("What is 2+2?", verbose)
         self.assertNotIn(long_answer, verbose)
         self.assertLessEqual(max(len(x) for x in verbose.splitlines() if x.startswith("      A: ")), 9 + 160)
 
@@ -1190,6 +1190,10 @@ class TestTutorCLI(unittest.TestCase):
         code, _, err = self.run_cli("start", "art")
         self.assertEqual(code, 1)
         self.assertIn("./tutor recover art", err)
+        for slug, topic in (("one-two", "First"), ("one--two", "Second"), ("c", "C"), ("cpp", "C++"), ("mandarin", "汉语")):
+            self.run_cli("init", slug, "--topic", topic, "--mode", "exact", "--subskill", "q:Q")
+        for asked, slug in (("one--two", "one--two"), ("C++", "cpp"), ("C", "c"), ("汉语", "mandarin")):
+            self.assertIn(f"RESUMING {slug}\n", self.run_cli("start", asked)[1])
         out = self.run_cli("start", "chemistry")[1]
         self.assertIn("No saved course matches 'chemistry'", out)
         self.assertIn("greek-myths", out)

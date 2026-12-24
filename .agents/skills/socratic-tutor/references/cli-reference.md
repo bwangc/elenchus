@@ -130,4 +130,4 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 - **What does not count as unprompted**: an answer within two turns of an explanation, or a pass right after a miss. A pass on a different `--facet` from the ones just missed does count.
 - **Same answer twice**: saving it again is refused.
 - **Reviews** come the next day, then after about 3, 7, 14, and 30 days. A miss lowers the level by one. A half-right answer keeps it and gets one follow-up.
-- **Final**: a half-right answer gets one follow-up. A miss ends it and lowers that skill by one. A retake within 30 days only asks what has not been passed, plus the integrative problem.
+- **Final**: a half-right answer gets one follow-up. A miss ends it and lowers that skill by at least one, to below the target. A retake within 30 days only asks what has not been passed, plus the integrative problem.

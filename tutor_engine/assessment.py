@@ -472,8 +472,8 @@ def _eligibility_guidance(session: Session, target_sub: Subskill, via_review: bo
     return lines_out
 
 
-def _final_key(sub: Subskill, kind: str) -> str:
-    return INTEGRATIVE if kind == "integrative" else sub.id
+def _final_key(subskill_id: str, kind: str) -> str:
+    return INTEGRATIVE if kind == "integrative" else subskill_id
 
 
 def _record_final_assessment_check(
@@ -489,9 +489,17 @@ def _record_final_assessment_check(
 ) -> tuple[bool, list[str]]:
     fa = session.final_assessment
     guidance: list[str] = []
-    key = _final_key(sub, kind)
+    key = _final_key(sub.id, kind)
     follow_up = fa.follow_up == key
-    explained = follow_up and effective_recall == "post_explanation"  # they were told, so this shows nothing
+    active_ids = {s.id for s in session.active_subskills()}
+    half = next(
+        (c for c in reversed(session.checks) if c.subskill_id in active_ids and _final_key(c.subskill_id, c.kind) == key), None
+    ) if follow_up else None
+    # They were told the answer, whatever the tutor called it, so a pass now shows nothing.
+    explained = half is not None and any(
+        (s.just_explained_turn or 0) > half.turn
+        for s in ([sub] if kind != "integrative" else session.active_subskills())
+    )
     if outcome == "pass" and devil_advocate != "caved" and not explained:
         if effective_recall != "unprompted" and not follow_up:
             guidance.append(
@@ -507,8 +515,8 @@ def _record_final_assessment_check(
             fa.integrative_passed = True
             if answer and closing_question(session):
                 # A follow-up only adds the missing piece, so keep what they said before it.
-                half = next((c.answer for c in reversed(session.checks) if c.kind == kind), "") if follow_up else ""
-                session.destination.update(last=f"{half} … {answer}" if half else answer, last_at=now)
+                full = f"{half.answer} … {answer}" if half and half.answer else answer
+                session.destination.update(last=full, last_at=now)
         else:
             fa.passed_at[sub.id] = now
             if sub.id not in fa.passed_subskills:
@@ -550,6 +558,7 @@ def _record_final_assessment_check(
 
     if outcome != "fail" and not follow_up:
         fa.follow_up = key
+        sub.consecutive_failures += 1
         guidance.append("HALF RIGHT in the final. The level stays. They get one narrower question on what was missing.")
         return False, guidance
 
@@ -560,7 +569,7 @@ def _record_final_assessment_check(
     sub.evidence_since_level = []
     sub.review_stage = 0
     sub.lapses += 1
-    sub.consecutive_failures = 1
+    sub.consecutive_failures += 1
     session.last_promotion = None
     fa.active = False
     fa.follow_up = ""
@@ -728,9 +737,10 @@ def record_check(
         c.to_dict() for c in session.checks
         if c.subskill_id == sub.id or (kind == "integrative" and c.kind == "integrative")
     ]
+    repeats += [d for d in session.diagnostic_log if d.get("subskill_id") == sub.id]
     refuse_repeat(session, repeats, question, answer)
     owed = session.final_assessment.follow_up if session.phase == "final_assessment" else ""
-    if owed and owed != _final_key(sub, kind):
+    if owed and owed != _final_key(sub.id, kind):
         what = "The integrative problem" if owed == INTEGRATIVE else f"'{owed}'"
         raise ValueError(f"{what} still needs its follow-up question. Run './tutor next {session.slug}'.")
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Iterator
 from unittest.mock import patch
@@ -655,6 +656,9 @@ class TestSocraticRules(unittest.TestCase):
         record_diagnostic_question(d, "s1", "pass", "ok", **ask)
         with self.assertRaisesRegex(ValueError, "already saved"):
             record_diagnostic_question(d, "s1", "pass", "ok", **ask)
+        apply_diagnostic_placement(d, {"s1": 1})
+        with self.assertRaisesRegex(ValueError, "already saved"):  # an opening answer is not lesson evidence too
+            record_check(d, "s1", "pass", **ask)
         set_destination(d, "Why do ships float?")
         answer_destination(d, "magic")
         with self.assertRaisesRegex(ValueError, "already saved"):
@@ -681,12 +685,29 @@ class TestSocraticRules(unittest.TestCase):
         for outcome, extra in (("partial", {}), ("fail", {}), ("pass", {"devil_advocate": "caved"}), ("pass", {"recall": "explained"})):
             with self.subTest(second=outcome, **extra):
                 s = final()
-                if extra.get("recall"):
+                if extra.get("recall"):  # calling it prompted does not hide the explanation
                     record_explanation(s, "s1", "the missing piece")
-                    extra = {}
+                    extra = {"recall": "prompted"}
                 record_check(s, "s1", outcome, **extra)
                 self.assertEqual((s.phase, s.get_subskill("s1").level), ("teaching", 3))
                 self.assertEqual(s.final_assessment.follow_up, "")
+
+        s = placed(s1=4, s2=4, s3=4)
+        for fid in ("f1", "f2"):
+            add_facet(s, "s1", fid, fid)
+        start_final_assessment(s)
+        record_check(s, "s1", "partial", facet="f1")
+        record_check(s, "s1", "fail", facet="f2")
+        self.assertEqual(record_check(s, "s1", "pass", facet="f1").check.recall, "prompted")
+
+        s = placed(s1=4, s2=4, s3=4)
+        start_final_assessment(s)
+        for sid in ("s1", "s2", "s3"):
+            record_check(s, sid, "pass")
+        record_check(s, "s1", "partial", kind="integrative")
+        record_explanation(s, "s1", "the missing piece")
+        record_check(s, "s2", "pass", kind="integrative", recall="prompted")
+        self.assertEqual(s.phase, "teaching")
 
         s = placed(s1=4, s2=4, s3=4)
         set_destination(s, "Why do ships float?")
@@ -698,6 +719,13 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(next_action(s)["action"], "FINAL_FOLLOW_UP")
         with self.assertRaisesRegex(ValueError, "already saved"):
             record_check(s, "s2", "pass", kind="integrative", question="Ships?", answer="They push water aside")
+        elsewhere = Subskill(id="zz", name="Another branch", branch="b")  # an answer given there in between
+        s.subskills.append(elsewhere)
+        s.branches = {"a": "A", "b": "B"}
+        for sid in ("s1", "s2", "s3"):
+            s.get_subskill(sid).branch = "a"
+        s.active_branch, s.completed_branches = "a", ["b"]
+        s.checks.append(replace(s.checks[-1], subskill_id="zz", answer="Pollen"))
         record_check(s, "s2", "pass", kind="integrative", answer="and it pushes back")
         self.assertEqual(s.phase, "completed")
         self.assertEqual(s.destination["last"], "They push water aside … and it pushes back")

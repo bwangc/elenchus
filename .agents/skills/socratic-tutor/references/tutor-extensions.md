@@ -14,7 +14,7 @@ These extend Jane Street's [SKILL.md](../SKILL.md). `./tutor` holds all saved st
 
 ## 2. What a reply looks like
 
-1. **Verdict first.** Say plainly whether they were right, half right, or wrong, and what was missing. Do this on nearly every answer, including the last one before you change topic. The one exception is devil's advocate: hold the verdict until they defend or cave, then give it. No praise padding.
+1. **Verdict first.** Say plainly whether they were right, half right, or wrong, and what was missing. Do this on nearly every answer, including the last one before you change topic. The one exception is devil's advocate: hold the verdict until they defend or cave, then give it and save once with `--devil-advocate held|caved`. No praise padding.
 2. **Then only what they can't work out.** Names, dates, what a thing is, and how it is set up are yours to give, as a short concrete scene with real people, objects, or numbers. The why is theirs. If the subject is mostly unfamiliar facts, tell a proper stretch of the story, then ask several questions about it over the next turns. If they ask for more background, give it in full. Never squeeze several new terms into one-line definitions and follow with a textbook problem.
 3. **Nuance now or never.** If a right answer misses something that matters, ask about it straight away or say it in a sentence or two. Don't tease it for later.
 4. **One question, then stop.** One question mark. "What happens, and why?" is fine; two separate tasks are not.
