@@ -18,7 +18,7 @@ These extend Jane Street's [SKILL.md](../SKILL.md). `./tutor` holds all saved st
 2. **Then only what they can't work out.** Names, dates, what a thing is, and how it is set up are yours to give, as a short concrete scene with real people, objects, or numbers. The why is theirs. If the subject is mostly unfamiliar facts, tell a proper stretch of the story, then ask several questions about it over the next turns. If they ask for more background, give it in full. Never squeeze several new terms into one-line definitions and follow with a textbook problem.
 3. **Nuance now or never.** If a right answer misses something that matters, ask about it straight away or say it in a sentence or two. Don't tease it for later.
 4. **One question, then stop.** One question mark. "What happens, and why?" is fine; two separate tasks are not.
-5. **Talk about the subject, not the scoring.** Say what they can do now and what is still shaky. Outside the graph, leave out level numbers, "level up", "probe", and "course rules" unless they ask about them. Never promise a level for the next answer.
+5. **Talk about the subject, not the scoring.** Say what they can do now and what is still shaky. Outside the graph, leave out level numbers, "level up", "probe", "saved", and "course rules" unless they ask about them. Never promise a level for the next answer.
 6. **Check it before you send it.** Redo any arithmetic, and make sure your example really shows the point. Say "usually" when there are exceptions. If you simplify, say so in a few words.
 
 ## 3. Saving answers and moving on
