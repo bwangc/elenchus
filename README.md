@@ -15,7 +15,7 @@ Example when I tried to learn how electricity worked: the original skill would k
 
 LLMs are also sycophantic and prone to persona drift even though the skill says to be tough. After a while even the best model will forget the level-up rules and tell you you’re right even when your answer was garbage.
 
-Solution: model calls `./tutor` every turn. The engine tracks what was logged, picks the next step (especially important for spaced repetition), and reminds the model what its next reply should look like, starting with whether you got it right.
+Solution: model calls `./tutor` every turn. The engine saves what you said, keeps the schedule and the level-up rules, and reminds the model what its next reply should look like, starting with whether you got it right. What to ask, and why you're stuck, is left to the model, because that takes reading your answers.
 
 Overall, I think the original skill gives 80% of the results for 20% of the internal complexity. But since knowledge compounds, any improvement in efficiency may be worth a lot.
 
@@ -51,7 +51,7 @@ From Jane Street:
 
 Additions:
 - **Upfront curriculum research**: Looks up canonical syllabi online before starting a course so the prerequisite DAG and granular facets mirror how the subject is actually taught, rather than improvising subskills on the fly.
-- **Prerequisite graph, FIRe & knockout reviews**: Every course is mapped as a prerequisite DAG inspired by Math Academy's knowledge graph. Practicing advanced skills implicitly credits the fundamentals underneath them (FIRe), weak fundamentals get pulled forward for remediation, learning-speed scaling adapts review intervals per skill, and knockout reviews pick higher-level skills that refresh multiple prerequisites at once. Reaching `3/5` unlocks downstream skills so you layer and interleave instead of grinding one topic to death.
+- **Prerequisite graph, FIRe & knockout reviews**: Every course is mapped as a prerequisite DAG inspired by Math Academy's knowledge graph. Practicing advanced skills implicitly credits the fundamentals underneath them (FIRe), learning-speed scaling adapts review intervals per skill, and knockout reviews pick higher-level skills that refresh multiple prerequisites at once. Reaching `3/5` unlocks downstream skills so you layer and interleave instead of grinding one topic to death.
 - **No cramming**: You can't take a skill from `1/5` to `4/5` (can do independently) in one evening. Lessons move on at `3/5`, and `4/5` needs an unaided answer on a later day. If that's all that's left, the tutor tells you you're done for today. After a break you get one warm-up question instead of a pile of reviews.
 - **First answer vs. last answer**: Each course opens with the question it will end on. Your first answer is saved word for word, so you can see it next to your last one.
 - **Programmatic anti-drift & anti-parroting guards**: Enforces the mastery bar in code instead of relying on prompt willpower. Checks right after an explanation or after a hint auto-downgrade so parroting never counts, L0-L1 scaffolding steps don't inflate progress, and promotions require an explicit second step after the floor is met. The tutor saves its questions and your answers, so you can check whether a level-up was earned.
@@ -72,7 +72,7 @@ The agent runs `./tutor` behind the scenes during lessons, so you never have to 
 ```bash
 ./tutor list                                         # Your courses, reviews due, and what you still remembered later
 ./tutor map <slug>                                   # ASCII skill map
-./tutor summary <slug>                               # Weakest areas, misconceptions, and what has held
+./tutor summary <slug>                               # Where answers slipped, misconceptions, and what has held
 ./tutor profile                                      # Cross-session learner memory
 ./tutor history <slug>                               # Audit log of checks and level changes
 ./tutor graph <slug> --html state/<slug>-graph.html  # Standalone graph for any browser
