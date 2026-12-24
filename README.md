@@ -29,7 +29,7 @@ Open this folder in Antigravity, Codex, or Claude Code and start a course:
 - `"Let's build a music theory course augmented by some kind of audio tool"`
 - `"Teach me how the world really works through the lenses of both Vaclav Smil and Robert Caro"`
 
-As of Dec 2026 I find this tool to work best with Gemini Neon. Codex users: disable message predictions in Settings -> General -> Composer -> Show predictions.
+As of Dec 2026 I find this tool to work best with Claude Opus 5.6 on low or medium effort, or Sonnet 5.6 on high. They came out on top in a blind test of 24 model and effort combinations, using simulated learners. Codex users: disable message predictions in Settings -> General -> Composer -> Show predictions.
 
 To pick up where you left off in a fresh chat, say `"let's continue electricity"` (or whichever course you started). Regular one-off questions (`"what is X?"`) still get direct answers without starting a quiz.
 
