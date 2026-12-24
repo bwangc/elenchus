@@ -33,7 +33,11 @@ TEACHING_REPLY = [
 ]
 REVIEW_REPLY = [VERDICT, "Ask this as part of the conversation. Do not call it a review.", ONE_QUESTION]
 MIN_PROBES, MAX_PROBES = 3, 5
-DIAGNOSTIC_REPLY = ["Do not teach, hint or correct anything yet.", "Ask one question, then stop."]
+DIAGNOSTIC_REPLY = [
+    "Do not teach, hint or correct anything yet.",
+    "React to what they said in a few natural words that give nothing away. Never say it was saved or logged.",
+    "Ask one question, then stop.",
+]
 FINAL_REPLY = ["Give no hints.", VERDICT, ONE_QUESTION]
 OPEN_NOTE = (
     "Judge facts, causes and evidence, never whether they agree with the consensus. Get the basic story straight before "
