@@ -1125,7 +1125,7 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("ACTION:", out)
         out = self.run_cli("destination", "course", "--answer", "No idea")[1]
         self.assertIn("ACTION:", out)
-        self.assertIn("(first answer saved)", self.run_cli("resume", "course")[1])
+        self.assertIn("(first answer: No idea)", self.run_cli("resume", "course")[1])
         self.assertNotIn("First day", self.run_cli("summary", "course")[1])
         for words in ("Getting there", "Because of X"):
             self.run_cli("destination", "course", "--answer", words)
@@ -1184,6 +1184,12 @@ class TestTutorCLI(unittest.TestCase):
             self.assertIn(f"RESUMING {'course' if words == ['course'] else 'greek-myths'}", out)
             self.assertEqual(out.count("\nACTION:"), 1)
             self.assertNotIn("NEW COURSE", out)
+        self.run_cli("init", "earth", "--topic", "Earth", "--mode", "exact", "--subskill", "q:Quakes")
+        self.assertIn("No saved course matches 'art'", self.run_cli("start", "art")[1])
+        (self.state_dir / "art.json").write_text("{broken")
+        code, _, err = self.run_cli("start", "art")
+        self.assertEqual(code, 1)
+        self.assertIn("./tutor recover art", err)
         out = self.run_cli("start", "chemistry")[1]
         self.assertIn("No saved course matches 'chemistry'", out)
         self.assertIn("greek-myths", out)

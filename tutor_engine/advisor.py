@@ -62,7 +62,7 @@ def trouble_spots(session: Session) -> tuple[list[str], list[str]]:
         if early:
             facts.append(f"{len(early)} of {len(opening)} opening answers missed or half right")
         if sub.lapses:
-            facts.append(f"slipped on review {sub.lapses}x")
+            facts.append(f"slipped {sub.lapses}x on a review or the final")
         line = f"{sub.name} ({sub.id}): {', '.join(facts)}"
         if gap := (missed[-1].note or missed[-1].question) if missed else (early[-1].get("summary", "") if early else ""):
             line += f". Last gap: {clip(gap)}"

@@ -627,6 +627,12 @@ class TestSocraticRules(unittest.TestCase):
         record_check(s, "s1", "fail", facet="f1")
         record_check(s, "s1", "partial", facet="f2")
         self.assertEqual(record_check(s, "s1", "pass", facet="f1").check.recall, "prompted")
+        # A miss from weeks ago has nothing to do with today's nudge.
+        s = placed(focus="s1", at=datetime.now(timezone.utc) - timedelta(days=22), s1=2, s2=4, s3=4)
+        with clock(datetime.now(timezone.utc) - timedelta(days=21)):
+            record_check(s, "s1", "fail", facet="f1")
+        record_check(s, "s1", "fail", facet="f2")
+        self.assertEqual(record_check(s, "s1", "pass", facet="f1").check.recall, "unprompted")
 
     def test_the_same_answer_is_not_saved_twice(self) -> None:
         s = placed(focus="s1", s1=3, s2=3, s3=3)
@@ -638,6 +644,8 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(s.to_dict(), before)
         record_check(s, "s1", "pass", question="Why else?", answer="Because")
         record_check(s, "s2", "pass", question="Why else?", answer="Because")
+        with self.assertRaisesRegex(ValueError, "already saved"):  # not only when it was the last thing saved
+            record_check(s, "s1", "pass", question="Why else?", answer="Because")
         with clock(datetime.now(timezone.utc) + timedelta(days=2)):  # a real repeat on another day is fine
             record_check(s, "s2", "pass", question="Why else?", answer="Because")
         for _ in range(2):  # nothing to compare without the words
@@ -647,6 +655,10 @@ class TestSocraticRules(unittest.TestCase):
         record_diagnostic_question(d, "s1", "pass", "ok", **ask)
         with self.assertRaisesRegex(ValueError, "already saved"):
             record_diagnostic_question(d, "s1", "pass", "ok", **ask)
+        set_destination(d, "Why do ships float?")
+        answer_destination(d, "magic")
+        with self.assertRaisesRegex(ValueError, "already saved"):
+            answer_destination(d, "magic")
 
     def test_half_right_on_the_final_gets_one_follow_up(self) -> None:
         def final() -> Session:
@@ -666,9 +678,12 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(s.final_assessment.passed_subskills, ["s1"])
         self.assertEqual(next_action(s)["action"], "FINAL_ASSESSMENT_QUESTION")
 
-        for outcome, extra in (("partial", {}), ("fail", {}), ("pass", {"devil_advocate": "caved"})):
-            with self.subTest(second=outcome):
+        for outcome, extra in (("partial", {}), ("fail", {}), ("pass", {"devil_advocate": "caved"}), ("pass", {"recall": "explained"})):
+            with self.subTest(second=outcome, **extra):
                 s = final()
+                if extra.get("recall"):
+                    record_explanation(s, "s1", "the missing piece")
+                    extra = {}
                 record_check(s, "s1", outcome, **extra)
                 self.assertEqual((s.phase, s.get_subskill("s1").level), ("teaching", 3))
                 self.assertEqual(s.final_assessment.follow_up, "")
@@ -679,8 +694,10 @@ class TestSocraticRules(unittest.TestCase):
         start_final_assessment(s)
         for sid in ("s1", "s2", "s3"):
             record_check(s, sid, "pass")
-        record_check(s, "s1", "partial", kind="integrative", answer="They push water aside")
+        record_check(s, "s1", "partial", kind="integrative", question="Ships?", answer="They push water aside")
         self.assertEqual(next_action(s)["action"], "FINAL_FOLLOW_UP")
+        with self.assertRaisesRegex(ValueError, "already saved"):
+            record_check(s, "s2", "pass", kind="integrative", question="Ships?", answer="They push water aside")
         record_check(s, "s2", "pass", kind="integrative", answer="and it pushes back")
         self.assertEqual(s.phase, "completed")
         self.assertEqual(s.destination["last"], "They push water aside … and it pushes back")

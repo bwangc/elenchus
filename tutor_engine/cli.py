@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -239,10 +240,14 @@ def _warn_damaged(damaged: list[tuple[str, str]]) -> None:
 
 
 def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
-    sessions, damaged = store.scan_sessions()
+    _print_courses(*store.scan_sessions())
+    return 0
+
+
+def _print_courses(sessions: list[Session], damaged: list[tuple[str, str]]) -> None:
     if not sessions and not damaged:
         print("No sessions yet. Run './tutor init <slug> ...' to start.")
-        return 0
+        return
     for s in sessions:
         emb = " [embodied]" if s.embodied else ""
         off = "" if s.review_active else " [review inactive]"
@@ -256,7 +261,6 @@ def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
     if held := review.retention_line(sessions):
         print(held)
     _warn_damaged(damaged)
-    return 0
 
 
 RULES = Path(__file__).resolve().parents[1] / ".agents/skills/socratic-tutor/references/tutor-extensions.md"
@@ -273,17 +277,19 @@ def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
     """Everything a tutor needs before its first message, in one call."""
     print(RULES.read_text(encoding="utf-8"))
     print("=" * 80)
-    words = " ".join(args.course).lower().split()
-    sessions, _ = store.scan_sessions()
-    exact = [s for s in sessions if s.slug == "-".join(words)]
-    found = exact or [s for s in sessions if words and all(w in f"{s.slug} {s.topic}".lower() for w in words)]
+    words = re.findall(r"\w+", " ".join(args.course).lower())
+    if words and store.exists("-".join(words)):
+        print(f"RESUMING {'-'.join(words)}\n")
+        return _cmd_resume(argparse.Namespace(slug="-".join(words)), store)
+    sessions, damaged = store.scan_sessions()
+    found = [s for s in sessions if words and set(words) <= set(re.findall(r"\w+", f"{s.slug} {s.topic}".lower()))]
     if len(found) == 1:
         print(f"RESUMING {found[0].slug}\n")
         return _cmd_resume(argparse.Namespace(slug=found[0].slug), store)
     if words:
         print(f"{'Several courses match' if found else 'No saved course matches'} '{' '.join(args.course)}'.")
     print("SAVED COURSES (continue one with './tutor resume <slug>'):")
-    _cmd_list(args, store)
+    _print_courses(sessions, damaged)
     if sessions:
         print("\nWHAT THEY ALREADY KNOW (build on it, do not re-teach it):")
         print(render_learner_profile(sessions, brief=True))
@@ -393,7 +399,8 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
         if session.last_promotion is not None:
             session.last_promotion = None
             store.save(session)
-        sync_graph_artifact(session, path=target)
+        if sync_graph_artifact(session, path=target) is None:
+            raise FileNotFoundError(f"Graph artifact not found at '{raw_path}'. Create it first via write_file.")
         print(f"Synced interactive knowledge graph -> {target}")
         return 0
     if args.html or snapshot_host:

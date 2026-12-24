@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import NamedTuple, Optional
 
 from .advisor import OPEN_NOTE, VERDICT
-from .assessment import apply_review_lapse, evidence_entry, missing_promotion_requirements
+from .assessment import apply_review_lapse, evidence_entry, missing_promotion_requirements, refuse_repeat
 from .curriculum import facet_coverage_summary
 from .graph import SkillGraph
 from .models import (
@@ -337,6 +337,7 @@ def log_repair(
     cold = next((e.check for e in waiting if e.key == (session.slug, sub.id)), None)
     if cold is None:
         raise ValueError(f"No follow-up is waiting on '{session.slug}/{sub.id}'; run './tutor review'.")
+    refuse_repeat(session, [cold.to_dict()], question, answer, now)
     before = sub.level
     if cold.outcome == "partial" and outcome == "fail":
         _lapse(session, sub, cold.facet)
