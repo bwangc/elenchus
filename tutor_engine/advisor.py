@@ -364,7 +364,8 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
             f"{misses} misses in a row on '{sub.id}'. Reread their wrong answers and work out what is "
             "really blocking them: this idea, a slip"
             + (f", or something earlier ({earlier})" if earlier else ", or something more basic")
-            + ". Ask one smaller question that would tell you, or explain the single missing piece (log via 'explain') "
+            + ". Ask one smaller question that would tell you, or explain the single missing piece "
+            f"(save it with ./tutor explain {session.slug} {sub.id} --note \"<what you explained>\") "
             "and test it from a different angle."
         )
     elif sub.level == 4 and session.target_level == 5:
