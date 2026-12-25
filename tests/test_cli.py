@@ -550,6 +550,20 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(self.run_cli("graph", "claude", "--claude", str(self.state_dir / "x.htm"))[0], 1)
         self.assertEqual(session.read_bytes(), original)
 
+    def test_graph_focus_is_static_but_level_ups_still_animate(self) -> None:
+        self.init_course()
+        for host in ("--html", "--codex", "--claude"):
+            with self.subTest(host=host):
+                code, page, err = self.run_cli("graph", "course", host, "-")
+                self.assertEqual(code, 0, err)
+                for token in ("infinite", "pulseBorder", "pulseGlow"):
+                    self.assertNotIn(token, page)
+                self.assertIn(".focus-ring{stroke-opacity:1;}", page)
+                self.assertIn(".focus-glow{stroke-opacity:0.35;}", page)
+                self.assertNotRegex(page, r"\.focus-(?:ring|glow)\{[^}]*\banimation:")
+                self.assertIn("@keyframes lvlRipple{", page)
+                self.assertIn("animation:lvlRipple ", page)
+
     def test_snapshots_carry_promotion_time_so_the_widget_expires_the_pulse(self) -> None:
         def run(*args: str) -> str:
             code, out, err = self.run_cli(*args)
