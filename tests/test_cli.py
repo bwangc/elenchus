@@ -567,12 +567,12 @@ class TestTutorCLI(unittest.TestCase):
     def test_two_misses_print_an_explain_command_that_works(self) -> None:
         import shlex
 
-        self.run_cli("init", "t", "--topic", "T", "--mode", "exact", "--subskill", "x:X")
-        self.run_cli("place", "t", "x=1")
+        self.run_cli("init", "t", "--topic", "T", "--mode", "exact", "--subskill", "x:X", "--subskill", "y:Y")
+        self.run_cli("place", "t", "x=1", "y=1", "--focus", "y")  # also for a skill that is not the current one
         for number in (1, 2):
             _, out, _ = self.run_cli("check", "t", "x", "--outcome", "fail", "--kind", "apply", "--question", f"q{number}")
         self.assertIn("save it with ./tutor ", out)
-        command = out.split("save it with ./tutor ")[1].split(") and")[0]
+        command = out.split("save it with ./tutor ")[1].split("), then")[0]
         code, out, err = self.run_cli(*shlex.split(command))
         self.assertEqual(code, 0, err)
         self.assertNotIn("misses in a row", out)
