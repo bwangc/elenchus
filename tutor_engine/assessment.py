@@ -25,6 +25,7 @@ from .models import (
     clip,
     next_day,
     parse_utc_iso,
+    to_local,
     utc_now_iso,
 )
 from .spaced_review import SITTING_GAP, apply_fire_credit, apply_fire_penalty, has_cold_pass, is_cold, rested_days, waits_until
@@ -72,7 +73,7 @@ def _has_multiday_span(entries: list[dict[str, Any]], min_days: int = 2, min_hou
     dts = [dt for e in entries if (dt := parse_utc_iso(e.get("timestamp"))) is not None]
     if len(dts) < 2:
         return False
-    distinct_local_days = {dt.astimezone().date() for dt in dts}
+    distinct_local_days = {to_local(dt).date() for dt in dts}
     span_hours = (max(dts) - min(dts)).total_seconds() / 3600.0
     return len(distinct_local_days) >= min_days and span_hours >= min_hours
 
@@ -502,7 +503,7 @@ def _eligibility_guidance(session: Session, target_sub: Subskill, via_review: bo
         f"(not just the last answer), does the learner's overall demonstrated competence genuinely match "
         f"'{next_label}'—without you filling in missing terms, glossing over 'I forget / not sure', or "
         f"rushing to advance the story? A request to level up is not evidence. If yes, run: "
-        f"./tutor promote {session.slug} {target_sub.id} --reason \"...\""
+        f"./tutor promote {session.slug} {target_sub.id} --reason '...'"
     )
     return lines_out
 

@@ -24,6 +24,7 @@ from .models import (
     Subskill,
     next_day,
     parse_utc_iso,
+    to_local,
 )
 from .spaced_review import SITTING_GAP, apply_fire_credit, is_cold, knockouts, rested_days, review_day_threshold
 
@@ -396,11 +397,7 @@ def set_skip(session: Session, key: str, undo: bool = False, now: Optional[datet
 # Mentor views
 
 def _local(at: datetime) -> str:
-    try:
-        at = at.astimezone()
-    except (OverflowError, ValueError):  # local time falls outside years 1-9999
-        pass
-    return at.strftime("%Y-%m-%d %H:%M")
+    return to_local(at).strftime("%Y-%m-%d %H:%M")
 
 
 def _recap_lines(entries: list[Entry]) -> list[str]:
@@ -421,7 +418,7 @@ def _recap_lines(entries: list[Entry]) -> list[str]:
             sub and cold.outcome == "pass" and sub.level < 5
             and not missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
         ):
-            floors.append(f'  - {session.slug} / {sub.id}: ./tutor promote {session.slug} {sub.id} --reason "..."')
+            floors.append(f"  - {session.slug} / {sub.id}: ./tutor promote {session.slug} {sub.id} --reason '...'")
     if floors:
         lines += ["PROMOTION FLOOR MET (promote only if earned across all checks):", *dict.fromkeys(floors)]
     return lines

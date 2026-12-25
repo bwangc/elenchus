@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from .models import CheckRecord, Session, Subskill, clip, parse_utc_iso
+from .models import CheckRecord, Session, Subskill, clip, parse_utc_iso, to_local
 from .rules import (
     due_reviews,
     facet_coverage_summary,
@@ -90,7 +90,7 @@ def destination_lines(session: Session) -> list[str]:
     for slot, label in (("first", "First answer"), ("last", "Now")):
         if dest.get(slot):
             at = parse_utc_iso(dest.get(f"{slot}_at"))
-            day = f" ({at.astimezone().date()})" if at else ""
+            day = f" ({to_local(at).date()})" if at else ""
             lines.append(f"{label}{day}: {dest[slot]}")
     return lines
 

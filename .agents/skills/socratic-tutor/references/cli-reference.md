@@ -28,7 +28,7 @@ In a branched course every command takes a skill as `s1` or `b1/s1`.
 ## Diagnostic Phase
 
 ```bash
-./tutor diagnostic-q <slug> <subskill> --outcome pass|partial|fail --band easy|medium|hard|edge-case --question '...' --answer 'their words' --note '...' [--add-mc "..."]
+./tutor diagnostic-q <slug> <subskill> --outcome pass|partial|fail --band easy|medium|hard|edge-case --question '...' --answer 'their words' --note '...' [--add-mc '...']
 ./tutor place <slug> s1=2 s2=0 s3=3 [--focus s2] [--link <artifact_path>]   # 3 is the highest placement
 ```
 
@@ -46,7 +46,7 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
   [--devil-advocate not_tested|held|caved] \
   [--flaw factual_error|handwavy_mechanism|missed_counterevidence|miscalibrated|no_crux] \
   [--facet <facet_id>] \
-  [--add-mc "misconception description"] \
+  [--add-mc 'misconception description'] \
   [--resolve-mc mc-001] \
   --question 'what you asked' --answer 'their words' --note 'what it shows'   # --summary works as --note
 ./tutor promote <slug> <subskill> --reason '...'      # Deliberate promotion once floor met AND breadth genuinely earned
@@ -69,7 +69,7 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 ```bash
 ./tutor review                                        # Current question, repair, or checkpoint (read-only, safe to rerun)
 ./tutor review log <slug> <subskill> --outcome pass|partial|fail --question '...' --answer 'their words' [--gap '...'] \
-  [--kind apply] [--facet <id>] [--flaw ...] [--add-mc "..."] [--resolve-mc mc-001]   # First unaided answer (--gap required unless pass)
+  [--kind apply] [--facet <id>] [--flaw ...] [--add-mc '...'] [--resolve-mc mc-001]   # First unaided answer (--gap required unless pass)
 ./tutor review fix <slug> <subskill> --outcome pass|fail --question '...' [--answer '...'] [--gap '...']  # Close the one repair or follow-up
 ./tutor review recap                                  # What held, what got fixed, what is still shaky
 ./tutor review skip <slug|slug/subskill>... [--undo]  # Leave out for 12 hours
