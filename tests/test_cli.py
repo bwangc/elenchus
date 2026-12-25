@@ -1024,6 +1024,24 @@ class TestTutorCLI(unittest.TestCase):
             shutil.rmtree(project / "__pycache__")
             self.assertTrue(compiled_after_run(blocked))
 
+            # Unsearchable, opaque (EACCES/EPERM), regular-file, and dangling-symlink paths must also fall back.
+            no_exec = Path(tmp) / "no_exec"
+            opaque = Path(tmp) / "opaque"
+            reg_file = Path(tmp) / "reg_file"
+            dangling = Path(tmp) / "dangling"
+            no_exec.mkdir(mode=0o600)
+            opaque.mkdir(mode=0o000)
+            reg_file.write_text("", encoding="utf-8")
+            reg_file.chmod(0o755)
+            dangling.symlink_to(Path(tmp) / "does-not-exist")
+            try:
+                for bad in (no_exec, opaque / "child", reg_file, dangling, dangling / "child"):
+                    shutil.rmtree(project / "__pycache__", ignore_errors=True)
+                    self.assertTrue(compiled_after_run(bad), f"expected fallback for {bad.name}")
+            finally:
+                no_exec.chmod(0o700)
+                opaque.chmod(0o700)
+
     def test_media_wikimedia_search_formatting(self) -> None:
         fake_api = {
             "query": {

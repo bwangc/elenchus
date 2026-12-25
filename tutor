@@ -1,15 +1,32 @@
 #!/usr/bin/env python3
 """Executable entry point for the Elenchus Socratic Tutor CLI."""
 
+import errno
 import os
+import stat
 import sys
 
 
 def _can_cache_in(folder):
     folder = os.path.abspath(folder)
-    while not os.path.exists(folder) and folder != os.path.dirname(folder):
-        folder = os.path.dirname(folder)  # Python creates missing folders, so ask the closest one that exists
-    return os.access(folder, os.W_OK | os.X_OK)
+    while True:
+        try:
+            st = os.stat(folder)
+        except OSError as exc:
+            if exc.errno == errno.ENOENT:
+                try:
+                    os.lstat(folder)
+                    return False  # dangling symlink
+                except OSError as lexc:
+                    if lexc.errno != errno.ENOENT:
+                        return False
+                parent = os.path.dirname(folder)
+                if parent == folder:
+                    return False
+                folder = parent  # Python creates missing folders, so ask the closest one that exists
+                continue
+            return False
+        return stat.S_ISDIR(st.st_mode) and os.access(folder, os.W_OK | os.X_OK)
 
 
 # Apple's python3 keeps compiled modules in ~/Library/Caches. In a sandbox that blocks that folder, every command would
