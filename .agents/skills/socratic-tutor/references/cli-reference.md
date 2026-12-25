@@ -15,7 +15,7 @@ saved to `state/<slug>.json`.
   --subskill "s1:Full Subskill Name|Punchy Name" --subskill "s2:Short Name" \
   --goal "s1:Observable task" --destination "Question the course ends on" \
   [--prereq "s2:s1"] [--encompass "s2:s1:0.75"] [--facet "s1:fid:Description"] [--link <artifact_path>]
-./tutor destination <slug> [--set "question"] [--answer "their words"]   # Show, set, or answer it (first answer is kept, later ones update "now")
+./tutor destination <slug> [--set 'question'] [--answer 'their words']   # Show, set, or answer it (first answer is kept, later ones update "now")
 ./tutor mode <slug> exact|open                        # Switch evaluation mode anytime
 ./tutor embodied <slug> on|off                        # Toggle real-world field-rep gating (L3+ exercise, L4+ multi-day)
 ./tutor init <slug> --topic "Broad Topic" --mode exact|open \
@@ -28,7 +28,7 @@ In a branched course every command takes a skill as `s1` or `b1/s1`.
 ## Diagnostic Phase
 
 ```bash
-./tutor diagnostic-q <slug> <subskill> --outcome pass|partial|fail --band easy|medium|hard|edge-case --question "..." --answer "their words" --note "..." [--add-mc "..."]
+./tutor diagnostic-q <slug> <subskill> --outcome pass|partial|fail --band easy|medium|hard|edge-case --question '...' --answer 'their words' --note '...' [--add-mc "..."]
 ./tutor place <slug> s1=2 s2=0 s3=3 [--focus s2] [--link <artifact_path>]   # 3 is the highest placement
 ```
 
@@ -48,11 +48,11 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
   [--facet <facet_id>] \
   [--add-mc "misconception description"] \
   [--resolve-mc mc-001] \
-  --question "what you asked" --answer "their words" --note "what it shows"   # --summary works as --note
-./tutor promote <slug> <subskill> --reason "..."      # Deliberate promotion once floor met AND breadth genuinely earned
+  --question 'what you asked' --answer 'their words' --note 'what it shows'   # --summary works as --note
+./tutor promote <slug> <subskill> --reason '...'      # Deliberate promotion once floor met AND breadth genuinely earned
 ./tutor facet add <slug> <subskill> <id> "Description" # Add a competency facet (internal breadth checklist)
 ./tutor facet list <slug> <subskill>                  # Inspect covered vs uncovered facets
-./tutor explain <slug> <subskill> --reason after_failures|user_override|new_material --note "..."
+./tutor explain <slug> <subskill> --reason after_failures|user_override|new_material --note '...'
 ./tutor focus <slug> <subskill>                       # Override current focus (reopens a completed course if the skill is below target)
 ./tutor branch <slug> <branch_id>                     # Switch branch in a 2-level topic tree
 ./tutor branch <slug> --flatten                       # Merge every branch into one course, keeping levels and history
@@ -68,9 +68,9 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 
 ```bash
 ./tutor review                                        # Current question, repair, or checkpoint (read-only, safe to rerun)
-./tutor review log <slug> <subskill> --outcome pass|partial|fail --question "..." --answer "their words" [--gap "..."] \
+./tutor review log <slug> <subskill> --outcome pass|partial|fail --question '...' --answer 'their words' [--gap '...'] \
   [--kind apply] [--facet <id>] [--flaw ...] [--add-mc "..."] [--resolve-mc mc-001]   # First unaided answer (--gap required unless pass)
-./tutor review fix <slug> <subskill> --outcome pass|fail --question "..." [--answer "..."] [--gap "..."]  # Close the one repair or follow-up
+./tutor review fix <slug> <subskill> --outcome pass|fail --question '...' [--answer '...'] [--gap '...']  # Close the one repair or follow-up
 ./tutor review recap                                  # What held, what got fixed, what is still shaky
 ./tutor review skip <slug|slug/subskill>... [--undo]  # Leave out for 12 hours
 ./tutor review off|on <slug>...                       # Lasting switch per course (lessons still work)
@@ -85,11 +85,11 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 
 ```bash
 ./tutor misconception add <slug> <subskill> "Assumed x86-TSO prevents store-load reordering"
-./tutor misconception resolve <slug> mc-001 --note "Correctly analyzed store-buffering litmus test"
+./tutor misconception resolve <slug> mc-001 --note 'Correctly analyzed store-buffering litmus test'
 ./tutor misconception list <slug> [--only-open]
 
 ./tutor thesis add <slug> <subskill> "Claim..." [--confidence 0.7] [--crux "Evidence that would shift me"]
-./tutor thesis update <slug> th-001 [--claim "..."] [--confidence 0.5] [--status active|revised|abandoned] [--note "..."]
+./tutor thesis update <slug> th-001 [--claim '...'] [--confidence 0.5] [--status active|revised|abandoned] [--note '...']
 ./tutor thesis list <slug> [--only-active]
 ```
 
@@ -114,10 +114,10 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 ## Judgment-Call Overrides (Requires explicit user request OR tutor proposal + user approval)
 
 ```bash
-./tutor override level <slug> <subskill> <0-5> --approved-by-user [--proposed-by-tutor] --reason "..."
-./tutor override skip-review <slug> <subskill> --approved-by-user [--proposed-by-tutor] --reason "..."
-./tutor override pass-final <slug> --approved-by-user [--proposed-by-tutor] --reason "..."
-./tutor override rule <slug> [--subskill <id>] --approved-by-user [--proposed-by-tutor] --reason "..."
+./tutor override level <slug> <subskill> <0-5> --approved-by-user [--proposed-by-tutor] --reason '...'
+./tutor override skip-review <slug> <subskill> --approved-by-user [--proposed-by-tutor] --reason '...'
+./tutor override pass-final <slug> --approved-by-user [--proposed-by-tutor] --reason '...'
+./tutor override rule <slug> [--subskill <id>] --approved-by-user [--proposed-by-tutor] --reason '...'
 ./tutor override list <slug>
 ```
 

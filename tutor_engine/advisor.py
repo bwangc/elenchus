@@ -111,7 +111,7 @@ def _check_command(session: Session, sid: str, kind: str = "explain", recall: st
     flaw = ' [--flaw ' + "|".join(VALID_OPEN_FLAWS) + "]" if session.mode == "open" else ""
     return (
         f"./tutor check {session.slug} {sid} --outcome pass|partial|fail --kind {kind} --recall {recall} "
-        f'--question "<what you asked>" --answer "<their words>" --note "<what it shows>"{extra}{flaw}'
+        f"--question '<what you asked>' --answer '<their words>' --note '<what it shows>'{extra}{flaw}"
     )
 
 
@@ -125,7 +125,7 @@ def _destination_action(session: Session) -> Optional[dict[str, Any]]:
         "action": "DESTINATION_QUESTION",
         "phase": session.phase,
         "reply": DIAGNOSTIC_REPLY,
-        "log_with": f'./tutor destination {session.slug} --answer "<their words>"',
+        "log_with": f"./tutor destination {session.slug} --answer '<their words>'",
         "recommendation": (
             f"Ask this first, exactly as written: \"{destination['question']}\" "
             "Tell the learner this is where the course ends and they are not expected to get it yet. "
@@ -183,7 +183,7 @@ def _next_diagnostic_action(session: Session) -> dict[str, Any]:
         "reply": DIAGNOSTIC_REPLY,
         "log_with": (
             f"./tutor diagnostic-q {session.slug} <skill> --outcome pass|partial|fail --band easy|medium|hard "
-            '--question "<what you asked>" --answer "<their words>" --summary "<what it shows>"'
+            "--question '<what you asked>' --answer '<their words>' --summary '<what it shows>'"
         ),
         "recommendation": move + ext_note,
     }
@@ -365,7 +365,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
             "really blocking them: this idea, a slip"
             + (f", or something earlier ({earlier})" if earlier else ", or something more basic")
             + ". Ask one smaller question that would tell you, or explain the single missing piece "
-            f"(save it with ./tutor explain {session.slug} {sub.id} --note \"<what you explained>\") "
+            f"(save it with ./tutor explain {session.slug} {sub.id} --note '<what you explained>') "
             "and test it from a different angle."
         )
     elif sub.level == 4 and session.target_level == 5:
