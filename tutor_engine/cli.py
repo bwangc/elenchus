@@ -195,8 +195,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     )
 
     def skill(raw: str) -> str:
-        sid = sanitize_slug(raw)
-        return sid if sid in seen_ids else sanitize_slug(_skill_id(session, raw))
+        return sanitize_slug(_skill_id(session, raw))
 
     for goal_raw in args.goal or []:
         sid, goal = _parse_kv(goal_raw)
@@ -814,14 +813,16 @@ def _cmd_branch(args: argparse.Namespace, store: SessionStore) -> int:
 def _cmd_subskill(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     if args.sub_action == "add":
-        sid = sanitize_slug(args.id)
+        branch, slash, sid = args.id.partition("/")
+        if not slash or branch not in session.branches or args.branch not in (None, branch):
+            branch, sid = args.branch, args.id
         sub = add_subskill(
             session=session,
-            subskill_id=sid,
+            subskill_id=sanitize_slug(sid),
             name=args.name,
             short_name=args.short_name or "",
             level=args.level,
-            branch=args.branch,
+            branch=branch,
             description=args.description or "",
             level5_criteria=args.level5_criteria or "",
             prereqs=list(args.prereq or []),
@@ -1090,12 +1091,21 @@ class _StrictArgumentParser(argparse.ArgumentParser):
         kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, **kwargs)
 
-    def _parse_optional(self, arg_string: str) -> Any:
-        # argparse takes "-1/2" or "-2x" for a flag. Ours all have two dashes, bar -h, so one dash is text
-        # unless it spells a real flag, as in "-note".
-        if re.match(r"-(?!-|h+$)", arg_string) and "-" + arg_string.split("=")[0] not in self._option_string_actions:
-            return None
-        return super()._parse_optional(arg_string)
+    def _parse_known_args(self, arg_strings: list[str], *rest: Any) -> Any:
+        # argparse takes "-1/2" or "-2x" for a flag. Right after a flag that needs a value it is that value,
+        # unless it spells a real flag, as in "-note" or "-h".
+        joined: list[str] = []
+        for i, word in enumerate(arg_strings):
+            flag = self._option_string_actions.get(joined[-1]) if joined else None
+            is_value = flag and flag.nargs is None and re.match(r"-(?!-|h+$)", word)
+            if is_value and "-" + word.split("=")[0] not in self._option_string_actions:
+                joined[-1] += "=" + word
+            elif word == "--":
+                joined += arg_strings[i:]
+                break
+            else:
+                joined.append(word)
+        return super()._parse_known_args(joined, *rest)
 
 
 def _add_exchange_flags(p: argparse.ArgumentParser) -> None:

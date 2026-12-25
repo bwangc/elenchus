@@ -87,6 +87,10 @@ class TestTutorCLI(unittest.TestCase):
         ):
             with self.subTest(wrong), self.assertRaises(SystemExit):
                 self.run_cli(*check, *wrong)
+        # Only the value of a flag may start with a dash. As a course, "-algebra" would become "algebra".
+        for wrong in (("subskill", "remove", "-algebra", "groups"), ("misconception", "add", "algebra", "groups", "-ntoe")):
+            with self.subTest(wrong), self.assertRaises(SystemExit):
+                self.run_cli(*wrong)
         self.assertEqual(path.read_bytes(), before)
 
     def test_full_cli_lifecycle(self) -> None:
@@ -535,10 +539,12 @@ class TestTutorCLI(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertRegex(err, r"Unknown subskill 'b2.x'. Available: \['x', 'y'")
 
-        # A skill whose own id is b1-x keeps the goal, as before.
+        # 'b1/x' is x in b1, also when another skill is called b1-x.
         self.assertEqual(self.run_cli("init", "v", *course, "--subskill", "b1/b1-x:Own", "--goal", "b1/x:g")[0], 0)
+        self.assertEqual(self.run_cli("subskill", "add", "v", "b2/new", "New")[0], 0)
         skills = json.loads((self.state_dir / "v.json").read_text(encoding="utf-8"))["subskills"]
-        self.assertEqual([s["id"] for s in skills if s["description"]], ["b1-x"])
+        self.assertEqual([s["id"] for s in skills if s["description"]], ["x"])
+        self.assertEqual([s["id"] for s in skills if s["branch"] == "b2"], ["w", "new"])
 
     def test_codex_snapshot_shares_widget_without_relinking(self) -> None:
         topic = "Music </script> & __STATE_JSON__"
