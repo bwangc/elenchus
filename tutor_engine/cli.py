@@ -75,6 +75,33 @@ def _parse_kv(raw: str, sep: str = ":") -> tuple[str, str]:
     return left.strip(), right.strip()
 
 
+def _skill_id(session: Session, raw: str) -> str:
+    """Turn 'branch/id', the way init's --subskill writes a skill, into its id. Anything else comes back unchanged."""
+    branch, slash, sid = raw.partition("/")
+    if not (slash and branch.strip() and sid.strip()):
+        return raw
+    named = (sanitize_slug(branch), sanitize_slug(sid))
+    return next((s.id for s in session.subskills if (s.branch, s.id) == named), raw)
+
+
+def _drop_branch_prefixes(args: argparse.Namespace, store: SessionStore) -> None:
+    """Let every command on a saved course name a skill as 'branch/id'."""
+    if args.command == "init":
+        return
+    values = {name: getattr(args, name, None) for name in ("subskill", "prereq", "target", "focus", "levels")}
+    typed = {name: value for name, value in values.items() if value and "/" in str(value)}
+    if not typed:
+        return
+    session = store.load(args.slug)
+
+    def plain(raw: str) -> str:
+        sid, equals, level = raw.partition("=")  # place takes 'id=level'
+        return _skill_id(session, sid) + equals + level
+
+    for name, value in typed.items():
+        setattr(args, name, [plain(raw) for raw in value] if isinstance(value, list) else plain(value))
+
+
 def _snake(value: str) -> str:
     """Accept 'flaw-find' for 'flaw_find'."""
     return value.replace("-", "_")
@@ -170,9 +197,12 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         subskills=subskills,
     )
 
+    def skill(raw: str) -> str:
+        return sanitize_slug(_skill_id(session, raw))
+
     for goal_raw in args.goal or []:
         sid, goal = _parse_kv(goal_raw)
-        _set_goal(session, sanitize_slug(sid), goal)
+        _set_goal(session, skill(sid), goal)
     if args.destination is not None:
         set_destination(session, args.destination)
 
@@ -180,7 +210,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     for pr_raw in args.prereq or []:
         target_sid, prereqs_csv = _parse_kv(pr_raw, ":")
         for pid in (p.strip() for p in prereqs_csv.split(",") if p.strip()):
-            add_prereq(session, sanitize_slug(target_sid), sanitize_slug(pid))
+            add_prereq(session, skill(target_sid), skill(pid))
             prereq_count += 1
 
     encompass_count = 0
@@ -188,7 +218,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         parts = [p.strip() for p in enc_raw.split(":", 2)]
         if len(parts) != 3 or not all(parts):
             raise ValueError(f"Expected 'subskill:target:weight', got {enc_raw!r}")
-        set_encompass(session, sanitize_slug(parts[0]), sanitize_slug(parts[1]), float(parts[2]))
+        set_encompass(session, skill(parts[0]), skill(parts[1]), float(parts[2]))
         encompass_count += 1
 
     facet_count = 0
@@ -196,7 +226,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
         parts = [p.strip() for p in fa_raw.split(":", 2)]
         if len(parts) != 3 or not all(parts):
             raise ValueError(f"Expected 'subskill:facet_id:description', got {fa_raw!r}")
-        add_facet(session, sanitize_slug(parts[0]), sanitize_slug(parts[1]), parts[2])
+        add_facet(session, skill(parts[0]), sanitize_slug(parts[1]), parts[2])
         facet_count += 1
 
     if args.link:
@@ -698,6 +728,7 @@ def _cmd_review_skip(args: argparse.Namespace, store: SessionStore) -> int:
         slug, slash, sid = raw.partition("/")
         session = store.load(slug)
         if slash:
+            sid = _skill_id(session, sid)
             session.get_subskill(sid)
         targets.append((session.slug, sid if slash else "*"))
     for slug, key in dict.fromkeys(targets):
@@ -785,14 +816,17 @@ def _cmd_branch(args: argparse.Namespace, store: SessionStore) -> int:
 def _cmd_subskill(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     if args.sub_action == "add":
-        sid = sanitize_slug(args.id)
+        branch, slash, sid = args.id.partition("/")
+        branch = sanitize_slug(branch) if slash and branch.strip() else ""
+        if branch not in session.branches or args.branch not in (None, branch):
+            branch, sid = args.branch, args.id
         sub = add_subskill(
             session=session,
-            subskill_id=sid,
+            subskill_id=sanitize_slug(sid),
             name=args.name,
             short_name=args.short_name or "",
             level=args.level,
-            branch=args.branch,
+            branch=branch,
             description=args.description or "",
             level5_criteria=args.level5_criteria or "",
             prereqs=list(args.prereq or []),
@@ -802,12 +836,12 @@ def _cmd_subskill(args: argparse.Namespace, store: SessionStore) -> int:
         print(f"Added subskill '{sub.id}' ({sub.name}) at level {sub.level}/5.")
         print(render_skill_map(session))
     elif args.sub_action == "remove":
-        removed = remove_subskill(session, args.id)
+        removed = remove_subskill(session, args.subskill)
         store.save(session)
         print(f"Removed subskill '{removed.id}' ({removed.name}).")
         print(render_skill_map(session))
     elif args.sub_action == "goal":
-        sub = _set_goal(session, args.id, args.goal)
+        sub = _set_goal(session, args.subskill, args.goal)
         store.save(session)
         print(f"Goal for '{sub.id}': {sub.description}")
     return 0
@@ -1055,11 +1089,27 @@ def _cmd_history(args: argparse.Namespace, store: SessionStore) -> int:
 
 
 class _StrictArgumentParser(argparse.ArgumentParser):
-    """Disable prefix abbreviations so approval flags like --approved-by-user cannot match --ap."""
+    """Refuse shortened flags, so --ap cannot approve an override, and accept text that starts with a dash."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, **kwargs)
+
+    def _parse_known_args(self, arg_strings: list[str], *rest: Any) -> Any:
+        # argparse takes "-1/2" or "-2x" for a flag. Right after a flag that needs a value it is that value,
+        # unless it spells a real flag, as in "-note" or "-h".
+        joined: list[str] = []
+        for i, word in enumerate(arg_strings):
+            flag = self._option_string_actions.get(joined[-1]) if joined else None
+            is_value = flag and flag.nargs is None and re.match(r"-(?!-|h+\Z)", word)
+            if is_value and "-" + word.split("=")[0] not in self._option_string_actions:
+                joined[-1] += "=" + word
+            elif word == "--":
+                joined += arg_strings[i:]
+                break
+            else:
+                joined.append(word)
+        return super()._parse_known_args(joined, *rest)
 
 
 def _add_exchange_flags(p: argparse.ArgumentParser) -> None:
@@ -1334,10 +1384,10 @@ def build_parser() -> argparse.ArgumentParser:
     ss_add.add_argument("--prereq", action="append", help="Prerequisite subskill id (repeatable)")
     ss_rm = ss_sub.add_parser("remove", help="Remove a subskill from the session")
     ss_rm.add_argument("slug")
-    ss_rm.add_argument("id")
+    ss_rm.add_argument("subskill", metavar="id")
     ss_goal = ss_sub.add_parser("goal", help="Set or replace what the learner should be able to do")
     ss_goal.add_argument("slug")
-    ss_goal.add_argument("id")
+    ss_goal.add_argument("subskill", metavar="id")
     ss_goal.add_argument("goal", help="An observable task")
     sp.set_defaults(func=_cmd_subskill)
 
@@ -1519,7 +1569,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         # Atomic replacement makes ordinary reads safe without a writer lock.
         if _writes_session(args):
             with store.transaction(args.slug):
+                _drop_branch_prefixes(args, store)
                 return args.func(args, store)
+        _drop_branch_prefixes(args, store)
         return args.func(args, store)
     except (OSError, KeyError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
