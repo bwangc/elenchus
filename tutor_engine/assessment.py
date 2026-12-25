@@ -729,7 +729,7 @@ def _record_teaching_check(
     else:
         guidance.append(
             f"{misses} misses in a row. A short explanation is allowed now "
-            f"(save it with ./tutor explain {session.slug} {sub.id} --note \"<what you explained>\"), "
+            f"(save it with ./tutor explain {session.slug} {sub.id} --note '<what you explained>'), "
             "then test the same idea from a different angle."
         )
     return phase_changed, guidance

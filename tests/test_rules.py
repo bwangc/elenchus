@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import shlex
+import subprocess
+import tempfile
 import unittest
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Iterator
 from unittest.mock import patch
 
@@ -1417,7 +1422,7 @@ class TestFinals(unittest.TestCase):
         plan = next_action(s)
         self.assertEqual(plan["action"], "DESTINATION_QUESTION")
         self.assertIn('"Why do ships float?"', plan["recommendation"])
-        self.assertEqual(plan["log_with"], './tutor destination test-topic --answer "<their words>"')
+        self.assertEqual(plan["log_with"], "./tutor destination test-topic --answer '<their words>'")
         answer_destination(s, "Magic, maybe")
         plan = next_action(s)
         self.assertEqual((plan["action"], plan["diagnostic_count"]), ("DIAGNOSTIC_QUESTION", 0))
@@ -1447,6 +1452,60 @@ class TestFinals(unittest.TestCase):
         self.assertEqual(closing_question(s), "")
         s.completed_branches = ["b"]
         self.assertEqual(closing_question(s), "Why do ships float?")
+
+
+class TestPrintedCommandQuoting(unittest.TestCase):
+    def test_printed_commands_single_quote_text(self) -> None:
+        s = make_session()
+        diagnostic = next_action(s)["log_with"]
+        set_destination(s, "Why?")
+        destination = next_action(s)["log_with"]
+        s = placed(focus="s1", s1=1, s2=4, s3=4)
+        check = next_action(s)["log_with"]
+        record_check(s, "s1", "fail")
+        saved = " ".join(record_check(s, "s1", "fail").guidance)
+        advice = next_action(s)["recommendation"]
+        for text, flags in (
+            (diagnostic, ("question", "answer", "summary")),
+            (destination, ("answer",)),
+            (check, ("question", "answer", "note")),
+            (saved, ("note",)),
+            (advice, ("note",)),
+        ):
+            for flag in flags:
+                self.assertIn(f"--{flag} '<", text)
+                self.assertNotIn(f'--{flag} "', text)
+
+    def test_shell_saves_dollars_and_backticks_verbatim(self) -> None:
+        answer = "a $10 bill and `echo hi`"
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as state:
+            tutor = f"./tutor --state-dir {shlex.quote(state)} "
+
+            def sh(command: str) -> str:
+                done = subprocess.run(
+                    ["/bin/sh", "-c", command.replace("./tutor ", tutor, 1)],
+                    cwd=root, capture_output=True, text=True,
+                )
+                self.assertEqual(done.returncode, 0, done.stderr)
+                return done.stdout
+
+            sh("./tutor init t --topic T --mode exact --subskill x:X")
+            out = sh("./tutor place t x=2")
+            command = out.split("LOG WITH: ", 1)[1].splitlines()[0].split(" [")[0]  # drop optional flags
+            for old, new in (
+                ("pass|partial|fail", "pass"),
+                ("unprompted|prompted", "unprompted"),
+                ("<what you asked>", answer),
+                ("<their words>", answer),
+                ("<what it shows>", answer),
+            ):
+                self.assertIn(old, command)
+                command = command.replace(old, new)
+            sh(command)
+            saved = json.loads((Path(state) / "t.json").read_text())
+        check = saved["checks"][-1]
+        self.assertEqual([check["question"], check["answer"], check["note"]], [answer] * 3)
 
 
 if __name__ == "__main__":
