@@ -127,7 +127,12 @@ def search_wikimedia(
             error = error.get("info") or error.get("code")
         raise OSError(f"Wikimedia: {_clean_html(str(error))}")
 
-    pages = list((data.get("query") or {}).get("pages", {}).values())
+    query_obj = data.get("query", {})
+    if not isinstance(query_obj, dict) or not isinstance(query_obj.get("pages", {}), dict):
+        raise OSError(
+            "Wikimedia's answer could not be read. A Wi-Fi sign-in page or a proxy may be in the way."
+        )
+    pages = list(query_obj.get("pages", {}).values())
     pages.sort(key=lambda p: p.get("index", 999))
 
     results: list[dict[str, Any]] = []
