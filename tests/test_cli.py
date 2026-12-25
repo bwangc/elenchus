@@ -978,6 +978,52 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("or rushing to advance the story", out)
         self.assertNotIn("LEVEL UP", out)
 
+    def test_other_commands_do_not_load_the_network_modules(self) -> None:
+        import subprocess
+        import sys
+
+        tutor = Path(__file__).resolve().parent.parent / "tutor"
+        with tempfile.TemporaryDirectory() as state:
+            run = subprocess.run(
+                [sys.executable, "-X", "importtime", str(tutor), "--state-dir", state, "list"],
+                capture_output=True, text=True, check=True,
+            )
+        loaded = {line.rsplit("|", 1)[-1].strip() for line in run.stderr.splitlines()}
+        self.assertIn("tutor_engine.cli", loaded)
+        self.assertFalse(loaded & {"tutor_engine.media", "urllib.request", "http.client", "ssl", "email"})
+
+    def test_compiled_modules_go_to_the_project_when_their_folder_is_blocked(self) -> None:
+        import os
+        import shutil
+        import subprocess
+        import sys
+
+        source = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "my project"
+            shutil.copytree(source / "tutor_engine", project / "tutor_engine", ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copy(source / "tutor", project)
+            open_folder, blocked = Path(tmp) / "open", Path(tmp) / "blocked"
+            open_folder.mkdir()
+            blocked.mkdir()
+            blocked.chmod(0o555)
+            if os.access(blocked, os.W_OK):
+                self.skipTest("this account can write to a read-only folder")
+
+            def compiled_after_run(prefix: Path) -> bool:
+                env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+                env["PYTHONPYCACHEPREFIX"] = str(prefix)
+                command = [sys.executable, str(project / "tutor"), "--state-dir", str(Path(tmp) / "state"), "list"]
+                subprocess.run(command, env=env, capture_output=True, check=True)
+                return any((project / "__pycache__").rglob("cli.*.pyc"))
+
+            # A folder that is only missing is fine: Python creates it.
+            self.assertFalse(compiled_after_run(open_folder / "missing"))
+            self.assertTrue(any(open_folder.rglob("cli.*.pyc")))
+            self.assertTrue(compiled_after_run(blocked / "missing"))
+            shutil.rmtree(project / "__pycache__")
+            self.assertTrue(compiled_after_run(blocked))
+
     def test_media_wikimedia_search_formatting(self) -> None:
         fake_api = {
             "query": {
