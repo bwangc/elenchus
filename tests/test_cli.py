@@ -1005,6 +1005,7 @@ class TestTutorCLI(unittest.TestCase):
     def media_answers(self, *answers):
         """Let each request get the next answer: bytes, an exception, or a function that returns the bytes."""
         queue = list(answers)
+        self.media_requests = []
 
         class _Resp:
             def __enter__(self):
@@ -1019,7 +1020,7 @@ class TestTutorCLI(unittest.TestCase):
                     raise answer
                 return answer() if callable(answer) else answer
 
-        return patch("tutor_engine.media.urllib.request.urlopen", side_effect=lambda *a, **kw: _Resp())
+        return patch("tutor_engine.media.urllib.request.urlopen", side_effect=lambda req, **kw: self.media_requests.append(req) or _Resp())
 
     MEDIA_FOUND = json.dumps(
         {"query": {"pages": {"1": {"title": "File:A.png", "imageinfo": [{"mime": "image/png", "url": "https://upload.wikimedia.org/a.png"}]}}}}
@@ -1031,6 +1032,9 @@ class TestTutorCLI(unittest.TestCase):
         cases = [
             (json.dumps(busy).encode("utf-8"), "Search is currently too busy"),
             (b'{"error": "busy"}', "Wikimedia: busy"),
+            (b'{"error": {"info": 503}}', "Wikimedia: 503"),
+            (b"null", "could not be read"),
+            (b'["error"]', "could not be read"),
             (http.client.IncompleteRead(b"half", 4), "dropped"),
             (ConnectionResetError(54, "reset"), "dropped"),
             (socket.timeout("timed out"), "No complete answer"),
@@ -1066,6 +1070,7 @@ class TestTutorCLI(unittest.TestCase):
         target = folder / "a.png"
         with self.media_answers(packed, half, packed, b"picture", packed, half):
             self.assertEqual(self.run_cli("media", "map", "--download", str(target))[0], 1)
+            self.assertEqual(self.media_requests[0].get_header("Accept-encoding"), "gzip")
             self.assertFalse(folder.exists())
             self.assertEqual(self.run_cli("media", "map", "--download", str(target))[0], 0)
             self.assertEqual(self.run_cli("media", "map", "--download", str(target))[0], 1)
