@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import html
+import http.client
 import json
 import re
+import socket
+import threading
+import time
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 from typing import Any
+
+from .files import atomic_write
 
 USER_AGENT = "Elenchus/1.0 (local educational CLI)"
 WIKIMEDIA_API = "https://commons.wikimedia.org/w/api.php"
@@ -45,13 +52,51 @@ def _strip_utm(url: str) -> str:
     )
 
 
+def _fetch(url: str, seconds: float, **headers: str) -> bytes:
+    """Return one complete answer, or raise OSError within `seconds`.
+
+    A socket timeout limits each step on its own and name lookup not at all, so the request
+    runs in a side thread that is left behind when the time is up.
+    """
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **headers})
+    done: list[Any] = []
+
+    def work() -> None:
+        try:
+            with urllib.request.urlopen(req, timeout=min(10, seconds)) as resp:
+                done.append(resp.read())
+        except Exception as exc:
+            done.append(exc)
+
+    start = time.monotonic()
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    got = done[0] if done else TimeoutError()
+    if isinstance(got, bytes):
+        return got
+    cause = getattr(got, "reason", got)  # URLError wraps what went wrong while connecting.
+    if isinstance(cause, (socket.timeout, TimeoutError)):  # Two separate types before Python 3.10.
+        waited = time.monotonic() - start
+        raise OSError(
+            f"No complete answer from Wikimedia after {waited:.0f} s. "
+            "Carry on without a picture, or try again later."
+        ) from got
+    if isinstance(cause, (http.client.HTTPException, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+        raise OSError("The connection to Wikimedia dropped before the answer was complete. Try once more.") from got
+    raise got
+
+
 def search_wikimedia(
     query: str,
     limit: int = 5,
     width: int = 1200,
     timeout: int = 15,
 ) -> list[dict[str, Any]]:
-    """Query Wikimedia Commons for clean embeddable image URLs and descriptions."""
+    """Query Wikimedia Commons for clean embeddable image URLs and descriptions.
+
+    `timeout` limits the whole request.
+    """
     params = urllib.parse.urlencode(
         {
             "action": "query",
@@ -65,9 +110,19 @@ def search_wikimedia(
             "iiurlwidth": max(320, min(2400, width)),
         }
     )
-    req = urllib.request.Request(f"{WIKIMEDIA_API}?{params}", headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    body = _fetch(f"{WIKIMEDIA_API}?{params}", timeout, **{"Accept-Encoding": "gzip"})
+    try:
+        if body.startswith(b"\x1f\x8b"):
+            body = zlib.decompress(body, wbits=31)  # 31 = gzip
+        data = json.loads(body.decode("utf-8"))
+    except (zlib.error, ValueError) as exc:
+        raise OSError(
+            "Wikimedia's answer could not be read. A Wi-Fi sign-in page or a proxy may be in the way."
+        ) from exc
+    if "error" in data:
+        # Comes as HTTP 200. Unchecked, "search is too busy" would read as "no such picture".
+        error = data["error"]
+        raise OSError(f"Wikimedia: {_clean_html(error.get('info') or error.get('code') or 'unknown error')}")
 
     pages = list((data.get("query") or {}).get("pages", {}).values())
     pages.sort(key=lambda p: p.get("index", 999))
@@ -105,11 +160,11 @@ def search_wikimedia(
     return results
 
 
-def download_image(url: str, dest: str | Path, timeout: int = 20) -> Path:
-    """Download a verified Wikimedia image locally (only needed for visual inspection via read_file)."""
+def download_image(url: str, dest: str | Path, timeout: int = 60) -> Path:
+    """Download a verified Wikimedia image locally (only needed for visual inspection via read_file).
+
+    `timeout` limits the whole request.
+    """
     out = Path(dest).expanduser().resolve()
-    out.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        out.write_bytes(resp.read())
+    atomic_write(out, _fetch(url, timeout))
     return out
