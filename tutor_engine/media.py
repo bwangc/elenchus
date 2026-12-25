@@ -114,11 +114,13 @@ def search_wikimedia(
         if body.startswith(b"\x1f\x8b"):
             body = gzip.decompress(body)
         data = json.loads(body.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("not an API answer")
     except (OSError, EOFError, zlib.error, ValueError) as exc:
         raise OSError(
             "Wikimedia's answer could not be read. A Wi-Fi sign-in page or a proxy may be in the way."
         ) from exc
-    if "error" in data:
+    if data.get("error"):
         # Comes as HTTP 200. Unchecked, "search is too busy" would read as "no such picture".
         error = data["error"]
         if isinstance(error, dict):
