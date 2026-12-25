@@ -618,7 +618,12 @@ class TestReviewCLI(unittest.TestCase):
         for zone in ("UTC", "Pacific/Kiritimati", "America/Los_Angeles"):
             with patch.dict(os.environ, {"TZ": zone}):
                 time.tzset()
-                for stamp in ("9999-12-31T00:00:00+00:00", "9999-12-31T23:59:59+00:00", "0001-01-01T00:00:00+00:00"):
+                for stamp in (
+                    "9999-12-31T00:00:00+00:00",
+                    "9999-12-31T23:59:59+00:00",
+                    "9999-12-31T23:00:00-05:00",
+                    "0001-01-01T00:00:00+00:00",
+                ):
                     with self.subTest(zone=zone, stamp=stamp):
                         at = datetime.fromisoformat(stamp)
                         self.assertGreaterEqual(next_day(at), at)

@@ -177,6 +177,16 @@ class TestSocraticRules(unittest.TestCase):
                 res = record_check(s, "s1", "pass", facet=f"f{number}", question=letter * 400, answer=f"{number}" + letter * 400)
             self.assertLess(len("\n".join(res.guidance).encode()), 20_000)
 
+        # Even 600 distinct older labels stay bounded well below the 30 KB CLI output cap.
+        s = placed(focus="s1", s1=2, s2=4, s3=4)
+        for number in range(600):
+            add_facet(s, "s1", f"f{number}", "One of many")
+            res = record_check(s, "s1", "pass", facet=f"f{number}", question="q" * 160, answer=f"{number} " + "a" * 160)
+        audit = "\n".join(res.guidance)
+        self.assertLess(len(audit.encode()), 20_000)
+        self.assertIn("other kinds", audit)
+        self.assertIn("PRE-PROMOTE AUDIT", res.guidance[-1])
+
     def test_a_helped_answer_cannot_be_the_one_that_raises_the_level(self) -> None:
         s = placed(focus="s1", s1=1)
         record_check(s, "s1", "pass", recall="unprompted")

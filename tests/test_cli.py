@@ -537,7 +537,18 @@ class TestTutorCLI(unittest.TestCase):
         for args in (("check", "t", "b2/x", "--outcome", "pass"), ("init", "u", *course, "--goal", "b2/x:g")):
             code, _, err = self.run_cli(*args)
             self.assertEqual(code, 1)
-            self.assertRegex(err, r"Unknown subskill 'b2.x'. Available: \['x', 'y'")
+            self.assertIn("Unknown subskill 'b2/x'. Available: ['x', 'y'", err)
+
+        # Invalid branch/id in init never silently resolves onto an existing branch-id skill.
+        code, _, err = self.run_cli(
+            "init", "collision", "--topic", "T", "--mode", "exact",
+            "--branch", "b1:One", "--branch", "b2:Two",
+            "--subskill", "b1/b1-x:Own", "--subskill", "b2/x:X",
+            "--goal", "b1/x:wrong branch goal",
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("Unknown subskill 'b1/x'", err)
+        self.assertFalse((self.state_dir / "collision.json").exists())
 
         # Names with spaces work in every flag, as they do without branches.
         code, _, err = self.run_cli(
@@ -549,6 +560,13 @@ class TestTutorCLI(unittest.TestCase):
         # 'b1/x' is x in b1, also when another skill is called b1-x.
         self.assertEqual(self.run_cli("init", "v", *course, "--subskill", "b1/b1-x:Own", "--goal", "b1/x:g")[0], 0)
         self.assertEqual(self.run_cli("subskill", "add", "v", "b2/new", "New")[0], 0)
+        # Unknown branch prefixes and conflicting --branch flags are rejected instead of flattened.
+        code, _, err = self.run_cli("subskill", "add", "v", "b9/bad", "Bad")
+        self.assertEqual(code, 1)
+        self.assertIn("Unknown branch 'b9'", err)
+        code, _, err = self.run_cli("subskill", "add", "v", "b1/foo", "Foo", "--branch", "b2")
+        self.assertEqual(code, 1)
+        self.assertIn("Conflicting branches", err)
         skills = json.loads((self.state_dir / "v.json").read_text(encoding="utf-8"))["subskills"]
         self.assertEqual([s["id"] for s in skills if s["description"]], ["x"])
         self.assertEqual([s["id"] for s in skills if s["branch"] == "b2"], ["w", "new"])
@@ -1421,7 +1439,9 @@ class TestTutorCLI(unittest.TestCase):
 
     def test_destination_keeps_the_first_answer_and_the_latest(self) -> None:
         self.init_course()
-        self.assertIn("No destination question yet", self.run_cli("destination", "course")[1])
+        empty_dest = self.run_cli("destination", "course")[1]
+        self.assertIn("No destination question yet", empty_dest)
+        self.assertIn("--set 'question'", empty_dest)
         self.assertEqual(self.run_cli("destination", "course", "--answer", "hm")[0], 1)
         out = self.run_cli("destination", "course", "--set", "Why does it work?")[1]
         self.assertIn("ACTION:", out)
