@@ -6,6 +6,7 @@ import gzip
 import http.client
 import io
 import json
+import re
 import socket
 import threading
 import time
@@ -64,6 +65,33 @@ class TestTutorCLI(unittest.TestCase):
         self.run_cli("init", "algebra", "--topic", "Algebra", "--mode", "exact", "--subskill", "groups:Groups")
         with self.assertRaises(SystemExit):
             self.run_cli("override", "level", "algebra", "groups", "4", "--a", "--reason", "skip")
+
+    def test_text_may_start_with_a_dash(self) -> None:
+        self.run_cli("init", "algebra", "--topic", "Algebra", "--mode", "exact", "--subskill", "groups:Groups")
+        self.run_cli("place", "algebra", "groups=1")
+        path = self.state_dir / "algebra.json"
+        check = ("check", "algebra", "groups", "--outcome", "pass")
+        for text in ("-1/2", "-2x", "-5%", "-sin(x)", "-∞", "-x", "-h/2", "-3", "-2x + 3"):
+            code, _, err = self.run_cli(*check, "--question", text, "--answer", text, "--note", text)
+            self.assertEqual(code, 0, err)
+            saved = json.loads(path.read_text(encoding="utf-8"))["checks"][-1]
+            self.assertEqual([saved["question"], saved["answer"], saved["note"]], [text] * 3)
+        before = path.read_bytes()
+        for wrong in (
+            ("--answer", "--note", "x"),  # a forgotten value
+            ("--answer", "-note", "x"),
+            ("--answer", "-note"),
+            ("--answer", "x", "--ntoe", "y"),  # a mistyped flag
+            ("--answer", "x", "-ntoe", "y"),
+            ("--answer", "x", "-x"),
+        ):
+            with self.subTest(wrong), self.assertRaises(SystemExit):
+                self.run_cli(*check, *wrong)
+        # Only the value of a flag may start with a dash. As a course, "-algebra" would become "algebra".
+        for wrong in (("subskill", "remove", "-algebra", "groups"), ("misconception", "add", "algebra", "groups", "-ntoe")):
+            with self.subTest(wrong), self.assertRaises(SystemExit):
+                self.run_cli(*wrong)
+        self.assertEqual(path.read_bytes(), before)
 
     def test_full_cli_lifecycle(self) -> None:
         code, out, _ = self.run_cli(
@@ -469,6 +497,61 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(_card_lines("Coup-Proofing"), ["Coup-", "Proofing"])
         self.assertEqual(_card_lines("High-Freq Trading"), ["High-Freq", "Trading"])
         self.assertEqual(_card_lines("Meta-Rule"), ["Meta-Rule"])
+
+    def test_branch_ids_work_wherever_a_skill_is_named(self) -> None:
+        course = (
+            "--topic", "T", "--mode", "exact", "--branch", "b1:One", "--branch", "b2:Two",
+            "--subskill", "b1/x:X", "--subskill", "b1/y:Y", "--subskill", "b1/z:Z", "--subskill", "b2/w:W",
+        )
+        saved = []
+        for x, y, z in (("x", "y", "z"), ("b1/x", "b1/y", "b1/z")):
+            code, _, err = self.run_cli(
+                "init", "t", *course, "--overwrite", "--goal", f"{x}:do x", "--prereq", f"{y}:{x},{z}",
+                "--encompass", f"{y}:{x}:0.5", "--facet", f"{x}:f/1:part",
+            )
+            self.assertEqual(code, 0, err)
+            for command in (
+                ("diagnostic-q", "t", x, "--outcome", "fail", "--add-mc", "m"),
+                ("subskill", "goal", "t", z, "do z"),
+                ("subskill", "add", "t", "b1/new", "New", "--prereq", x),
+                ("prereq", "remove", "t", y, z),
+                ("encompass", "remove", "t", y, x),
+                ("facet", "add", "t", y, "b1/x", "part"),
+                ("place", "t", f"{x}=1", f"{y}=2", "--focus", x),
+                ("check", "t", x, "--outcome", "pass", "--kind", "explain"),
+                ("check", "t", x, "--outcome", "pass", "--kind", "predict"),
+                ("promote", "t", x, "--reason", "r"),
+                ("explain", "t", x),
+                ("thesis", "add", "t", x, "claim"),
+                ("override", "level", "t", y, "3", "--approved-by-user", "--reason", "r"),
+                ("review", "skip", f"t/{y}"),
+                ("subskill", "remove", "t", z),
+                ("focus", "t", x),
+            ):
+                code, _, err = self.run_cli(*command)
+                self.assertEqual(code, 0, (command, err))
+            text = (self.state_dir / "t.json").read_text(encoding="utf-8")
+            saved.append(re.sub(r"\d{4}-\d\d-\d\dT[^\"]+", "TIME", text))
+        self.assertEqual(saved[0], saved[1])
+
+        for args in (("check", "t", "b2/x", "--outcome", "pass"), ("init", "u", *course, "--goal", "b2/x:g")):
+            code, _, err = self.run_cli(*args)
+            self.assertEqual(code, 1)
+            self.assertRegex(err, r"Unknown subskill 'b2.x'. Available: \['x', 'y'")
+
+        # Names with spaces work in every flag, as they do without branches.
+        code, _, err = self.run_cli(
+            "init", "w", "--topic", "T", "--mode", "exact", "--branch", "Core Types:Core",
+            "--subskill", "Core Types/HM Inference:HM", "--goal", "Core Types/HM Inference:derive types",
+        )
+        self.assertEqual(code, 0, err)
+
+        # 'b1/x' is x in b1, also when another skill is called b1-x.
+        self.assertEqual(self.run_cli("init", "v", *course, "--subskill", "b1/b1-x:Own", "--goal", "b1/x:g")[0], 0)
+        self.assertEqual(self.run_cli("subskill", "add", "v", "b2/new", "New")[0], 0)
+        skills = json.loads((self.state_dir / "v.json").read_text(encoding="utf-8"))["subskills"]
+        self.assertEqual([s["id"] for s in skills if s["description"]], ["x"])
+        self.assertEqual([s["id"] for s in skills if s["branch"] == "b2"], ["w", "new"])
 
     def test_codex_snapshot_shares_widget_without_relinking(self) -> None:
         topic = "Music </script> & __STATE_JSON__"
