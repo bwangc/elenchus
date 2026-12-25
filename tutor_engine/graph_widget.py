@@ -440,7 +440,10 @@ def sync_graph_artifact(
     session: Session,
     path: str | Path | None = None,
 ) -> Path | None:
-    """Update a linked interactive HTML artifact on disk with live STATE (or full HTML if topology changed)."""
+    """Render a linked HTML artifact again, so fixes to the page itself reach files made earlier.
+
+    Anything edited into the file by hand is gone after the next save.
+    """
     raw_target = path if path is not None else session.graph_artifact
     if not raw_target:
         return None
@@ -448,20 +451,10 @@ def sync_graph_artifact(
     if not target.exists():
         return None
 
-    existing = target.read_text(encoding="utf-8")
-    graph_json = render_graph_structure_json(session)
-    state_json = render_graph_state_json(session)
-    graph_re = re.compile(r"^(\s*const GRAPH = )(.+?)(;\s*)$", re.M)
-    state_re = re.compile(r"^(\s*const STATE = )(.+?)(;\s*)$", re.M)
-    gm = graph_re.search(existing)
-    sm = state_re.search(existing)
-    if gm and sm and gm.group(2) == graph_json:
-        updated = state_re.sub(lambda m: f"{m.group(1)}{state_json}{m.group(3)}", existing, count=1)
-    else:
-        updated = render_interactive_graph_html(session)
-
-    if updated != existing:
-        atomic_write(target, updated.encode("utf-8"))
+    page = render_interactive_graph_html(session).encode("utf-8")
+    # An app that watches the file reloads it on every write, even one that changes nothing.
+    if target.read_bytes() != page:
+        atomic_write(target, page)
     return target
 
 
