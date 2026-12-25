@@ -6,9 +6,9 @@ saved to `state/<slug>.json`.
 ## Discovery & Setup
 
 ```bash
-./tutor start [course]                                # Rules, then the saved course, or courses + profile + the init command
+./tutor start [course]                                # Rules, then the saved course, or courses + profile (newest that fit) + the init command
 ./tutor list                                          # List existing sessions
-./tutor profile [--json | --brief] [--exclude <slug>] [--all]   # Cross-session learner memory digest (3+/5 skills, theses, misconceptions)
+./tutor profile [--json | --brief] [--only <slug>] [--exclude <slug>] [--all]   # Cross-session learner memory digest (3+/5 skills, theses, misconceptions)
 ./tutor media "<query>" [--limit 5] [--width 1200] [--download <path> --index 1]  # Search Wikimedia Commons for direct image URLs
 ./tutor init <slug> --topic "Title" --mode exact|open --target 4 [--embodied] \
   [--external-prereq "..."] \
