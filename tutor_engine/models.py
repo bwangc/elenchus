@@ -78,6 +78,14 @@ def clip(text: str, limit: int = 160) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def to_local(at: datetime) -> datetime:
+    """Convert to local time, keeping `at` unchanged if local time falls outside years 1-9999."""
+    try:
+        return at.astimezone()
+    except (OverflowError, ValueError):
+        return at
+
+
 def next_day(at: datetime) -> datetime:
     """The earliest a skill touched at this time can be answered cold: a new local day, 6 hours on."""
     try:

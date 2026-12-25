@@ -14,7 +14,7 @@ from .curriculum import (
     select_default_focus,
     unmet_prereqs,
 )
-from .models import INTEGRATIVE, LEVEL_LABELS, VALID_OPEN_FLAWS, Misconception, Session, clip, parse_utc_iso
+from .models import INTEGRATIVE, LEVEL_LABELS, VALID_OPEN_FLAWS, Misconception, Session, clip, parse_utc_iso, to_local
 from .spaced_review import SITTING_GAP, due_reviews, has_cold_pass, review_follow_up
 
 REVIEW_EVERY_TURNS = 10
@@ -282,7 +282,7 @@ def _done_for_today(session: Session, waits: dict[str, datetime], now: datetime)
         "recommendation": (
             f"Lessons are done for today. Tell the learner in plain words what they can now do ({skills}). "
             f"Say the next step is {step} on another day, because that is what proves it stuck. "
-            f"The earliest is {at.astimezone():%A %Y-%m-%d %H:%M}. Offer mixed review ('./tutor review').{branch_note} "
+            f"The earliest is {to_local(at):%A %Y-%m-%d %H:%M}. Offer mixed review ('./tutor review').{branch_note} "
             f"If they want to keep going, offer {extra} that connect these ideas and log them as usual: "
             f"they count as practice, but not as {proof}."
         ),
