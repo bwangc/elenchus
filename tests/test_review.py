@@ -612,6 +612,28 @@ class TestReviewCLI(unittest.TestCase):
         self.cli("review", "on", "alg")
         self.assertIn("Reviews due: 2", self.cli("list"))
 
+    def test_extreme_timestamps_do_not_stop_review_of_other_courses(self) -> None:
+        self.addCleanup(time.tzset)
+        store = SessionStore(self.dir)
+        for zone in ("UTC", "Pacific/Kiritimati", "America/Los_Angeles"):
+            with patch.dict(os.environ, {"TZ": zone}):
+                time.tzset()
+                for stamp in ("9999-12-31T00:00:00+00:00", "9999-12-31T23:59:59+00:00", "0001-01-01T00:00:00+00:00"):
+                    with self.subTest(zone=zone, stamp=stamp):
+                        at = datetime.fromisoformat(stamp)
+                        self.assertGreaterEqual(next_day(at), at)
+                        odd = skill("odd", last_checked_at=stamp, last_reviewed_at=stamp)
+                        store.save(course("odd", odd, explained_at={"odd": stamp}), overwrite=True)
+                        self.assertIn("ASK 1/5", self.cli("review"))
+                        self.assertIn("bio", self.cli("review", "list"))
+                        self.assertIn("NOTHING DUE" if at.year == 9999 else "odd / odd",
+                                      review.render_review([store.load("odd")], NOW))
+
+    def test_printed_commands_use_single_quotes(self) -> None:
+        self.assertIn("--question '...' --answer '<their words>' [--gap '...']", self.cli("review"))
+        repair = self.cli("review", "log", "alg", "groups", "--outcome", "partial", "--question", "Why?", "--gap", "g")
+        self.assertIn("--question '...' [--gap '...']", repair)
+
     def test_old_saves_load_and_bad_settings_are_refused(self) -> None:
         path = self.dir / "alg.json"
         data = json.loads(path.read_text(encoding="utf-8"))

@@ -188,7 +188,7 @@ class SessionStore:
                 sessions.append(_decode_session(path.read_bytes(), path.stem))
             except FileNotFoundError:
                 continue
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 damaged.append((path.stem, str(exc)))
         sessions.sort(key=lambda s: s.updated_at, reverse=True)
         return sessions, damaged
