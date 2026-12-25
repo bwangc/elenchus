@@ -1225,6 +1225,49 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("greek-myths", out)
         self.assertIn("NEW COURSE", out)
 
+    def test_start_stays_short_enough_to_be_shown_whole(self) -> None:
+        def start() -> str:
+            code, out, err = self.run_cli("start")
+            self.assertEqual(code, 0)
+            self.assertLessEqual(len((out + err).encode()), 30_000)
+            self.assertIn("What a reply looks like", out)
+            self.assertTrue(out.endswith("how much practising id also practises other-id).\n"))
+            return out
+
+        def add(slug: str, topic: str, thesis: str) -> None:
+            self.run_cli("init", slug, "--topic", topic, "--mode", "open", "--subskill", "a:Skill")
+            self.run_cli("thesis", "add", slug, "a", thesis)
+
+        slugs = [f"course-{i:02d}" for i in range(12)]
+        for slug in slugs:
+            add(slug, f"汉语 {slug}", f"Position on {slug} " + "😀理由" * 250)
+        add("newest", "Newest", "Too long " * 3000)
+        (self.state_dir / "broken.json").write_text("{broken")
+        listed, known = start().split("SAVED COURSES")[1].split("WHAT THEY ALREADY KNOW")
+        order = [line.split()[0] for line in listed.splitlines() if "mode=open" in line]
+        self.assertEqual(sorted(order), [*slugs, "newest"])
+        order.remove("newest")
+        shown = [slug for slug in order if f"Position on {slug} " in known]
+        self.assertGreater(len(shown), 3)
+        self.assertEqual(shown, order[:len(shown)])
+        self.assertNotIn("Too long", known)
+        self.assertIn(f"did not fit here: {13 - len(shown)}.", known)
+
+        only = self.run_cli("profile", "--brief", "--only", slugs[0])[1]
+        self.assertIn(f"Position on {slugs[0]} ", only)
+        self.assertNotIn(slugs[1], only)
+        for missing in ("nope", ""):
+            self.assertNotEqual(self.run_cli("profile", "--only", missing)[0], 0)
+
+        add("longest", "Long topic " * 2000, "Short")
+        listed = start().split("SAVED COURSES")[1]
+        self.assertIn("did not fit here: 1. Run './tutor list'", listed)
+        self.assertIn("\n  course-00 ", listed)
+
+        for i in range(200):
+            (self.state_dir / f"bad{i}.json").write_text("{broken")
+        self.assertIn("\n  course-00 ", start())
+
     def test_next_action_printer_handles_new_and_missing_keys(self) -> None:
         session = Session(slug="s", topic="S", created_at="", updated_at="", mode="exact",
                           subskills=[Subskill(id="a", name="A")])
