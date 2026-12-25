@@ -100,8 +100,8 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 ./tutor graph <slug> --codex <path.html|->               # Read-only Codex inline snapshot
 ./tutor graph <slug> --claude <path.html|-> [--theme dark|light] # Read-only self-contained page for the Claude app side panel (dark by default, right-click light/dark toggle)
 ./tutor graph <slug> --html <path|->                  # Generate compact interactive HTML card-DAG widget (first render)
-./tutor graph <slug> --link <artifact_path>           # Link created HTML artifact so every session save auto-syncs STATE/GRAPH
-./tutor graph <slug> --sync [path]                    # Force-sync live STATE into an existing artifact (saves already do this)
+./tutor graph <slug> --link <artifact_path>           # Link created HTML artifact so every session save renders it again (hand edits are lost)
+./tutor graph <slug> --sync [path]                    # Render an existing artifact again now (saves already do this)
 ./tutor graph <slug> --unlink                         # Detach linked HTML artifact path
 ./tutor final-start <slug> [--force]                  # Unlock final mixed assessment (requires all active >= target unless --force)
 ./tutor recover <slug> [--replace]                    # Restore a missing/damaged session from backup (or roll back one save with --replace)

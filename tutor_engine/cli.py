@@ -1192,7 +1192,7 @@ def build_parser() -> argparse.ArgumentParser:
     action.add_argument(
         "--link",
         default=None,
-        help="Link an existing HTML artifact path so every session save auto-syncs STATE/GRAPH",
+        help="Link an existing HTML artifact path so every session save renders it again (hand edits are lost)",
     )
     action.add_argument(
         "--unlink",
@@ -1204,7 +1204,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const="",
         default=None,
-        help="Sync live STATE (or full HTML if topology changed) into an existing artifact path",
+        help="Render the graph again into an existing artifact path",
     )
     sp.add_argument(
         "--theme",
