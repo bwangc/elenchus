@@ -177,10 +177,13 @@ class SessionStore:
             _sync_link(restored)
         return path
 
-    def scan_sessions(self) -> tuple[list[Session], list[tuple[str, str]]]:
+    def scan_sessions(self, skip: str | None = None) -> tuple[list[Session], list[tuple[str, str]]]:
+        """Every readable course except `skip`, newest first, and what is wrong with the damaged ones."""
         sessions: list[Session] = []
         damaged: list[tuple[str, str]] = []
         for path in sorted(self.state_dir.glob("*.json")):
+            if path.stem == skip:
+                continue
             try:
                 sessions.append(_decode_session(path.read_bytes(), path.stem))
             except FileNotFoundError:

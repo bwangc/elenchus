@@ -589,7 +589,8 @@ def _cmd_review(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_review_answer(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
-    sessions = [session, *(s for s in store.list_sessions() if s.slug != session.slug)]
+    others, damaged = store.scan_sessions(skip=session.slug)
+    sessions = [session, *others]
     if args.review_action == "fix":
         check = review.log_repair(
             session, args.subskill, args.outcome, args.question, args.gap, args.answer, sessions=sessions
@@ -609,7 +610,9 @@ def _cmd_review_answer(args: argparse.Namespace, store: SessionStore) -> int:
         f"{session.slug} / {check.subskill_id}, level {check.level_before} -> {check.level_after}."
     )
     print("")
-    return _cmd_review(args, store)
+    _warn_damaged(damaged)
+    print(review.render_review(sessions))  # `session` already holds the answer, so nothing is read again
+    return 0
 
 
 def _cmd_review_skip(args: argparse.Namespace, store: SessionStore) -> int:
