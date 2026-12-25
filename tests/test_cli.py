@@ -583,6 +583,19 @@ class TestTutorCLI(unittest.TestCase):
                 # stroke-opacity, it redraws the whole graph 60 times a second.
                 self.assertEqual(set(re.findall(r"([\w-]+):", frames)), {"opacity"})
 
+    def test_open_graph_comes_to_rest(self) -> None:
+        self.run_cli("init", "glow", "--topic", "Glow", "--mode", "exact", "--subskill", "a:First")
+        for host in ("--html", "--codex", "--claude"):
+            page = self.run_cli("graph", "glow", host, "-")[1]
+            # An endless animation keeps the browser drawing for as long as the page is open.
+            self.assertNotIn("infinite", page)
+            for part in ("ring", "glow"):
+                rule = re.search(rf"\.focus-{part}\{{(.*?)\}}", page)[1]
+                name = re.search(r"animation:(\w+)", rule)[1]
+                resting = re.search(r"opacity:([\d.]+)", rule)
+                # The last beat ends on the resting brightness, so stopping does not show as a jump.
+                self.assertIn(f"@keyframes {name}{{0%,100%{{opacity:{resting[1] if resting else 1};}}", page)
+
     def test_graph_artifact_link_and_auto_sync(self) -> None:
         code, _, _ = self.run_cli(
             "init",
