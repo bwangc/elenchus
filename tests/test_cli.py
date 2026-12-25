@@ -539,6 +539,13 @@ class TestTutorCLI(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertRegex(err, r"Unknown subskill 'b2.x'. Available: \['x', 'y'")
 
+        # Names with spaces work in every flag, as they do without branches.
+        code, _, err = self.run_cli(
+            "init", "w", "--topic", "T", "--mode", "exact", "--branch", "Core Types:Core",
+            "--subskill", "Core Types/HM Inference:HM", "--goal", "Core Types/HM Inference:derive types",
+        )
+        self.assertEqual(code, 0, err)
+
         # 'b1/x' is x in b1, also when another skill is called b1-x.
         self.assertEqual(self.run_cli("init", "v", *course, "--subskill", "b1/b1-x:Own", "--goal", "b1/x:g")[0], 0)
         self.assertEqual(self.run_cli("subskill", "add", "v", "b2/new", "New")[0], 0)

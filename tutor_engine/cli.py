@@ -77,8 +77,11 @@ def _parse_kv(raw: str, sep: str = ":") -> tuple[str, str]:
 
 def _skill_id(session: Session, raw: str) -> str:
     """Turn 'branch/id', the way init's --subskill writes a skill, into its id. Anything else comes back unchanged."""
-    typed = raw.strip().lower()
-    return next((s.id for s in session.subskills if s.branch and f"{s.branch}/{s.id}" == typed), raw)
+    branch, slash, sid = raw.partition("/")
+    if not (slash and branch.strip() and sid.strip()):
+        return raw
+    named = (sanitize_slug(branch), sanitize_slug(sid))
+    return next((s.id for s in session.subskills if (s.branch, s.id) == named), raw)
 
 
 def _drop_branch_prefixes(args: argparse.Namespace, store: SessionStore) -> None:
@@ -814,7 +817,8 @@ def _cmd_subskill(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     if args.sub_action == "add":
         branch, slash, sid = args.id.partition("/")
-        if not slash or branch not in session.branches or args.branch not in (None, branch):
+        branch = sanitize_slug(branch) if slash and branch.strip() else ""
+        if branch not in session.branches or args.branch not in (None, branch):
             branch, sid = args.branch, args.id
         sub = add_subskill(
             session=session,
@@ -1097,7 +1101,7 @@ class _StrictArgumentParser(argparse.ArgumentParser):
         joined: list[str] = []
         for i, word in enumerate(arg_strings):
             flag = self._option_string_actions.get(joined[-1]) if joined else None
-            is_value = flag and flag.nargs is None and re.match(r"-(?!-|h+$)", word)
+            is_value = flag and flag.nargs is None and re.match(r"-(?!-|h+\Z)", word)
             if is_value and "-" + word.split("=")[0] not in self._option_string_actions:
                 joined[-1] += "=" + word
             elif word == "--":
