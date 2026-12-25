@@ -1125,7 +1125,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const="",
         default=None,
-        help="Sync live STATE (or full HTML if topology changed) into an existing artifact path",
+        help="Render the graph again into an existing artifact path",
     )
     sp.add_argument(
         "--theme",

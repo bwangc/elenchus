@@ -662,6 +662,24 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('"course_count": 0', prof_json)
 
+    def test_linked_graph_from_an_older_version_is_current_after_one_save(self) -> None:
+        self.run_cli("init", "old", "--topic", "Old", "--mode", "exact", "--subskill", "a:First")
+        linked = self.state_dir / "old-graph.html"
+        linked.touch()
+        self.assertEqual(self.run_cli("graph", "old", "--link", str(linked))[0], 0)
+        current = linked.read_bytes()
+        old_code = current.replace(b"</head>", b'<script src="https://old.invalid/x.js"></script></head>')
+        for stale in (old_code, b"\xff" + current):  # the second is not valid UTF-8
+            linked.write_bytes(stale)
+            code, _, err = self.run_cli("subskill", "goal", "old", "a", "Predict it")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(linked.read_bytes(), current)
+
+        # A save that changes nothing on the page leaves the file alone, so an app showing it does not reload.
+        before = linked.stat().st_ino
+        self.assertEqual(self.run_cli("subskill", "goal", "old", "a", "Explain it")[0], 0)
+        self.assertEqual(linked.stat().st_ino, before)
+
     def test_one_shot_batch_init_place_check_and_verbose_resume(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         artifact = self.state_dir / "oneshot-graph.html"
