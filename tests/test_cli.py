@@ -1030,6 +1030,7 @@ class TestTutorCLI(unittest.TestCase):
         packed = gzip.compress(self.MEDIA_FOUND)
         cases = [
             (json.dumps(busy).encode("utf-8"), "Search is currently too busy"),
+            (b'{"error": "busy"}', "Wikimedia: busy"),
             (http.client.IncompleteRead(b"half", 4), "dropped"),
             (ConnectionResetError(54, "reset"), "dropped"),
             (socket.timeout("timed out"), "No complete answer"),
@@ -1059,7 +1060,7 @@ class TestTutorCLI(unittest.TestCase):
             search_wikimedia("map", timeout=0.1)
 
     def test_media_accepts_gzip_and_failed_downloads_leave_no_trace(self) -> None:
-        packed = gzip.compress(self.MEDIA_FOUND)
+        packed = gzip.compress(self.MEDIA_FOUND[:40]) + gzip.compress(self.MEDIA_FOUND[40:])
         half = http.client.IncompleteRead(b"half", 4)
         folder = Path(self.tmp.name) / "new"
         target = folder / "a.png"
