@@ -130,6 +130,16 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(promo["new_level"], 3)
         self.assertEqual(s.get_subskill("s1").level, 3)
 
+    def test_a_helped_answer_cannot_be_the_one_that_raises_the_level(self) -> None:
+        s = placed(focus="s1", s1=1)
+        record_check(s, "s1", "pass", recall="unprompted")
+        res = record_check(s, "s1", "pass", recall="prompted")
+        self.assertIn("came with help", " ".join(res.missing_for_next_level))
+        with self.assertRaisesRegex(ValueError, "came with help"):
+            promote_subskill(s, "s1", reason="two passes, the last one after a nudge")
+        record_check(s, "s1", "pass", recall="unprompted")
+        self.assertEqual(promote_subskill(s, "s1", reason="right again without help")["new_level"], 2)
+
     def test_level4_requires_two_unprompted_and_retry_after_nudge_is_prompted(self) -> None:
         s = placed(focus="s1", s1=3, s2=4, s3=4)
 
@@ -504,6 +514,26 @@ class TestSocraticRules(unittest.TestCase):
         for plan in plans:
             self.assertTrue(1 <= len(plan["reply"]) <= 3, plan["action"])
             self.assertNotIn("discipline_pulse", plan)
+
+    def test_the_reply_reminder_follows_how_the_last_answer_went(self) -> None:
+        s = placed(focus="s1", s1=2, s2=3, s3=3)
+        said = lambda: " ".join(next_action(s)["reply"])  # noqa: E731
+        self.assertNotIn("another try", said())
+        record_check(s, "s1", "partial")
+        self.assertIn("another try", said())
+        # A review that comes due waits until they have had that try.
+        rest(s, "s2")
+        self.assertEqual(next_action(s)["action"], "TEACH_FOCUS")
+        record_check(s, "s1", "fail", recall="scaffold")  # a building step is not a miss
+        self.assertIn("another try", said())
+        self.assertIn("explanation is allowed now", " ".join(record_check(s, "s1", "fail").guidance))
+        self.assertIn("Explain the one missing piece", said())
+        record_check(s, "s1", "pass", recall="scaffold")  # but getting one right starts the count again
+        self.assertNotIn("explanation is allowed now", " ".join(record_check(s, "s1", "partial").guidance))
+        self.assertIn("another try", said())
+        record_explanation(s, "s1", note="the missing piece")
+        self.assertNotIn("another try", said())
+        self.assertEqual(next_action(s)["action"], "STEALTH_REVIEW")
 
     def test_pre_promote_audit_shows_what_was_asked_and_answered(self) -> None:
         s = placed(focus="s1", s1=2, s2=4, s3=4)

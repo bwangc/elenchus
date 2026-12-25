@@ -111,6 +111,8 @@ class TestTutorCLI(unittest.TestCase):
             "poly-variants=3",
         )
         self.assertIn("go back over every opening answer", out)
+        self.assertIn("  - wrong or not known. missed\n  - half right. vague\n", out)
+        self.assertIn("levels are guesses: poly-variants", out)
         self.assertEqual(code, 0)
         self.assertIn("Placed at 3 for now: hm-inference", out)
         self.assertNotIn("████████░░", out)
@@ -136,6 +138,11 @@ class TestTutorCLI(unittest.TestCase):
             "Constructed ref None soundness bug",
         )
         self.assertEqual(code, 0)
+        code, _, _ = self.run_cli("check", "ocaml", "poly-variants", "--outcome", "partial", "--kind", "flaw-find")
+        self.assertEqual(code, 0)
+        code, out, _ = self.run_cli("explain", "ocaml", "poly-variants", "--reason", "Two half-right answers in a row")
+        self.assertEqual(code, 0)
+        self.assertIn("reason=Two half-right answers in a row", out)
         code, out, _ = self.run_cli(
             "check",
             "ocaml",

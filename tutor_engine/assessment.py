@@ -102,6 +102,8 @@ def missing_promotion_requirements(
             )
         else:
             missing.append("at least 1 unprompted recall pass (not immediately after explanation or nudge)")
+    elif not embodied and valid_ev[-1].get("recall") != "unprompted":
+        missing.append("the latest pass came with help, so 1 more without it")
 
     if embodied and next_level == 3:
         has_exercise = any(e.get("kind") == "exercise" for e in valid_ev)
@@ -294,7 +296,8 @@ def record_explanation(
         "reason": reason,
         "note": note,
         "guidance": (
-            "Explanation logged. Keep it to a single underivable premise (never a multi-concept glossary), "
+            "Explanation logged. Keep it to a single underivable premise (never a multi-concept glossary). If they asked how something works inside, "
+            "show the one idea behind it with a tiny made-up version they can follow by hand, not a list of its parts. Say what the real one does in everyday words, with no names of its operations, "
             "then ask a question that makes the learner derive or apply it from a fresh angle "
             "(counts as post_explanation, not unprompted recall)."
         ),
@@ -600,6 +603,20 @@ def apply_review_lapse(
     return apply_fire_penalty(session, sub)
 
 
+def misses_in_a_row(session: Session, sid: str, now: datetime) -> int:
+    """Wrong or half-right answers on a skill this sitting, since they last got it right or had it explained.
+
+    Small building steps (scaffold) don't count as misses, but getting one right does end the run."""
+    explained = session.get_subskill(sid).just_explained_turn or 0
+    misses = 0
+    for check in reversed([c for c in session.checks if c.subskill_id == sid and c.turn > explained]):
+        at = parse_utc_iso(check.timestamp)
+        if check.outcome == "pass" or not at or now - at >= SITTING_GAP:
+            break
+        misses += check.recall != "scaffold"
+    return misses
+
+
 def _record_teaching_check(
     session: Session,
     sub: Subskill,
@@ -668,17 +685,18 @@ def _record_teaching_check(
         guidance.extend(fire_guidance)
         return phase_changed, guidance
 
+    misses = 1 + misses_in_a_row(session, sub.id, parse_utc_iso(now))
     sub.consecutive_failures += 1
     if outcome == "pass":
         guidance.append("They were right but CAVED when pushed. Does not count toward the level. Find out why they doubted it.")
-    elif sub.consecutive_failures < 2:
+    elif misses < 2:
         guidance.append(
-            "Not a pass. Do not give the answer: ask a narrower question about what was missing, "
-            "or one that shows them the contradiction."
+            "Not a pass. Do not give the answer: ask a narrower question about what was missing"
+            + (", or one that shows them the contradiction." if outcome == "fail" else ".")
         )
     else:
         guidance.append(
-            f"{sub.consecutive_failures} misses in a row. A short explanation is allowed now (log it with 'explain'), "
+            f"{misses} misses in a row. A short explanation is allowed now (log it with 'explain'), "
             "then test the same idea from a different angle."
         )
     return phase_changed, guidance
