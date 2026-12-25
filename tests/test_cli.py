@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import time
 import tempfile
 import unittest
@@ -570,6 +571,17 @@ class TestTutorCLI(unittest.TestCase):
         del data["last_promotion"]["at"]
         path.write_text(json.dumps(data), encoding="utf-8")
         self.assertNotIn('"u":', run("graph", "pulse", "--codex", "-"))
+
+    def test_focus_pulse_only_fades_opacity(self) -> None:
+        self.run_cli("init", "glow", "--topic", "Glow", "--mode", "exact", "--subskill", "a:First")
+        for host in ("--html", "--codex", "--claude"):
+            page = self.run_cli("graph", "glow", host, "-")[1]
+            for part in ("ring", "glow"):
+                name = re.search(rf"\.focus-{part}\{{[^}}]*animation:(\w+)", page)[1]
+                frames = page.split(f"@keyframes {name}{{", 1)[1].split("}}", 1)[0]
+                # A browser can fade opacity without repainting. For anything else, such as
+                # stroke-opacity, it redraws the whole graph 60 times a second.
+                self.assertEqual(set(re.findall(r"([\w-]+):", frames)), {"opacity"})
 
     def test_graph_artifact_link_and_auto_sync(self) -> None:
         code, _, _ = self.run_cli(

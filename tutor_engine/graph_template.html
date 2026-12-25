@@ -60,13 +60,14 @@
       box-shadow: 0 0 10px -1px color-mix(in srgb, var(--pill-accent, var(--qt-sky)) 42%, transparent);
     }
     html.light .pill-btn[data-active="true"] { box-shadow: none; }
+    /* The pulse fades opacity, not stroke-opacity, which would redraw the whole graph for every frame. */
     @keyframes pulseBorder {
-      0%, 100% { stroke-opacity: 1; }
-      50% { stroke-opacity: 0.35; }
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
     }
     @keyframes pulseGlow {
-      0%, 100% { stroke-opacity: 0.35; }
-      50% { stroke-opacity: 0.14; }
+      0%, 100% { opacity: 0.35; }
+      50% { opacity: 0.14; }
     }
     .focus-ring { animation: pulseBorder 2.2s ease-in-out infinite; }
     .focus-glow { animation: pulseGlow 2.2s ease-in-out infinite; }
