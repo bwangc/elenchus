@@ -585,6 +585,8 @@ class TestTutorCLI(unittest.TestCase):
                 self.assertEqual(set(re.findall(r"([\w-]+):", frames)), {"opacity"})
 
     def test_open_graph_comes_to_rest(self) -> None:
+        import re
+
         self.run_cli("init", "glow", "--topic", "Glow", "--mode", "exact", "--subskill", "a:First")
         for host in ("--html", "--codex", "--claude"):
             page = self.run_cli("graph", "glow", host, "-")[1]
