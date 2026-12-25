@@ -130,6 +130,48 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(promo["new_level"], 3)
         self.assertEqual(s.get_subskill("s1").level, 3)
 
+    def test_a_long_audit_shows_the_newest_passes_and_names_every_older_one(self) -> None:
+        s = placed(target_level=5, focus="s1", s1=4, s2=5, s3=5)
+        add_facet(s, "s1", "apply", "A facet named like a kind")
+        rest(s, "s1")
+        for number in range(1, 13):
+            kind = {1: "teach_back", 2: "edge_case"}.get(number, "apply")
+            res = record_check(
+                s, "s1", "pass", kind=kind, facet="apply" if number == 3 else None,
+                devil_advocate="held" if number == 5 else "not_tested",
+                question=f"Question {number}? " + "x" * 200, answer=f"Answer {number}. " + "x" * 200,
+            )
+        audit = "\n".join(res.guidance)
+        self.assertEqual(audit.count("| A: Answer"), 12)
+        self.assertNotIn("older without", audit)
+
+        record_check(s, "s2", "pass", question="Another skill?", answer="Yes.")
+        for number in range(13, 81):
+            res = record_check(
+                s, "s1", "pass", kind="apply",
+                question=f"Question {number}? " + "x" * 200, answer=f"Answer {number}. " + "x" * 200,
+            )
+        audit = "\n".join(res.guidance)
+        self.assertIn("(80 checks since level 4)", audit)
+        shown = [n for n in range(1, 81) if f"| A: Answer {n}." in audit]
+        self.assertEqual(shown, list(range(shown[0], 81)))
+        for label in (
+            "1 x teach_back(unprompted, later day), t", "1 x edge_case(unprompted), t",
+            "1 x apply(unprompted, apply), t", "1 x apply(unprompted) with a held challenge, t",
+            f"{shown[0] - 5} x apply(unprompted), t",
+        ):
+            self.assertIn(label, audit)
+        self.assertIn(f"./tutor history test-topic --limit {len(s.checks)}", audit)
+        self.assertIn("PRE-PROMOTE AUDIT", res.guidance[-1])
+
+    def test_a_long_audit_fits_when_every_pass_is_of_a_new_sort(self) -> None:
+        for letter in ("x", "电", "\U0001d54f"):  # one, three and four bytes each
+            s = placed(focus="s1", s1=2, s2=4, s3=4)
+            for number in range(40):
+                add_facet(s, "s1", f"f{number}", "One of many")
+                res = record_check(s, "s1", "pass", facet=f"f{number}", question=letter * 400, answer=f"{number}" + letter * 400)
+            self.assertLess(len("\n".join(res.guidance).encode()), 20_000)
+
     def test_a_helped_answer_cannot_be_the_one_that_raises_the_level(self) -> None:
         s = placed(focus="s1", s1=1)
         record_check(s, "s1", "pass", recall="unprompted")

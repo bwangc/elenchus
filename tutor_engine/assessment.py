@@ -30,6 +30,7 @@ from .models import (
 from .spaced_review import SITTING_GAP, apply_fire_credit, apply_fire_penalty, has_cold_pass, is_cold, rested_days, waits_until
 
 RETAKE_DAYS = 30
+EVIDENCE_BYTES = 12_000
 
 
 @dataclass
@@ -429,6 +430,12 @@ def _apply_recall_guardrails(
     return recall, False, []
 
 
+def _evidence_label(entry: dict[str, Any]) -> str:
+    facet = f", {entry['facet']}" if entry.get("facet") else ""
+    later = ", later day" if entry.get("cold") else ""
+    return f"{entry.get('kind')}({entry.get('recall')}{facet}{later})"
+
+
 def _evidence_line(session: Session, sub: Subskill, entry: dict[str, Any]) -> str:
     """What was asked and answered for one piece of evidence, or its note when no answer was saved."""
     check = next(
@@ -441,9 +448,34 @@ def _evidence_line(session: Session, sub: Subskill, entry: dict[str, Any]) -> st
     )
     texts = [("Q", check.question), ("A", check.answer) if check.answer else ("Note", check.note)] if check else []
     said = " | ".join(f"{tag}: {clip(text)}" for tag, text in texts if text)
-    facet = f", {entry['facet']}" if entry.get("facet") else ""
-    later = ", later day" if entry.get("cold") else ""
-    return f"  t{entry.get('turn')} {entry.get('kind')}({entry.get('recall')}{facet}{later}): {said or 'nothing saved'}"
+    return f"  t{entry.get('turn')} {_evidence_label(entry)}: {said or 'nothing saved'}"
+
+
+def _evidence_lines(session: Session, sub: Subskill) -> list[str]:
+    """The newest passes in full while they fit, and what kinds the older ones were.
+
+    Command output that runs too long is cut off, and the next action prints after this."""
+    evidence, lines, size = sub.evidence_since_level, [], 0
+    for entry in reversed(evidence):
+        line = _evidence_line(session, sub, entry)
+        size += len(line.encode("utf-8", "replace")) + 1
+        if size > EVIDENCE_BYTES:
+            break
+        lines.insert(0, line)
+    older = evidence[: len(evidence) - len(lines)]
+    if not older:
+        return lines
+    turns: dict[str, list[Any]] = {}
+    for entry in older:
+        held = " with a held challenge" if entry.get("devil_advocate") == "held" else ""
+        turns.setdefault(_evidence_label(entry) + held, []).append(entry.get("turn"))
+    reach = sum(c.turn >= (older[0].get("turn") or 0) for c in session.checks)
+    return [
+        f"  {len(older)} older without their text. Read them, oldest first and in parts if long: "
+        f"./tutor history {session.slug} --limit {reach}",
+        *(f"  {len(t)} x {label}, t{t[0]}" + (f" to t{t[-1]}" if len(t) > 1 else "") for label, t in turns.items()),
+        *lines,
+    ]
 
 
 def _eligibility_guidance(session: Session, target_sub: Subskill, via_review: bool = False) -> list[str]:
@@ -454,7 +486,7 @@ def _eligibility_guidance(session: Session, target_sub: Subskill, via_review: bo
     lines_out = [
         f"PROMOTION ELIGIBLE {prefix}({target_sub.level} -> {next_lvl}, {next_label}) — DO NOT RUBBER-STAMP. "
         f"Minimum floor met ({len(target_sub.evidence_since_level)} checks since level {target_sub.level}):",
-        *(_evidence_line(session, target_sub, e) for e in target_sub.evidence_since_level),
+        *_evidence_lines(session, target_sub),
     ]
     if target_sub.description:
         lines_out.append(f"Subskill scope: {target_sub.description}")
