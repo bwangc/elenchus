@@ -1043,6 +1043,25 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("(hoverId || pinnedId) === LEVEL_UP.id", html_doc)
         self.assertIn("const isSpanning = target.col !== src.col + 1;", html_doc)
 
+    def test_browser_graph_opens_offline_and_has_a_rule_for_every_class(self) -> None:
+        import re
+
+        self.run_cli("init", "offline", "--topic", "Offline", "--mode", "exact", "--subskill", "a:Alpha")
+        page = self.run_cli("graph", "offline", "--html", "-")[1]
+        for token in ("src=", "<link", "@import", "url(http", "https:"):
+            self.assertNotIn(token, page)
+
+        def styled(css: str) -> set[str]:
+            return {re.sub(r"\\(.)", r"\1", name) for name in re.findall(r"\.(-?[a-z](?:[\w-]|\\.)*)", css)}
+
+        # Attributes, then the ways the script sets a class: className, classList and el(..., { class: ... }).
+        found = re.findall(r"""class="([^"]+)"|class(?:Name|List\.\w+)?(?: = |: |\()([^,;]+)""", page)
+        used = {c for attr, js in found for names in [attr, *re.findall(r"""["']([^"']+)["']""", js)] for c in names.split()}
+        _, tailwind, widget = re.findall(r"<style>(.*?)</style>", page, re.S)
+        # Equal both ways: a class without a rule does nothing, and a rule without its class is left over.
+        # card-body has no style anywhere, and codex-inline gets its own in graph_codex.css.
+        self.assertEqual(used - styled(widget) - {"card-body", "codex-inline"}, styled(tailwind))
+
     def test_embodied_cli_init_toggle_and_promotion_floor(self) -> None:
         code, out, err = self.run_cli(
             "init", "habit", "--topic", "Embodied Habit", "--mode", "open", "--target", "5", "--embodied",
