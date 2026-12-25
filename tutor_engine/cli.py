@@ -237,12 +237,19 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     return 0
 
 
-def _warn_damaged(damaged: list[tuple[str, str]]) -> None:
-    for slug, reason in damaged:
-        print(
-            f"Warning: damaged session '{slug}' ({reason}). Run './tutor recover {slug}' to restore.",
-            file=sys.stderr,
-        )
+def _damage_warnings(damaged: list[tuple[str, str]]) -> list[str]:
+    return [
+        f"Warning: damaged session '{slug}' ({reason}). Run './tutor recover {slug}' to restore."
+        for slug, reason in damaged
+    ]
+
+
+def _warn_damaged(damaged: list[tuple[str, str]], room: float = float("inf")) -> float:
+    """Print the warnings that fit and return the bytes they took."""
+    warnings = _fit(_damage_warnings(damaged), room, "Warnings that did not fit here: {}. Run './tutor list' to see them all.")
+    for warning in warnings:
+        print(warning, file=sys.stderr)
+    return _size(warnings)
 
 
 def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
@@ -250,24 +257,59 @@ def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
     return 0
 
 
-def _print_courses(sessions: list[Session], damaged: list[tuple[str, str]]) -> None:
+def _size(texts: list[str]) -> int:
+    """Bytes these take when each is printed on its own."""
+    return sum(len(text.encode("utf-8", "surrogatepass")) + 1 for text in texts)
+
+
+def _fit(blocks: list[str], room: float, note: str) -> list[str]:
+    """Keep the blocks that fit, in order, then say how many were left out."""
+    if _size(blocks) <= room:
+        return blocks
+    room -= _size([note.format(len(blocks))])
+    kept = []
+    for block in blocks:
+        if _size([block]) <= room:
+            kept.append(block)
+            room -= _size([block])
+    return [*kept, note.format(len(blocks) - len(kept))]
+
+
+def _print_courses(
+    sessions: list[Session], damaged: list[tuple[str, str]], room: float = float("inf")
+) -> float:
+    """List the courses, newest first, and return the room left over."""
     if not sessions and not damaged:
         print("No sessions yet. Run './tutor init <slug> ...' to start.")
-        return
+        return room
+    rows, notes = [], []
     for s in sessions:
         emb = " [embodied]" if s.embodied else ""
         off = "" if s.review_active else " [review inactive]"
-        print(
+        rows.append(
             f"  {s.slug:<28} {s.overall_pct():>3}%  "
             f"[{s.phase:<16}]  mode={s.mode:<5}  target={s.target_level}/5  turns={s.turn:<3}  {s.topic}{emb}{off}"
         )
     due = sum(len(review.eligible(s)) for s in sessions)
     if due:
-        print(f"Reviews due: {due}. Run './tutor review'.")
+        notes.append(f"Reviews due: {due}. Run './tutor review'.")
     if held := review.retention_line(sessions):
-        print(held)
-    _warn_damaged(damaged)
+        notes.append(held)
+    # Half at most, so a folder full of damaged files cannot push out the courses that still work.
+    room -= _warn_damaged(damaged, room / 2) + _size(notes)
+    rows = _fit(rows, room, "  (Courses that did not fit here: {}. Run './tutor list' to see them all.)")
+    for line in rows + notes:
+        print(line)
+    return room - _size(rows)
 
+
+# Claude Code shows only the first 2 KB of a command that prints more than 30,000 bytes (not characters).
+START_LIMIT = 30_000
+KNOWN = "\nWHAT THEY ALREADY KNOW (build on it, do not re-teach it):"
+KNOWN_LEFT_OUT = (
+    "(Courses that did not fit here: {}. "
+    "If the new subject builds on one, run './tutor profile --brief --only <slug>'.)"
+)
 
 RULES = Path(__file__).resolve().parents[1] / ".agents/skills/socratic-tutor/references/tutor-extensions.md"
 NEW_COURSE = """NEW COURSE (everything in one call; repeat a flag for each item):
@@ -285,8 +327,8 @@ def _words(text: str) -> set[str]:
 
 def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
     """Everything a tutor needs before its first message, in one call."""
-    print(RULES.read_text(encoding="utf-8"))
-    print("=" * 80)
+    top = [RULES.read_text(encoding="utf-8"), "=" * 80]
+    print("\n".join(top))
     asked = " ".join(args.course).lower()
     words = _words(asked)
     if re.fullmatch(r"[a-z0-9_-]+", asked) and store.session_path(asked).stem == asked and store.exists(asked):
@@ -297,13 +339,19 @@ def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
     if len(found) == 1:
         print(f"RESUMING {found[0].slug}\n")
         return _cmd_resume(argparse.Namespace(slug=found[0].slug), store)
+    heading = "SAVED COURSES (continue one with './tutor resume <slug>'):"
     if words:
-        print(f"{'Several courses match' if found else 'No saved course matches'} '{' '.join(args.course)}'.")
-    print("SAVED COURSES (continue one with './tutor resume <slug>'):")
-    _print_courses(sessions, damaged)
+        heading = (
+            f"{'Several courses match' if found else 'No saved course matches'} '{' '.join(args.course)}'.\n{heading}"
+        )
+    print(heading)
+    reserved = _size([KNOWN_LEFT_OUT.format(len(sessions))])
+    room = START_LIMIT - _size([*top, heading, KNOWN, "\n" + NEW_COURSE]) - reserved
+    room = _print_courses(sessions, damaged, room) + reserved
     if sessions:
-        print("\nWHAT THEY ALREADY KNOW (build on it, do not re-teach it):")
-        print(render_learner_profile(sessions, brief=True))
+        print(KNOWN)
+        known = [render_learner_profile([s], brief=True) for s in sessions]
+        print("\n".join(_fit(known, room, KNOWN_LEFT_OUT)))
     print(f"\n{NEW_COURSE}")
     return 0
 
@@ -311,7 +359,7 @@ def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
 def _cmd_profile(args: argparse.Namespace, store: SessionStore) -> int:
     if args.brief and args.all:
         raise ValueError("Choose --brief for transfer skills or --all for the full profile.")
-    sessions = store.list_sessions()
+    sessions = [store.load(args.only)] if args.only is not None else store.list_sessions()
     excluded = set(args.exclude or [])
     if args.json:
         print(
@@ -1091,6 +1139,7 @@ def build_parser() -> argparse.ArgumentParser:
     output = sp.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true", help="Output structured JSON")
     output.add_argument("--brief", action="store_true", help="List courses, 3+/5 skills, active theses and open misconceptions")
+    sp.add_argument("--only", metavar="SLUG", help="Show just this session")
     sp.add_argument("--exclude", action="append", default=[], help="Exclude a session slug (repeatable)")
     sp.add_argument("--all", action="store_true", help="Also include untouched 0/5 subskills")
     sp.set_defaults(func=_cmd_profile)
