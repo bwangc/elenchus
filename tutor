@@ -9,7 +9,7 @@ def _can_cache_in(folder):
     folder = os.path.abspath(folder)
     while not os.path.exists(folder) and folder != os.path.dirname(folder):
         folder = os.path.dirname(folder)  # Python creates missing folders, so ask the closest one that exists
-    return os.access(folder, os.W_OK)
+    return os.access(folder, os.W_OK | os.X_OK)
 
 
 # Apple's python3 keeps compiled modules in ~/Library/Caches. In a sandbox that blocks that folder, every command would
