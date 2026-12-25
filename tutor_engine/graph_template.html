@@ -4,7 +4,6 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Knowledge Graph — __TOPIC__</title>
-  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     :where(html:not(.dark):not(.light)) {
       --background: #0f1117;
@@ -31,6 +30,120 @@
     :where(html:not(.dark):not(.light)) body #dag-wrap {
       max-height: calc(100vh - 140px);
     }
+  </style>
+  <!-- The Tailwind 3.4.17 rules this page uses, written out so it opens without the network.
+       When you use a new class, copy its rule here from Tailwind 3, or the class does nothing (a test checks).
+       Keep Tailwind's order: on a tie the later rule wins, so p goes before px, px before pt, and hover last. -->
+  <style>
+    *, ::before, ::after { box-sizing: border-box; border: 0 solid #e5e7eb; }
+    html {
+      font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+      line-height: 1.5;
+      tab-size: 4;
+      -webkit-text-size-adjust: 100%;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body { margin: 0; line-height: inherit; }
+    button {
+      margin: 0;
+      padding: 0;
+      font: inherit;
+      letter-spacing: inherit;
+      color: inherit;
+      background: transparent;
+      cursor: pointer;
+      -webkit-appearance: button;
+    }
+    :-moz-focusring { outline: auto; }
+    svg { display: block; vertical-align: middle; }
+
+    .pointer-events-none { pointer-events: none; }
+    .absolute { position: absolute; }
+    .relative { position: relative; }
+    .inset-0 { inset: 0; }
+    .z-10 { z-index: 10; }
+    .z-30 { z-index: 30; }
+
+    .m-0 { margin: 0; }
+    .-mx-1 { margin-left: -0.25rem; margin-right: -0.25rem; }
+    .-my-1\.5 { margin-top: -0.375rem; margin-bottom: -0.375rem; }
+    .block { display: block; }
+    .inline-block { display: inline-block; }
+    .flex { display: flex; }
+    .hidden { display: none; }
+    .h-2 { height: 0.5rem; }
+    .h-auto { height: auto; }
+    .w-2 { width: 0.5rem; }
+    .w-full { width: 100%; }
+    .min-w-0 { min-width: 0; }
+    .shrink-0 { flex-shrink: 0; }
+    .select-none { -webkit-user-select: none; user-select: none; }
+
+    .flex-wrap { flex-wrap: wrap; }
+    .items-center { align-items: center; }
+    .justify-center { justify-content: center; }
+    .justify-between { justify-content: space-between; }
+    .gap-1 { gap: 0.25rem; }
+    .gap-1\.5 { gap: 0.375rem; }
+    .gap-2 { gap: 0.5rem; }
+    .gap-2\.5 { gap: 0.625rem; }
+    .gap-3 { gap: 0.75rem; }
+    .gap-x-4 { column-gap: 1rem; }
+    .gap-y-1 { row-gap: 0.25rem; }
+    .space-y-1\.5 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.375rem; margin-bottom: 0; }
+    .space-y-2 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.5rem; margin-bottom: 0; }
+
+    .overflow-auto { overflow: auto; }
+    .overflow-visible { overflow: visible; }
+    .overflow-x-auto { overflow-x: auto; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .whitespace-nowrap { white-space: nowrap; }
+
+    .rounded { border-radius: 0.25rem; }
+    .rounded-full { border-radius: 9999px; }
+    .rounded-lg { border-radius: 0.5rem; }
+    .rounded-md { border-radius: 0.375rem; }
+    .border { border-width: 1px; }
+    .border-b { border-bottom-width: 1px; }
+    .border-t { border-top-width: 1px; }
+    .border-\[var\(--border\)\] { border-color: var(--border); }
+    .border-\[var\(--card-border\)\] { border-color: var(--card-border); }
+    .bg-\[var\(--card\)\] { background-color: var(--card); }
+    .bg-transparent { background-color: transparent; }
+
+    .p-0 { padding: 0; }
+    .p-1 { padding: 0.25rem; }
+    .px-1 { padding-left: 0.25rem; padding-right: 0.25rem; }
+    .px-1\.5 { padding-left: 0.375rem; padding-right: 0.375rem; }
+    .px-2 { padding-left: 0.5rem; padding-right: 0.5rem; }
+    .px-2\.5 { padding-left: 0.625rem; padding-right: 0.625rem; }
+    .py-0\.5 { padding-top: 0.125rem; padding-bottom: 0.125rem; }
+    .py-1\.5 { padding-top: 0.375rem; padding-bottom: 0.375rem; }
+    .py-2 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+    .pb-1\.5 { padding-bottom: 0.375rem; }
+    .pb-2 { padding-bottom: 0.5rem; }
+    .pt-1\.5 { padding-top: 0.375rem; }
+    .pt-2 { padding-top: 0.5rem; }
+
+    .text-left { text-align: left; }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+    .text-\[11px\] { font-size: 11px; }
+    .text-\[13px\] { font-size: 13px; }
+    .text-xs { font-size: 0.75rem; line-height: 1rem; }
+    .font-bold { font-weight: 700; }
+    .font-medium { font-weight: 500; }
+    .font-normal { font-weight: 400; }
+    .font-semibold { font-weight: 600; }
+    .italic { font-style: italic; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .leading-tight { line-height: 1.25; }
+    .tracking-\[0\.02em\] { letter-spacing: 0.02em; }
+    .text-\[var\(--foreground\)\] { color: var(--foreground); }
+    .text-\[var\(--muted-foreground\)\] { color: var(--muted-foreground); }
+    .text-white { color: #fff; }
+    .antialiased { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+
+    .hover\:bg-\[var\(--secondary\)\]:hover { background-color: var(--secondary); }
   </style>
 </head>
 <body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
