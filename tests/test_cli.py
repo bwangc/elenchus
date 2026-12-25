@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import gzip
+import http.client
 import io
 import json
+import socket
+import threading
 import time
 import tempfile
 import unittest
+import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 from tutor_engine.cli import _print_next_action, main as cli_main
+from tutor_engine.media import search_wikimedia
 from tutor_engine.models import Session, Subskill
 
 
@@ -1002,6 +1008,81 @@ class TestTutorCLI(unittest.TestCase):
             self.assertNotIn("utm_source", out)
             self.assertIn("Territory in 44 BC.", out)
             self.assertNotIn("Audio.ogg", out)
+
+    def media_answers(self, *answers):
+        """Let each request get the next answer: bytes, an exception, or a function that returns the bytes."""
+        queue = list(answers)
+        self.media_requests = []
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                answer = queue.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer() if callable(answer) else answer
+
+        return patch("tutor_engine.media.urllib.request.urlopen", side_effect=lambda req, **kw: self.media_requests.append(req) or _Resp())
+
+    MEDIA_FOUND = json.dumps(
+        {"query": {"pages": {"1": {"title": "File:A.png", "imageinfo": [{"mime": "image/png", "url": "https://upload.wikimedia.org/a.png"}]}}}}
+    ).encode("utf-8")
+
+    def test_media_failures_say_what_happened(self) -> None:
+        busy = {"error": {"code": "cirrussearch-too-busy-error", "info": "Search is currently too busy."}}
+        packed = gzip.compress(self.MEDIA_FOUND)
+        cases = [
+            (json.dumps(busy).encode("utf-8"), "Search is currently too busy"),
+            (b'{"error": "busy"}', "Wikimedia: busy"),
+            (b'{"error": {"info": 503}}', "Wikimedia: 503"),
+            (b"null", "could not be read"),
+            (b'["error"]', "could not be read"),
+            (http.client.IncompleteRead(b"half", 4), "dropped"),
+            (ConnectionResetError(54, "reset"), "dropped"),
+            (socket.timeout("timed out"), "No complete answer"),
+            (urllib.error.URLError(socket.timeout("timed out")), "No complete answer"),
+            (TimeoutError(60, "Operation timed out"), "No complete answer"),
+            (b"<html>Please sign in</html>", "could not be read"),
+            (packed[:-20], "could not be read"),
+            (packed[:15] + b"\xff\xff\xff\xff" + packed[19:], "could not be read"),
+        ]
+        for answer, expected in cases:
+            with self.subTest(answer=answer), self.media_answers(answer):
+                code, out, err = self.run_cli("media", "map")
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn(expected, err)
+                self.assertEqual(len(err.splitlines()), 1)
+
+    def test_media_time_limit_covers_the_whole_request(self) -> None:
+        # A server that trickles bytes never trips a socket timeout, and neither does a stuck name lookup.
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def trickle() -> bytes:
+            release.wait(3)
+            return self.MEDIA_FOUND
+
+        with self.media_answers(trickle), self.assertRaisesRegex(OSError, "No complete answer"):
+            search_wikimedia("map", timeout=0.1)
+
+    def test_media_accepts_gzip_and_failed_downloads_leave_no_trace(self) -> None:
+        packed = gzip.compress(self.MEDIA_FOUND[:40]) + gzip.compress(self.MEDIA_FOUND[40:])
+        half = http.client.IncompleteRead(b"half", 4)
+        folder = Path(self.tmp.name) / "new"
+        target = folder / "a.png"
+        with self.media_answers(packed, half, packed, b"picture", packed, half):
+            self.assertEqual(self.run_cli("media", "map", "--download", str(target))[0], 1)
+            self.assertEqual(self.media_requests[0].get_header("Accept-encoding"), "gzip")
+            self.assertFalse(folder.exists())
+            self.assertEqual(self.run_cli("media", "map", "--download", str(target))[0], 0)
+            self.assertEqual(self.run_cli("media", "map", "--download", str(target))[0], 1)
+        self.assertEqual(target.read_bytes(), b"picture")
+        self.assertEqual(list(folder.iterdir()), [target])
 
     def test_init_branch_validation_and_focus_branch_guard(self) -> None:
         # Mixing branched and unbranched subskills is rejected
