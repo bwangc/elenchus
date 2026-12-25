@@ -17,7 +17,6 @@ from .graph_widget import (
     render_interactive_graph_html,
     sync_graph_artifact,
 )
-from .media import download_image, search_wikimedia
 from .models import (
     VALID_DEVIL_ADVOCATE,
     VALID_DIFFICULTIES,
@@ -375,6 +374,9 @@ def _cmd_profile(args: argparse.Namespace, store: SessionStore) -> int:
 
 
 def _cmd_media(args: argparse.Namespace, store: SessionStore) -> int:
+    # Here because it loads urllib, http, ssl and email, which no other command needs.
+    from .media import download_image, search_wikimedia
+
     results = search_wikimedia(args.query, limit=args.limit, width=args.width)
     if not results:
         print(f"No matching Wikimedia Commons images found for {args.query!r}.")
