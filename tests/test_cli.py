@@ -1049,7 +1049,7 @@ class TestTutorCLI(unittest.TestCase):
 
         # Attributes, then the ways the script sets a class: className, classList and el(..., { class: ... }).
         found = re.findall(r"""class="([^"]+)"|class(?:Name|List\.\w+)?(?: = |: |\()([^,;]+)""", page)
-        used = {c for attr, js in found for names in [attr, *re.findall(r"'([^']+)'", js)] for c in names.split()}
+        used = {c for attr, js in found for names in [attr, *re.findall(r"""["']([^"']+)["']""", js)] for c in names.split()}
         _, tailwind, widget = re.findall(r"<style>(.*?)</style>", page, re.S)
         # Equal both ways: a class without a rule does nothing, and a rule without its class is left over.
         # card-body has no style anywhere, and codex-inline gets its own in graph_codex.css.
