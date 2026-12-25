@@ -25,7 +25,7 @@ from tutor_engine.rules import (
     set_focus,
     start_final_assessment,
 )
-from tutor_engine.storage import SessionStore
+from tutor_engine.storage import SessionStore, _decode_session
 
 NOW = datetime.now(timezone.utc)
 
@@ -526,6 +526,25 @@ class TestReviewCLI(unittest.TestCase):
         for text in ("[MIXED]", "[REPAIR]", "Q: Why inverses?", "Q: What undoes 3?"):
             self.assertIn(text, history)
         self.assertEqual(len(SessionStore(self.dir).load("alg").misconceptions), 1)
+
+    def test_an_answer_reads_each_course_once(self) -> None:
+        (self.dir / "bad.json").write_text("{", encoding="utf-8")
+        texts = ("--question", "Why {}?", "--gap", "forgot the cause")
+        for action, outcome in (("log", "partial"), ("fix", "fail")):
+            read, out, err = [], io.StringIO(), io.StringIO()
+
+            def decode(data: bytes, slug: str) -> Session:
+                read.append(slug)
+                return _decode_session(data, slug)
+
+            question = [text.format(action) for text in texts]
+            with patch("tutor_engine.storage._decode_session", decode), redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(cli_main([
+                    "--state-dir", str(self.dir), "review", action, "alg", "groups", "--outcome", outcome, *question,
+                ]), 0)
+            self.assertEqual(sorted(read), ["alg", "bad", "bio"], action)
+            self.assertEqual(err.getvalue().count("damaged session 'bad'"), 1)
+            self.assertTrue(out.getvalue().endswith(self.cli("review")), "must match what a fresh read shows")
 
     def test_read_only_views_write_nothing(self) -> None:
         before = self.snapshot()
