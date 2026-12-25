@@ -23,6 +23,8 @@ saved to `state/<slug>.json`.
   --subskill "b1/s1:Full Subskill Name|Punchy Name" --subskill "b2/s2:Subskill 2"
 ```
 
+In a branched course every command takes a skill as `s1` or `b1/s1`.
+
 ## Diagnostic Phase
 
 ```bash
