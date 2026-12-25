@@ -29,6 +29,7 @@ from .models import (
     VALID_THESIS_STATUSES,
     Session,
     Subskill,
+    clip,
     utc_now_iso,
 )
 from .renderer import (
@@ -73,6 +74,11 @@ def _parse_kv(raw: str, sep: str = ":") -> tuple[str, str]:
         raise ValueError(f"Expected 'id{sep}Name' format, got {raw!r}.")
     left, right = raw.split(sep, 1)
     return left.strip(), right.strip()
+
+
+def _snake(value: str) -> str:
+    """Accept 'flaw-find' for 'flaw_find'."""
+    return value.replace("-", "_")
 
 
 def _set_goal(session: Session, subskill_id: str, goal: str) -> Subskill:
@@ -459,6 +465,11 @@ def _print_next_action(session: Session, plan: Optional[dict[str, Any]] = None) 
             print(f"  - {line}")
     if plan.get("log_with"):
         print(f"LOG WITH: {plan['log_with']}")
+        if "--recall" in plan["log_with"]:
+            print(
+                "  partial if any part you asked for was vague, missing or \"I forget\", or you asked why and got no reason (odds, or the same answer again, are not one). "
+                "prompted if your question or your last few messages gave any of it away."
+            )
 
 
 def _cmd_next(args: argparse.Namespace, store: SessionStore) -> int:
@@ -516,14 +527,30 @@ def _cmd_place(args: argparse.Namespace, store: SessionStore) -> int:
     if args.link:
         print(f"Linked and synced interactive knowledge graph -> {session.graph_artifact}")
     print(render_skill_map(session))
-    print(
-        "Before the first lesson question, go back over every opening answer in a sentence or two each: "
-        "right, half right, or wrong, and why."
-    )
+    _print_opening_recap(session)
     print(f"Proposed starting focus: {session.current_focus} (let the user override).")
     print("")
     _print_next_action(session)
     return 0
+
+
+def _print_opening_recap(session: Session) -> None:
+    """What the learner is owed after the opening questions: a verdict on each answer, and which levels are guesses."""
+    active = {s.id for s in session.active_subskills()}
+    asked = [d for d in session.diagnostic_log if d.get("subskill_id") in active]
+    verdict = {"pass": "right", "partial": "half right", "fail": "wrong or not known"}
+    print(
+        "Before the first lesson question, go back over every opening answer in a sentence or two each: "
+        "right, half right, or wrong, and why. Give the correct fact or number wherever they missed it or were unsure, "
+        "and leave out only the reasoning you are about to teach."
+    )
+    if first := session.destination.get("first"):
+        print(f"  - the question the course ends on. A: {clip(first)}")
+    for d in asked:
+        texts = [f"{tag}{clip(d[key])}" for tag, key in (("Q: ", "question"), ("A: ", "answer"), ("", "summary")) if d.get(key)]
+        print(f"  - {verdict[d['outcome']]}. {' | '.join(texts)}")
+    if guesses := [s.id for s in session.active_subskills() if s.id not in {d["subskill_id"] for d in asked}]:
+        print(f"Never asked about, so tell them these levels are guesses: {', '.join(guesses)}")
 
 
 def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
@@ -1160,13 +1187,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("slug")
     sp.add_argument("subskill")
     sp.add_argument("--outcome", required=True, choices=VALID_OUTCOMES)
-    sp.add_argument("--kind", default="apply", choices=VALID_KINDS)
-    sp.add_argument("--recall", default="unprompted", choices=VALID_RECALL_MODES)
+    sp.add_argument("--kind", default="apply", type=_snake, choices=VALID_KINDS)
+    sp.add_argument("--recall", default="unprompted", type=_snake, choices=VALID_RECALL_MODES)
     sp.add_argument("--review", action="store_true", help="Mark this check as an unannounced spaced review")
     sp.add_argument("--devil-advocate", default="not_tested", choices=VALID_DEVIL_ADVOCATE)
     sp.add_argument(
         "--flaw",
         default=None,
+        type=_snake,
         choices=VALID_OPEN_FLAWS,
         help="Structured flaw tag for non-passes in 'open' mode (enforces anti-orthodoxy)",
     )
@@ -1193,9 +1221,9 @@ def build_parser() -> argparse.ArgumentParser:
         rv.add_argument("--answer", default="", help="What the learner said, in their words")
         rv.add_argument("--gap", default="", help="What was missing or wrong (required unless the outcome is pass)")
         rv.set_defaults(func=_cmd_review_answer)
-    rv_log.add_argument("--kind", default="apply", choices=VALID_KINDS)
+    rv_log.add_argument("--kind", default="apply", type=_snake, choices=VALID_KINDS)
     rv_log.add_argument("--facet", default=None, help="Competency facet id tested")
-    rv_log.add_argument("--flaw", default=None, choices=VALID_OPEN_FLAWS, help="Flaw tag for non-passes in open mode")
+    rv_log.add_argument("--flaw", default=None, type=_snake, choices=VALID_OPEN_FLAWS, help="Flaw tag for non-passes in open mode")
     rv_log.add_argument("--add-mc", action="append", help="Also log a misconception on this subskill (repeatable)")
     rv_log.add_argument("--resolve-mc", action="append", help="Also resolve misconception id(s) (repeatable)")
     rv_skip = rv_sub.add_parser("skip", help="Leave a course or skill out for 12 hours")
@@ -1221,7 +1249,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--reason",
         default="after_failures",
-        choices=["user_override", "after_failures", "new_material"],
+        help="user_override (they said 'just tell me'), after_failures, new_material, or a few words of your own",
     )
     sp.add_argument("--note", default="", help="Brief summary of concept explained")
     sp.set_defaults(func=_cmd_explain)

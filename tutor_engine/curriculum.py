@@ -22,7 +22,10 @@ from .spaced_review import SITTING_GAP, is_cold, waits_until
 def active_skill(session: Session, sid: str) -> Subskill:
     sub = session.get_subskill(sid)
     if session.active_branch and sub.branch != session.active_branch:
-        raise ValueError(f"'{sid}' is outside the active branch '{session.active_branch}'. Switch branches first.")
+        raise ValueError(
+            f"'{sid}' is outside the active branch '{session.active_branch}'. "
+            f"Switch first: ./tutor branch {session.slug} {sub.branch}"
+        )
     return sub
 
 

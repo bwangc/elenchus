@@ -123,7 +123,7 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 
 `./tutor` prints what is missing for the next level, so there is no need to memorize this.
 
-- **Up to 3**: two passes since the last level change, at least one unprompted.
+- **Up to 3**: two passes since the last level change, at least one unprompted. In every step the latest pass must be unprompted too, except in embodied courses.
 - **3 to 4**: two unprompted passes, one that uses the idea (any kind but `recall`), and one on a later day than the last practice.
 - **4 to 5**: also an edge case or adversarial question (or a defended devil's advocate) and a teach-back. In `open` mode: `steelman`, `adversarial`, or `source_critique`, plus `teach_back`, `crux`, or `synthesis`.
 - **Embodied**: a real rep (`--kind exercise`) for 3, two on different days for 4, another for 5.

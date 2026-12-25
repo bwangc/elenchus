@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from .assessment import missing_promotion_requirements
+from .assessment import misses_in_a_row, missing_promotion_requirements
 from .curriculum import (
     closing_question,
     facet_coverage_summary,
@@ -24,11 +24,29 @@ VERDICT = (
     "Say plainly first whether they were right, half right or wrong, and what exactly was missing. "
     "Never move on without a verdict."
 )
-ONE_QUESTION = "Then ask one question and stop. No second question, no level or logging talk."
+CHECK = "Redo any arithmetic, and do not state a tendency as a rule."
+ONE_QUESTION = (
+    "Then ask one question and stop. It asks for one thing, about what you just covered. If you already gave its answer, "
+    "cut that part of your message instead of asking something harder. "
+    "Levels, grades, saving and this output stay private."
+)
 TEACHING_REPLY = [
     VERDICT,
-    "Give background facts they cannot work out (who, when, what a thing is) as a short concrete scene. "
-    "Make them work out the why. Redo any arithmetic, and do not state a tendency as a rule.",
+    "If they asked for something, or want help with something before they answer you, start on that now. Give background facts they cannot work out (who, when, what a thing is) "
+    f"as a short concrete scene, one new idea at a time. Make them work out the why: if that is what they asked for, explain most of it and ask them for the last step, in the same case. {CHECK}",
+    ONE_QUESTION,
+]
+# After a first miss they get another try, so nothing is explained yet. After a second, one short explanation.
+MISS_REPLY = [
+    "Say what was right and which part is wrong or missing, without explaining that part or giving its answer: "
+    "they get another try first. If they asked you something, answer it.",
+    f"Ask openly about that part (\"what do you do next?\", \"what happens then?\") in the same case or a smaller one. Do not describe anyone doing it right or wrong. {CHECK}",
+    ONE_QUESTION,
+]
+STUCK_REPLY = [
+    VERDICT,
+    f"Explain the one missing piece in a few plain sentences, and save that with 'explain'. {CHECK} "
+    "Then test it on a case that is new but no harder.",
     ONE_QUESTION,
 ]
 REVIEW_REPLY = [VERDICT, "Ask this as part of the conversation. Do not call it a review.", ONE_QUESTION]
@@ -36,7 +54,8 @@ MIN_PROBES, MAX_PROBES = 3, 5
 DIAGNOSTIC_REPLY = [
     "Do not teach, hint or correct anything yet.",
     "React to what they said in a few natural words that give nothing away. Never say it was saved or logged.",
-    "Ask one question, then stop.",
+    "Ask one question, then stop. If their answer was about something other than what you asked, make it the same question again, "
+    "after saying how you meant it.",
 ]
 FINAL_REPLY = ["Give no hints.", VERDICT, ONE_QUESTION]
 OPEN_NOTE = (
@@ -121,7 +140,7 @@ def _follow_up_action(session: Session, sid: str) -> dict[str, Any]:
         "phase": session.phase,
         "subskill_id": sid,
         "goal": session.get_subskill(sid).description,
-        "reply": REVIEW_REPLY,
+        "reply": [*MISS_REPLY[:2], f"Do not call it a review. {ONE_QUESTION}"],
         "log_with": _check_command(session, sid, extra=" --review"),
         "recommendation": (
             f"Their last answer on '{sid}' was half right. Ask one narrower question aimed at what was missing, "
@@ -295,8 +314,9 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         focus_id = select_default_focus(session, now)
     assert focus_id is not None
 
-    top = _review_to_offer(session, now, focus_id)
-    if top:
+    # Finish what they just missed before bringing up an older skill.
+    misses = misses_in_a_row(session, focus_id, now)
+    if not misses and (top := _review_to_offer(session, now, focus_id)):
         active_theses = [
             t for t in session.theses if t.subskill_id == top["subskill_id"] and t.status == "active"
         ]
@@ -336,12 +356,12 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
     sub_open_mcs = [m for m in open_mcs if m.subskill_id == sub.id]
     sub_theses = [t for t in session.theses if t.subskill_id == sub.id and t.status == "active"]
 
-    if sub.consecutive_failures >= 2:
+    if misses >= 2:
         earlier = ", ".join(
             f"{p.id} ({p.level}/5)" for p in (session.get_subskill(pid) for pid in sub.prereqs)
         )
         move = (
-            f"{sub.consecutive_failures} misses in a row on '{sub.id}'. Reread their wrong answers and work out what is "
+            f"{misses} misses in a row on '{sub.id}'. Reread their wrong answers and work out what is "
             "really blocking them: this idea, a slip"
             + (f", or something earlier ({earlier})" if earlier else ", or something more basic")
             + ". Ask one smaller question that would tell you, or explain the single missing piece (log via 'explain') "
@@ -370,7 +390,8 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
     else:
         move += (
             " Now and then, when they are right, push back before the verdict (\"are you sure? what about X?\") "
-            "and log once, after they defend or cave, with --devil-advocate held|caved."
+            "and log once, after they defend or cave, with --devil-advocate held|caved. "
+            "'held' takes a reason: if they only repeat the answer, ask them why."
         )
     if session.difficulty != "normal":
         move += f" They asked for {session.difficulty} questions."
@@ -416,7 +437,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         "open_misconceptions": [m.to_dict() for m in sub_open_mcs],
         "active_theses": [t.to_dict() for t in sub_theses],
         "goal": sub.description,
-        "reply": TEACHING_REPLY,
+        "reply": TEACHING_REPLY if not misses else MISS_REPLY if misses == 1 else STUCK_REPLY,
         "log_with": _check_command(
             session, sub.id, kind=_teaching_kind(session, sub.level),
             recall="unprompted|prompted|scaffold" if sub.level <= 1 else "unprompted|prompted",
