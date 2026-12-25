@@ -1113,7 +1113,7 @@ def build_parser() -> argparse.ArgumentParser:
     action.add_argument(
         "--link",
         default=None,
-        help="Link an existing HTML artifact path so every session save auto-syncs STATE/GRAPH",
+        help="Link an existing HTML artifact path so every session save renders it again (hand edits are lost)",
     )
     action.add_argument(
         "--unlink",
