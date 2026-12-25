@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import html
 import http.client
 import json
@@ -14,8 +15,6 @@ import urllib.request
 import zlib
 from pathlib import Path
 from typing import Any
-
-from .files import atomic_write
 
 USER_AGENT = "Elenchus/1.0 (local educational CLI)"
 WIKIMEDIA_API = "https://commons.wikimedia.org/w/api.php"
@@ -63,7 +62,7 @@ def _fetch(url: str, seconds: float, **headers: str) -> bytes:
 
     def work() -> None:
         try:
-            with urllib.request.urlopen(req, timeout=min(10, seconds)) as resp:
+            with urllib.request.urlopen(req, timeout=min(20, seconds)) as resp:
                 done.append(resp.read())
         except Exception as exc:
             done.append(exc)
@@ -113,16 +112,18 @@ def search_wikimedia(
     body = _fetch(f"{WIKIMEDIA_API}?{params}", timeout, **{"Accept-Encoding": "gzip"})
     try:
         if body.startswith(b"\x1f\x8b"):
-            body = zlib.decompress(body, wbits=31)  # 31 = gzip
+            body = gzip.decompress(body)
         data = json.loads(body.decode("utf-8"))
-    except (zlib.error, ValueError) as exc:
+    except (OSError, EOFError, zlib.error, ValueError) as exc:
         raise OSError(
             "Wikimedia's answer could not be read. A Wi-Fi sign-in page or a proxy may be in the way."
         ) from exc
     if "error" in data:
         # Comes as HTTP 200. Unchecked, "search is too busy" would read as "no such picture".
         error = data["error"]
-        raise OSError(f"Wikimedia: {_clean_html(error.get('info') or error.get('code') or 'unknown error')}")
+        if isinstance(error, dict):
+            error = error.get("info") or error.get("code")
+        raise OSError(f"Wikimedia: {_clean_html(str(error))}")
 
     pages = list((data.get("query") or {}).get("pages", {}).values())
     pages.sort(key=lambda p: p.get("index", 999))
@@ -166,5 +167,7 @@ def download_image(url: str, dest: str | Path, timeout: int = 60) -> Path:
     `timeout` limits the whole request.
     """
     out = Path(dest).expanduser().resolve()
-    atomic_write(out, _fetch(url, timeout))
+    data = _fetch(url, timeout)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(data)
     return out
