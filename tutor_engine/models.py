@@ -54,6 +54,8 @@ APPLIED_KINDS = set(VALID_KINDS) - {"recall"}
 # Expanding spaced-review intervals in days. The first means the next day (see next_day).
 DAY_INTERVALS = [0.5, 3, 7, 14, 30]
 
+FAR_FUTURE = datetime.max.replace(tzinfo=timezone.utc)
+
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -78,8 +80,11 @@ def clip(text: str, limit: int = 160) -> str:
 
 def next_day(at: datetime) -> datetime:
     """The earliest a skill touched at this time can be answered cold: a new local day, 6 hours on."""
-    midnight = datetime.combine(at.astimezone().date() + timedelta(days=1), time.min).astimezone()
-    return max(at + timedelta(hours=6), midnight)
+    try:
+        midnight = datetime.combine(at.astimezone().date() + timedelta(days=1), time.min).astimezone()
+        return max(at + timedelta(hours=6), midnight)
+    except (OverflowError, ValueError):  # local time falls outside years 1-9999
+        return at + timedelta(days=1) if at.year == 1 else FAR_FUTURE
 
 
 @dataclass
@@ -132,7 +137,7 @@ class Thesis:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Thesis":
-        return cls(**data)
+        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
 
 @dataclass
@@ -152,7 +157,7 @@ class Misconception:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Misconception":
-        return cls(**data)
+        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
 
 @dataclass
@@ -193,7 +198,7 @@ class Subskill:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Subskill":
-        return cls(**data)
+        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
 
 INTEGRATIVE = "*integrative"  # never a valid skill id
@@ -215,7 +220,7 @@ class FinalAssessmentState:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "FinalAssessmentState":
-        return cls(**data)
+        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
 
 @dataclass

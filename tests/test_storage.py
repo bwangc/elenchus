@@ -194,3 +194,47 @@ class TestSessionStore(unittest.TestCase):
         self.path.write_text(json.dumps(data), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Invalid embodied flag"):
             self.store.load("demo")
+
+    def test_unknown_fields_from_a_newer_version_are_ignored(self) -> None:
+        data = json.loads(self.path.read_bytes())
+        data["theses"] = [{"id": "t1", "subskill_id": "a", "claim": "C", "created_at": "", "created_turn": 1,
+                           "updated_at": ""}]
+        data["misconceptions"] = [{"id": "m1", "subskill_id": "a", "description": "D", "detected_at": "",
+                                   "detected_turn": 1}]
+        data["branch_assessments"] = {"b": {"attempt_number": 2}}
+        for entry in (data["subskills"][0], data["theses"][0], data["misconceptions"][0],
+                      data["final_assessment"], data["branch_assessments"]["b"]):
+            entry["from_the_future"] = 1
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        session = self.store.load("demo")
+        self.assertEqual((session.subskills[0].level, session.theses[0].claim, session.misconceptions[0].description,
+                          session.branch_assessments["b"].attempt_number), (1, "C", "D", 2))
+
+        for bad in ({"subskills": ["x"]}, {"theses": [["x"]]}, {"misconceptions": [None]},
+                    {"final_assessment": []}, {"branch_assessments": {"b": "x"}}):
+            self.path.write_text(json.dumps({**data, **bad}), encoding="utf-8")
+            with self.subTest(bad), self.assertRaisesRegex(ValueError, "Invalid session data"):
+                self.store.load("demo")
+
+    def assert_only_bad_is_damaged(self) -> None:
+        sessions, damaged = self.store.scan_sessions()
+        self.assertEqual([s.slug for s in sessions], ["demo"])
+        self.assertEqual([slug for slug, _ in damaged], ["bad"])
+        for command in ("list", "start", "review"):
+            with self.subTest(command):
+                self.assertIn("damaged session 'bad'", self.cli(command).stderr)
+
+    def test_a_directory_named_like_a_course_does_not_block_the_others(self) -> None:
+        (self.root / "bad.json").mkdir()
+        self.assert_only_bad_is_damaged()
+
+    def test_an_unreadable_course_does_not_block_the_others(self) -> None:
+        bad = self.root / "bad.json"
+        bad.write_bytes(self.path.read_bytes())
+        bad.chmod(0o000)
+        try:
+            if os.access(bad, os.R_OK):
+                self.skipTest("file permissions are not enforced here")
+            self.assert_only_bad_is_damaged()
+        finally:
+            bad.chmod(0o600)

@@ -15,6 +15,7 @@ from .curriculum import facet_coverage_summary
 from .graph import SkillGraph
 from .models import (
     DAY_INTERVALS,
+    FAR_FUTURE,
     VALID_KINDS,
     VALID_OPEN_FLAWS,
     VALID_OUTCOMES,
@@ -159,7 +160,10 @@ def _answerable_at(session: Session, sub: Subskill) -> Optional[datetime]:
         or seen is None
     ):
         return None
-    times = [seen + timedelta(days=review_day_threshold(sub))]
+    try:
+        times = [seen + timedelta(days=review_day_threshold(sub))]
+    except OverflowError:
+        times = [FAR_FUTURE]
     if checked := parse_utc_iso(sub.last_checked_at):
         times.append(next_day(checked))
     times += [until for key in ("*", sub.id) if (until := parse_utc_iso(session.review_skips.get(key)))]
@@ -205,7 +209,7 @@ def pick_next(sessions: list[Session], now: Optional[datetime] = None) -> Option
 # Saving answers
 
 def _fix_command(slug: str, sid: str) -> str:
-    return f'./tutor review fix {slug} {sid} --outcome pass|fail --question "..." [--gap "..."]'
+    return f"./tutor review fix {slug} {sid} --outcome pass|fail --question '...' [--gap '...']"
 
 
 def _refuse_ineligible(session: Session, sub: Subskill, outcome: str, now: datetime) -> None:
@@ -392,7 +396,11 @@ def set_skip(session: Session, key: str, undo: bool = False, now: Optional[datet
 # Mentor views
 
 def _local(at: datetime) -> str:
-    return at.astimezone().strftime("%Y-%m-%d %H:%M")
+    try:
+        at = at.astimezone()
+    except (OverflowError, ValueError):  # local time falls outside years 1-9999
+        pass
+    return at.strftime("%Y-%m-%d %H:%M")
 
 
 def _recap_lines(entries: list[Entry]) -> list[str]:
@@ -476,7 +484,7 @@ def _ask_lines(pick: Pick, number: int) -> list[str]:
         "  3. Conceptual only: no instrument, workout or audio. If nothing conceptual is left, run:",
         f"     ./tutor review skip {session.slug}/{sub.id}",
         f"Then run: ./tutor review log {session.slug} {sub.id} --outcome pass|partial|fail "
-        f'--question "..." --answer "<their words>" [--gap "..."] [--kind apply]{optional}',
+        f"--question '...' --answer '<their words>' [--gap '...'] [--kind apply]{optional}",
         "--gap is required unless the answer passed.",
     ]
 

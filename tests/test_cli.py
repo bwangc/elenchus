@@ -1569,6 +1569,19 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertTrue(out.endswith(self.run_cli("next", "course")[1]))
 
+    def test_history_limit_zero_is_empty_and_negative_is_refused(self) -> None:
+        self.init_course()
+        self.assertEqual(self.run_cli("history", "course"), (0, "No check history yet.\n", ""))
+        self.run_cli("place", "course", "a=2", "b=1")
+        for question in ("First?", "Second?"):
+            self.run_cli("check", "course", "a", "--outcome", "pass", "--question", question)
+        self.assertEqual(self.run_cli("history", "course", "--limit", "0"), (0, "", ""))
+        latest = self.run_cli("history", "course", "--limit", "1")[1]
+        self.assertIn("Second?", latest)
+        self.assertNotIn("First?", latest)
+        self.assertEqual(self.run_cli("history", "course", "--limit", "-1"),
+                         (1, "", "Error: --limit must be 0 or greater.\n"))
+
     def test_list_and_summary_report_retention(self) -> None:
         self.init_course()
         self.run_cli("place", "course", "a=2", "b=1")

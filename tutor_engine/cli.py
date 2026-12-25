@@ -1068,12 +1068,13 @@ def _cmd_summary(args: argparse.Namespace, store: SessionStore) -> int:
 
 
 def _cmd_history(args: argparse.Namespace, store: SessionStore) -> int:
+    if args.limit < 0:
+        raise ValueError("--limit must be 0 or greater.")
     session = store.load(args.slug)
-    checks = session.checks[-args.limit :]
-    if not checks:
+    if not session.checks:
         print("No check history yet.")
         return 0
-    for c in checks:
+    for c in session.checks[-args.limit :] if args.limit else []:
         rev = {"cold": " [MIXED]", "repair": " [REPAIR]"}.get(c.mixed, " [REVIEW]" if c.is_review else "")
         da = f" [DA:{c.devil_advocate}]" if c.devil_advocate != "not_tested" else ""
         flaw = f" flaw={c.flaw}" if c.flaw else ""
