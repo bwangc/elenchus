@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Optional
@@ -30,6 +31,7 @@ from .models import (
 from .spaced_review import SITTING_GAP, apply_fire_credit, apply_fire_penalty, has_cold_pass, is_cold, rested_days, waits_until
 
 RETAKE_DAYS = 30
+SHOWN_PASSES = 12
 
 
 @dataclass
@@ -446,6 +448,42 @@ def _evidence_line(session: Session, sub: Subskill, entry: dict[str, Any]) -> st
     return f"  t{entry.get('turn')} {entry.get('kind')}({entry.get('recall')}{facet}{later}): {said or 'nothing saved'}"
 
 
+def _shows(entry: dict[str, Any]) -> set[tuple[Any, bool]]:
+    """What a pass is evidence of. An unaided pass also stands in for a helped one of the same sort."""
+    what = {entry.get("kind"), entry.get("facet"), entry.get("cold") and "later day"}
+    if entry.get("devil_advocate") == "held":
+        what.add("held")
+    aided = (False, True) if entry.get("recall") == "unprompted" else (False,)
+    return {(w, a) for w in what if w for a in aided}
+
+
+def _evidence_lines(session: Session, sub: Subskill) -> list[str]:
+    """The newest passes, older ones that show something those do not, and a count of the rest.
+
+    Command output that runs too long is cut off, and the next action prints after this."""
+    older, shown = sub.evidence_since_level[:-SHOWN_PASSES], sub.evidence_since_level[-SHOWN_PASSES:]
+    seen = set().union(*map(_shows, shown))
+    kept: list[dict[str, Any]] = []
+    hidden: list[dict[str, Any]] = []
+    for entry in reversed(older):
+        if len(kept) < SHOWN_PASSES and not _shows(entry) <= seen:
+            kept.insert(0, entry)
+            seen |= _shows(entry)
+        else:
+            hidden.insert(0, entry)
+    lines = [_evidence_line(session, sub, e) for e in kept + shown]
+    if hidden:
+        kinds = ", ".join(f"{kind} {n}" for kind, n in Counter(e.get("kind") for e in hidden).items())
+        unaided = sum(e.get("recall") == "unprompted" for e in hidden)
+        later = sum(bool(e.get("cold")) for e in hidden)
+        reach = sum(c.turn >= (hidden[0].get("turn") or 0) for c in session.checks)
+        lines.insert(0, (
+            f"  {len(hidden)} older not shown ({kinds}; {unaided} unprompted, {later} on a later day). "
+            f"Read them, oldest first and in parts if long: ./tutor history {session.slug} --limit {reach}"
+        ))
+    return lines
+
+
 def _eligibility_guidance(session: Session, target_sub: Subskill, via_review: bool = False) -> list[str]:
     covered, uncovered = facet_coverage_summary(target_sub)
     next_lvl = target_sub.level + 1
@@ -454,7 +492,7 @@ def _eligibility_guidance(session: Session, target_sub: Subskill, via_review: bo
     lines_out = [
         f"PROMOTION ELIGIBLE {prefix}({target_sub.level} -> {next_lvl}, {next_label}) — DO NOT RUBBER-STAMP. "
         f"Minimum floor met ({len(target_sub.evidence_since_level)} checks since level {target_sub.level}):",
-        *(_evidence_line(session, target_sub, e) for e in target_sub.evidence_since_level),
+        *_evidence_lines(session, target_sub),
     ]
     if target_sub.description:
         lines_out.append(f"Subskill scope: {target_sub.description}")

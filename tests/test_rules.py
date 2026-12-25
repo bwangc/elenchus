@@ -130,6 +130,42 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(promo["new_level"], 3)
         self.assertEqual(s.get_subskill("s1").level, 3)
 
+    def test_a_long_audit_shows_the_newest_passes_and_the_only_ones_of_their_sort(self) -> None:
+        s = placed(target_level=5, focus="s1", s1=4, s2=5, s3=5)
+        add_facet(s, "s1", "f1", "First facet")
+        rest(s, "s1")
+        for number in range(1, 13):
+            kind = {1: "teach_back", 2: "edge_case"}.get(number, "apply")
+            res = record_check(
+                s, "s1", "pass", kind=kind, facet="f1" if number == 3 else None,
+                devil_advocate="held" if number == 5 else "not_tested",
+                question=f"Question {number}?", answer=f"Answer {number}.",
+            )
+        audit = "\n".join(res.guidance)
+        self.assertEqual(audit.count("| A: Answer"), 12)
+        self.assertNotIn("not shown", audit)
+
+        record_check(s, "s2", "pass", question="Another skill?", answer="Yes.")
+        for number in range(13, 41):
+            res = record_check(s, "s1", "pass", question=f"Question {number}?", answer=f"Answer {number}.")
+        audit = "\n".join(res.guidance)
+        self.assertIn("(40 checks since level 4)", audit)
+        shown = [n for n in range(1, 41) if f"| A: Answer {n}." in audit]
+        # teach_back on a later day, edge_case, the facet and the held one, then the newest 12
+        self.assertEqual(shown, [1, 2, 3, 5, *range(29, 41)])
+        self.assertIn("24 older not shown (apply 24; 24 unprompted, 0 on a later day)", audit)
+        # Turn 4 is the oldest one left out, and the other skill's answer sits in between.
+        reach = len(s.checks) - next(i for i, c in enumerate(s.checks) if c.question == "Question 4?")
+        self.assertIn(f"./tutor history test-topic --limit {reach}", audit)
+        self.assertIn("PRE-PROMOTE AUDIT", res.guidance[-1])
+
+    def test_a_long_audit_fits_when_every_pass_is_of_a_new_sort(self) -> None:
+        s = placed(focus="s1", s1=2, s2=4, s3=4)
+        for number in range(40):
+            add_facet(s, "s1", f"f{number}", "One of many")
+            res = record_check(s, "s1", "pass", facet=f"f{number}", question="电" * 400, answer=f"{number}" + "电" * 400)
+        self.assertLess(len("\n".join(res.guidance).encode()), 28_000)
+
     def test_a_helped_answer_cannot_be_the_one_that_raises_the_level(self) -> None:
         s = placed(focus="s1", s1=1)
         record_check(s, "s1", "pass", recall="unprompted")
