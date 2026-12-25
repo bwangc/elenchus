@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import re
 import time
 import tempfile
 import unittest
@@ -573,6 +572,8 @@ class TestTutorCLI(unittest.TestCase):
         self.assertNotIn('"u":', run("graph", "pulse", "--codex", "-"))
 
     def test_focus_pulse_only_fades_opacity(self) -> None:
+        import re
+
         self.run_cli("init", "glow", "--topic", "Glow", "--mode", "exact", "--subskill", "a:First")
         for host in ("--html", "--codex", "--claude"):
             page = self.run_cli("graph", "glow", host, "-")[1]
