@@ -238,9 +238,12 @@ def _damage_warnings(damaged: list[tuple[str, str]]) -> list[str]:
     ]
 
 
-def _warn_damaged(damaged: list[tuple[str, str]]) -> None:
-    for warning in _damage_warnings(damaged):
+def _warn_damaged(damaged: list[tuple[str, str]], room: float = float("inf")) -> float:
+    """Print the warnings that fit and return the bytes they took."""
+    warnings = _fit(_damage_warnings(damaged), room, "Warnings that did not fit here: {}. Run './tutor list' to see them all.")
+    for warning in warnings:
         print(warning, file=sys.stderr)
+    return _size(warnings)
 
 
 def _cmd_list(args: argparse.Namespace, store: SessionStore) -> int:
@@ -286,11 +289,11 @@ def _print_courses(
         notes.append(f"Reviews due: {due}. Run './tutor review'.")
     if held := review.retention_line(sessions):
         notes.append(held)
-    room -= _size(notes + _damage_warnings(damaged))
+    # Half at most, so a folder full of damaged files cannot push out the courses that still work.
+    room -= _warn_damaged(damaged, room / 2) + _size(notes)
     rows = _fit(rows, room, "  (Courses that did not fit here: {}. Run './tutor list' to see them all.)")
     for line in rows + notes:
         print(line)
-    _warn_damaged(damaged)
     return room - _size(rows)
 
 
@@ -350,7 +353,7 @@ def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
 def _cmd_profile(args: argparse.Namespace, store: SessionStore) -> int:
     if args.brief and args.all:
         raise ValueError("Choose --brief for transfer skills or --all for the full profile.")
-    sessions = [store.load(args.only)] if args.only else store.list_sessions()
+    sessions = [store.load(args.only)] if args.only is not None else store.list_sessions()
     excluded = set(args.exclude or [])
     if args.json:
         print(

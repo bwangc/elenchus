@@ -1230,12 +1230,17 @@ class TestTutorCLI(unittest.TestCase):
         only = self.run_cli("profile", "--brief", "--only", slugs[0])[1]
         self.assertIn(f"Position on {slugs[0]} ", only)
         self.assertNotIn(slugs[1], only)
-        self.assertNotEqual(self.run_cli("profile", "--only", "nope")[0], 0)
+        for missing in ("nope", ""):
+            self.assertNotEqual(self.run_cli("profile", "--only", missing)[0], 0)
 
         add("longest", "Long topic " * 2000, "Short")
         listed = start().split("SAVED COURSES")[1]
         self.assertIn("did not fit here: 1. Run './tutor list'", listed)
         self.assertIn("\n  course-00 ", listed)
+
+        for i in range(200):
+            (self.state_dir / f"bad{i}.json").write_text("{broken")
+        self.assertIn("\n  course-00 ", start())
 
     def test_next_action_printer_handles_new_and_missing_keys(self) -> None:
         session = Session(slug="s", topic="S", created_at="", updated_at="", mode="exact",
