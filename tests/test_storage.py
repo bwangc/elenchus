@@ -195,8 +195,14 @@ class TestSessionStore(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid embodied flag"):
             self.store.load("demo")
 
-    def test_unknown_fields_from_a_newer_version_are_ignored(self) -> None:
+    def test_unknown_fields_from_a_newer_version_are_preserved(self) -> None:
         data = json.loads(self.path.read_bytes())
+        data["future_top"] = {"v": 2}
+        data["checks"] = [{
+            "id": "chk-0001", "turn": 1, "timestamp": "2026-01-01T00:00:00+00:00",
+            "subskill_id": "a", "phase": "teaching", "outcome": "pass", "kind": "explain",
+            "recall": "unprompted", "from_the_future": "c",
+        }]
         data["theses"] = [{"id": "t1", "subskill_id": "a", "claim": "C", "created_at": "", "created_turn": 1,
                            "updated_at": ""}]
         data["misconceptions"] = [{"id": "m1", "subskill_id": "a", "description": "D", "detected_at": "",
@@ -204,11 +210,23 @@ class TestSessionStore(unittest.TestCase):
         data["branch_assessments"] = {"b": {"attempt_number": 2}}
         for entry in (data["subskills"][0], data["theses"][0], data["misconceptions"][0],
                       data["final_assessment"], data["branch_assessments"]["b"]):
-            entry["from_the_future"] = 1
+            entry["from_the_future"] = {"note": "important"}
         self.path.write_text(json.dumps(data), encoding="utf-8")
         session = self.store.load("demo")
         self.assertEqual((session.subskills[0].level, session.theses[0].claim, session.misconceptions[0].description,
                           session.branch_assessments["b"].attempt_number), (1, "C", "D", 2))
+
+        # Saving twice (live + rotated backup) must keep every unknown field intact.
+        self.store.save(session)
+        session.turn += 1
+        self.store.save(session)
+        for saved_path in (self.path, self.root / ".backups" / "demo.json"):
+            saved = json.loads(saved_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["future_top"], {"v": 2})
+            self.assertEqual(saved["checks"][0]["from_the_future"], "c")
+            for entry in (saved["subskills"][0], saved["theses"][0], saved["misconceptions"][0],
+                          saved["final_assessment"], saved["branch_assessments"]["b"]):
+                self.assertEqual(entry["from_the_future"], {"note": "important"})
 
         for bad in ({"subskills": ["x"]}, {"theses": [["x"]]}, {"misconceptions": [None]},
                     {"final_assessment": []}, {"branch_assessments": {"b": "x"}}):
@@ -222,7 +240,9 @@ class TestSessionStore(unittest.TestCase):
         self.assertEqual([slug for slug, _ in damaged], ["bad"])
         for command in ("list", "start", "review"):
             with self.subTest(command):
-                self.assertIn("damaged session 'bad'", self.cli(command).stderr)
+                stderr = self.cli(command).stderr
+                self.assertIn("damaged session 'bad'", stderr)
+                self.assertNotIn("./tutor recover bad", stderr)
 
     def test_a_directory_named_like_a_course_does_not_block_the_others(self) -> None:
         (self.root / "bad.json").mkdir()
@@ -230,11 +250,15 @@ class TestSessionStore(unittest.TestCase):
 
     def test_an_unreadable_course_does_not_block_the_others(self) -> None:
         bad = self.root / "bad.json"
-        bad.write_bytes(self.path.read_bytes())
+        bad_bytes = self.path.read_text(encoding="utf-8").replace('"slug": "demo"', '"slug": "bad"').encode("utf-8")
+        bad.write_bytes(bad_bytes)
+        (self.root / ".backups" / "bad.json").write_bytes(bad_bytes)
         bad.chmod(0o000)
         try:
             if os.access(bad, os.R_OK):
                 self.skipTest("file permissions are not enforced here")
             self.assert_only_bad_is_damaged()
+            with self.assertRaisesRegex(ValueError, "Fix its permissions"):
+                self.store.recover("bad")
         finally:
             bad.chmod(0o600)

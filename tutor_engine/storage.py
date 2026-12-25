@@ -159,8 +159,15 @@ class SessionStore:
             if not restored.active_subskills():
                 raise ValueError(f"Recovery copy for '{slug}' has no active skills.")
             rollback = None
+            if path.is_dir():
+                raise ValueError(f"Cannot restore '{slug}': {path} is a directory. Move or remove it first.")
             if path.exists():
-                current = path.read_bytes()
+                try:
+                    current = path.read_bytes()
+                except OSError as exc:
+                    raise ValueError(
+                        f"Cannot read '{path}' before restoring ({exc}). Fix its permissions or move it aside first."
+                    ) from exc
                 try:
                     _decode_session(current, path.stem)
                 except ValueError:
@@ -188,7 +195,9 @@ class SessionStore:
                 sessions.append(_decode_session(path.read_bytes(), path.stem))
             except FileNotFoundError:
                 continue
-            except (OSError, ValueError) as exc:
+            except OSError as exc:
+                damaged.append((path.stem, f"cannot read file: {exc}"))
+            except ValueError as exc:
                 damaged.append((path.stem, str(exc)))
         sessions.sort(key=lambda s: s.updated_at, reverse=True)
         return sessions, damaged

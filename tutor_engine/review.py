@@ -164,7 +164,7 @@ def _answerable_at(session: Session, sub: Subskill) -> Optional[datetime]:
     try:
         times = [seen + timedelta(days=review_day_threshold(sub))]
     except OverflowError:
-        times = [FAR_FUTURE]
+        times = [max(seen, FAR_FUTURE)]
     if checked := parse_utc_iso(sub.last_checked_at):
         times.append(next_day(checked))
     times += [until for key in ("*", sub.id) if (until := parse_utc_iso(session.review_skips.get(key)))]

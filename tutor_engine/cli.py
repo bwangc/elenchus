@@ -198,7 +198,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     )
 
     def skill(raw: str) -> str:
-        return sanitize_slug(_skill_id(session, raw))
+        return _skill_id(session, raw) if "/" in raw else sanitize_slug(raw)
 
     for goal_raw in args.goal or []:
         sid, goal = _parse_kv(goal_raw)
@@ -259,7 +259,7 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
     if no_goal:
         print(
             f"Tip: no goal yet for {', '.join(no_goal)}. "
-            f"Set each with: ./tutor subskill goal {session.slug} <id> \"observable task\""
+            f"Set each with: ./tutor subskill goal {session.slug} <id> 'observable task'"
         )
     print("")
     _print_next_action(session)
@@ -268,7 +268,12 @@ def _cmd_init(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _damage_warnings(damaged: list[tuple[str, str]]) -> list[str]:
     return [
-        f"Warning: damaged session '{slug}' ({reason}). Run './tutor recover {slug}' to restore."
+        f"Warning: damaged session '{slug}' ({reason}). "
+        + (
+            "Fix file permissions or move the entry aside."
+            if reason.startswith("cannot read file:")
+            else f"Run './tutor recover {slug}' to restore."
+        )
         for slug, reason in damaged
     ]
 
@@ -816,10 +821,17 @@ def _cmd_branch(args: argparse.Namespace, store: SessionStore) -> int:
 def _cmd_subskill(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
     if args.sub_action == "add":
-        branch, slash, sid = args.id.partition("/")
-        branch = sanitize_slug(branch) if slash and branch.strip() else ""
-        if branch not in session.branches or args.branch not in (None, branch):
-            branch, sid = args.branch, args.id
+        branch, sid = args.branch, args.id
+        if session.branches and "/" in args.id:
+            raw_branch, _, raw_sid = args.id.partition("/")
+            if not (raw_branch.strip() and raw_sid.strip()):
+                raise ValueError(f"Invalid subskill id: {args.id!r}")
+            branch = sanitize_slug(raw_branch)
+            if args.branch is not None and sanitize_slug(args.branch) != branch:
+                raise ValueError(
+                    f"Conflicting branches '{branch}' (from '{args.id}') and '--branch {args.branch}'."
+                )
+            sid = raw_sid
         sub = add_subskill(
             session=session,
             subskill_id=sanitize_slug(sid),
@@ -858,7 +870,7 @@ def _cmd_destination(args: argparse.Namespace, store: SessionStore) -> int:
         store.save(session)
     lines = destination_lines(session)
     if not lines:
-        print(f"No destination question yet. Set one with: ./tutor destination {session.slug} --set \"question\"")
+        print(f"No destination question yet. Set one with: ./tutor destination {session.slug} --set 'question'")
         return 0
     print("\n".join(lines))
     if len(lines) == 1:

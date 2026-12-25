@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, Optional
@@ -92,7 +93,21 @@ def next_day(at: datetime) -> datetime:
         midnight = datetime.combine(at.astimezone().date() + timedelta(days=1), time.min).astimezone()
         return max(at + timedelta(hours=6), midnight)
     except (OverflowError, ValueError):  # local time falls outside years 1-9999
-        return at + timedelta(days=1) if at.year == 1 else FAR_FUTURE
+        return at + timedelta(days=1) if at.year == 1 else max(at, FAR_FUTURE)
+
+
+def _from_dict(cls: Any, data: dict[str, Any]) -> Any:
+    """Load a dataclass while keeping unknown fields from newer versions for round-trip saves."""
+    known = {k: v for k, v in data.items() if k in cls.__dataclass_fields__ and not k.startswith("_")}
+    obj = cls(**known)
+    obj._extra = {k: v for k, v in data.items() if k not in known}
+    return obj
+
+
+def _to_dict(obj: Any) -> dict[str, Any]:
+    data = asdict(obj)
+    extra = data.pop("_extra", {})
+    return {**extra, **data}
 
 
 @dataclass
@@ -117,14 +132,15 @@ class CheckRecord:
     question: str = ""  # what was asked
     answer: str = ""  # what the learner said, in their words
     rested_days: Optional[float] = None  # days since last checked or explained, 0 on the same day, None on old checks
+    _extra: dict[str, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return _to_dict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "CheckRecord":
         # Courses saved by other versions can carry fields this one does not have.
-        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+        return _from_dict(cls, data)
 
 
 @dataclass
@@ -139,13 +155,14 @@ class Thesis:
     crux: str = ""
     status: str = "active"  # active | revised | abandoned
     history: list[dict[str, Any]] = field(default_factory=list)
+    _extra: dict[str, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return _to_dict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Thesis":
-        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+        return _from_dict(cls, data)
 
 
 @dataclass
@@ -159,13 +176,14 @@ class Misconception:
     resolved_at: Optional[str] = None
     resolved_turn: Optional[int] = None
     resolution_note: str = ""
+    _extra: dict[str, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return _to_dict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Misconception":
-        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+        return _from_dict(cls, data)
 
 
 @dataclass
@@ -200,13 +218,14 @@ class Subskill:
     upward_penalty: float = 0.0  # FIRe upward failure penalty from failed component skills
     facets: dict[str, str] = field(default_factory=dict)  # facet_id -> description
     covered_facets: list[str] = field(default_factory=list)  # facets passed unprompted
+    _extra: dict[str, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return _to_dict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Subskill":
-        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+        return _from_dict(cls, data)
 
 
 INTEGRATIVE = "*integrative"  # never a valid skill id
@@ -222,13 +241,14 @@ class FinalAssessmentState:
     integrative_passed: bool = False
     failed_subskills: list[str] = field(default_factory=list)
     follow_up: str = ""  # a skill id, or INTEGRATIVE, still owed one narrower question after a half-right answer
+    _extra: dict[str, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return _to_dict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "FinalAssessmentState":
-        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+        return _from_dict(cls, data)
 
 
 @dataclass
@@ -267,6 +287,7 @@ class Session:
     # The question the course ends on: {"question", "first", "first_at", "last", "last_at"}
     destination: dict[str, str] = field(default_factory=dict)
     _loaded_digest: Optional[bytes] = field(default=None, init=False, repr=False, compare=False)
+    _extra: dict[str, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def get_subskill(self, subskill_id: str) -> Subskill:
         for s in self.subskills:
@@ -287,6 +308,7 @@ class Session:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **copy.deepcopy(self._extra),
             "slug": self.slug,
             "topic": self.topic,
             "created_at": self.created_at,
@@ -322,7 +344,7 @@ class Session:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Session":
-        return cls(
+        session = cls(
             slug=data["slug"],
             topic=data["topic"],
             created_at=data["created_at"],
@@ -357,3 +379,6 @@ class Session:
             explained_at=data.get("explained_at", {}),
             destination=data.get("destination", {}),
         )
+        known = {k for k in cls.__dataclass_fields__ if not k.startswith("_")}
+        session._extra = {k: v for k, v in data.items() if k not in known}
+        return session

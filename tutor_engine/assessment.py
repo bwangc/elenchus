@@ -456,27 +456,53 @@ def _evidence_lines(session: Session, sub: Subskill) -> list[str]:
     """The newest passes in full while they fit, and what kinds the older ones were.
 
     Command output that runs too long is cut off, and the next action prints after this."""
+    def byte_len(line: str) -> int:
+        return len(line.encode("utf-8", "replace")) + 1
+
     evidence, lines, size = sub.evidence_since_level, [], 0
     for entry in reversed(evidence):
         line = _evidence_line(session, sub, entry)
-        size += len(line.encode("utf-8", "replace")) + 1
-        if size > EVIDENCE_BYTES:
+        line_size = byte_len(line)
+        if size + line_size > EVIDENCE_BYTES:
             break
+        size += line_size
         lines.insert(0, line)
-    older = evidence[: len(evidence) - len(lines)]
-    if not older:
+    if len(lines) == len(evidence):
         return lines
+    summary_budget = EVIDENCE_BYTES // 3
+    recent_budget = EVIDENCE_BYTES - summary_budget
+    while len(lines) > 1 and size > recent_budget:
+        size -= byte_len(lines.pop(0))
+    older = evidence[: len(evidence) - len(lines)]
     turns: dict[str, list[Any]] = {}
     for entry in older:
         held = " with a held challenge" if entry.get("devil_advocate") == "held" else ""
         turns.setdefault(_evidence_label(entry) + held, []).append(entry.get("turn"))
     reach = sum(c.turn >= (older[0].get("turn") or 0) for c in session.checks)
-    return [
+    header = (
         f"  {len(older)} older without their text. Read them, oldest first and in parts if long: "
-        f"./tutor history {session.slug} --limit {reach}",
-        *(f"  {len(t)} x {label}, t{t[0]}" + (f" to t{t[-1]}" if len(t) > 1 else "") for label, t in turns.items()),
-        *lines,
+        f"./tutor history {session.slug} --limit {reach}"
+    )
+    groups = [
+        (f"  {len(t)} x {label}, t{t[0]}" + (f" to t{t[-1]}" if len(t) > 1 else ""), len(t))
+        for label, t in turns.items()
     ]
+    kept_groups: list[str] = []
+    used = byte_len(header)
+    for idx, (gline, _) in enumerate(groups):
+        rem = groups[idx + 1 :]
+        reserve = (
+            byte_len(f"  ... and {sum(n for _, n in rem)} more across {len(rem)} other kinds")
+            if rem
+            else 0
+        )
+        if used + byte_len(gline) + reserve > summary_budget:
+            rem_checks = sum(n for _, n in groups[idx:])
+            kept_groups.append(f"  ... and {rem_checks} more across {len(groups) - idx} other kinds")
+            break
+        kept_groups.append(gline)
+        used += byte_len(gline)
+    return [header, *kept_groups, *lines]
 
 
 def _eligibility_guidance(session: Session, target_sub: Subskill, via_review: bool = False) -> list[str]:
