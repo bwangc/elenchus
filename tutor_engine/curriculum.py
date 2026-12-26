@@ -30,11 +30,6 @@ def active_skill(session: Session, sid: str) -> Subskill:
     return sub
 
 
-def unmet_prereqs(session: Session, subskill: Subskill, min_level: int = 3) -> list[Subskill]:
-    """Return prerequisite subskills whose level is still below min(min_level, target_level)."""
-    return SkillGraph(session).unmet_prereqs(subskill, min_level)
-
-
 def only_waiting(session: Session, skills: list[Subskill], now: datetime) -> dict[str, datetime]:
     """When each skill below target can move on, if every one of them needs a later day. Otherwise empty."""
     below = [s for s in skills if s.level < session.target_level]
@@ -212,7 +207,6 @@ def add_subskill(
     level: int = 0,
     branch: Optional[str] = None,
     description: str = "",
-    level5_criteria: str = "",
     prereqs: Optional[list[str]] = None,
     position: str = "end",
 ) -> Subskill:
@@ -257,7 +251,6 @@ def add_subskill(
         last_checked_at=now if session.phase != "diagnostic" else None,
         last_reviewed_turn=session.turn if session.phase != "diagnostic" else None,
         last_reviewed_at=now if session.phase != "diagnostic" else None,
-        level5_criteria=level5_criteria.strip(),
         prereqs=clean_prereqs,
     )
     if position == "start":
@@ -400,7 +393,7 @@ def add_misconception(session: Session, subskill_id: str, description: str) -> M
     return mc
 
 
-def resolve_misconception(session: Session, misconception_id: str, note: str = "") -> Misconception:
+def resolve_misconception(session: Session, misconception_id: str) -> Misconception:
     for mc in session.misconceptions:
         if mc.id == misconception_id:
             mc.status = "resolved"

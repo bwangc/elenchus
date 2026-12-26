@@ -14,39 +14,42 @@ from pathlib import Path
 from typing import Iterator
 from unittest.mock import patch
 
-from tutor_engine.assessment import misses_in_a_row
-from tutor_engine.curriculum import answer_destination, closing_question, set_destination
-from tutor_engine.graph import SkillGraph, frontier_classification, topological_layers, validate_dag
-from tutor_engine.models import INTEGRATIVE, Session, Subskill, utc_now_iso
-from tutor_engine.renderer import render_resume, render_skill_map, render_summary
-from tutor_engine.rules import (
+from tutor_engine.advisor import next_action, trouble_spots
+from tutor_engine.assessment import (
+    apply_diagnostic_placement,
+    apply_user_requested_override,
+    misses_in_a_row,
+    missing_promotion_requirements,
+    promote_subskill,
+    record_check,
+    record_diagnostic_question,
+    record_explanation,
+    start_final_assessment,
+)
+from tutor_engine.curriculum import (
     add_facet,
     add_misconception,
     add_prereq,
     add_subskill,
     add_thesis,
-    apply_diagnostic_placement,
-    apply_user_requested_override,
-    due_reviews,
+    answer_destination,
+    closing_question,
     facet_coverage_summary,
-    missing_promotion_requirements,
-    next_action,
-    promote_subskill,
-    record_check,
-    record_diagnostic_question,
-    record_explanation,
     remove_encompass,
     remove_prereq,
     remove_subskill,
     resolve_misconception,
     select_default_focus,
+    set_destination,
     set_encompass,
     set_focus,
-    start_final_assessment,
     switch_branch,
-    trouble_spots,
     update_thesis,
 )
+from tutor_engine.graph import SkillGraph, frontier_classification, topological_layers, validate_dag
+from tutor_engine.models import INTEGRATIVE, Session, Subskill, utc_now_iso
+from tutor_engine.renderer import render_resume, render_skill_map, render_summary
+from tutor_engine.spaced_review import due_reviews
 
 
 def make_session(target_level: int = 4) -> Session:
@@ -389,7 +392,7 @@ class TestSocraticRules(unittest.TestCase):
         mc = add_misconception(s, "s2", "Confused variance with covariance")
         record_check(s, "s2", outcome="fail", kind="predict")
         record_check(s, "s2", outcome="pass", kind="apply")
-        resolve_misconception(s, mc.id, note="Derived Cov(X,Y) correctly")
+        resolve_misconception(s, mc.id)
 
         rendered = render_skill_map(s)
         self.assertIn("████████░░", rendered)

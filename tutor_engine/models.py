@@ -241,7 +241,6 @@ class FinalAssessmentState:
     passed_subskills: list[str] = field(default_factory=list)
     passed_at: dict[str, str] = field(default_factory=dict)  # when each was answered, kept across retakes
     integrative_passed: bool = False
-    failed_subskills: list[str] = field(default_factory=list)
     follow_up: str = ""  # a skill id, or INTEGRATIVE, still owed one narrower question after a half-right answer
     _extra: dict[str, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
 

@@ -48,7 +48,7 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
   [--facet <facet_id>] \
   [--add-mc 'misconception description'] \
   [--resolve-mc mc-001] \
-  --question 'what you asked' --answer 'their words' --note 'what it shows'   # --summary works as --note
+  --question 'what you asked' --answer 'their words' --note 'what it shows'
 ./tutor promote <slug> <subskill> --reason '...'      # Deliberate promotion once floor met AND breadth genuinely earned
 ./tutor facet add <slug> <subskill> <id> "Description" # Add a competency facet (internal breadth checklist)
 ./tutor facet list <slug> <subskill>                  # Inspect covered vs uncovered facets
@@ -85,7 +85,7 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 
 ```bash
 ./tutor misconception add <slug> <subskill> "Assumed x86-TSO prevents store-load reordering"
-./tutor misconception resolve <slug> mc-001 --note 'Correctly analyzed store-buffering litmus test'
+./tutor misconception resolve <slug> mc-001
 ./tutor misconception list <slug> [--only-open]
 
 ./tutor thesis add <slug> <subskill> "Claim..." [--confidence 0.7] [--crux "Evidence that would shift me"]

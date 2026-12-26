@@ -2,30 +2,27 @@
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.support import run_cli as run_in_process_cli
 from tutor_engine import review
-from tutor_engine.assessment import misses_in_a_row
-from tutor_engine.cli import main as cli_main
-from tutor_engine.models import CheckRecord, FinalAssessmentState, Session, Subskill, Thesis, next_day
-from tutor_engine.rules import (
+from tutor_engine.advisor import next_action
+from tutor_engine.assessment import (
     apply_user_requested_override,
-    next_action,
+    misses_in_a_row,
     record_check,
     record_explanation,
-    set_encompass,
-    set_focus,
     start_final_assessment,
 )
+from tutor_engine.curriculum import set_encompass, set_focus
+from tutor_engine.models import CheckRecord, FinalAssessmentState, Session, Subskill, Thesis, next_day
 from tutor_engine.storage import SessionStore
 
 NOW = datetime.now(timezone.utc)
@@ -502,11 +499,9 @@ class TestReviewCLI(unittest.TestCase):
             store.save(session)
 
     def cli(self, *args: str, code: int = 0) -> str:
-        out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            got = cli_main(["--state-dir", str(self.dir), *args])
-        self.assertEqual(got, code, err.getvalue())
-        return out.getvalue() if code == 0 else err.getvalue()
+        got, out, err = run_in_process_cli(self.dir, *args)
+        self.assertEqual(got, code, err)
+        return out if code == 0 else err
 
     def snapshot(self) -> dict[str, bytes]:
         return {str(p.relative_to(self.dir)): p.read_bytes() for p in self.dir.rglob("*") if p.is_file()}
@@ -534,14 +529,13 @@ class TestReviewCLI(unittest.TestCase):
         (self.dir / "bad.json").write_text("{", encoding="utf-8")
         texts = ("--question", "Why {}?", "--gap", "forgot the cause")
         for action, outcome in (("log", "partial"), ("fix", "fail")):
-            out, err = io.StringIO(), io.StringIO()
             question = [text.format(action) for text in texts]
-            with redirect_stdout(out), redirect_stderr(err):
-                self.assertEqual(cli_main([
-                    "--state-dir", str(self.dir), "review", action, "alg", "groups", "--outcome", outcome, *question,
-                ]), 0)
-            self.assertEqual(err.getvalue().count("damaged session 'bad'"), 1)
-            self.assertTrue(out.getvalue().endswith(self.cli("review")), "must match what a fresh read shows")
+            code, out, err = run_in_process_cli(
+                self.dir, "review", action, "alg", "groups", "--outcome", outcome, *question,
+            )
+            self.assertEqual(code, 0, err)
+            self.assertEqual(err.count("damaged session 'bad'"), 1)
+            self.assertTrue(out.endswith(self.cli("review")), "must match what a fresh read shows")
 
     def test_read_only_views_write_nothing(self) -> None:
         before = self.snapshot()

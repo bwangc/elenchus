@@ -9,6 +9,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tutor_engine.curriculum import (
+    add_subskill,
+    remove_prereq,
+    remove_subskill,
+    select_default_focus,
+    set_encompass,
+)
 from tutor_engine.graph import SkillGraph
 from tutor_engine.graph_widget import (
     _card_lines,
@@ -17,14 +24,7 @@ from tutor_engine.graph_widget import (
     render_interactive_graph_html,
 )
 from tutor_engine.models import Session, Subskill
-from tutor_engine.rules import (
-    add_subskill,
-    due_reviews,
-    remove_prereq,
-    remove_subskill,
-    select_default_focus,
-    set_encompass,
-)
+from tutor_engine.spaced_review import due_reviews
 
 
 class TestSkillGraph(unittest.TestCase):

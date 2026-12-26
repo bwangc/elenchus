@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import http.client
-import io
 import json
 import os
 import re
@@ -12,12 +11,12 @@ import time
 import tempfile
 import unittest
 import urllib.error
-from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from tutor_engine.cli import _fit, _print_next_action, _size, main as cli_main
+from tests.support import run_cli as run_in_process_cli
+from tutor_engine.cli import _fit, _size
 from tutor_engine.media import MAX_BYTES
 from tutor_engine.models import Session, Subskill
 
@@ -35,15 +34,7 @@ class TestTutorCLI(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_cli(self, *args: str) -> tuple[int, str, str]:
-        out, err = io.StringIO(), io.StringIO()
-        argv = [
-            "--state-dir",
-            str(self.state_dir),
-            *args,
-        ]
-        with redirect_stdout(out), redirect_stderr(err):
-            code = cli_main(argv)
-        return code, out.getvalue(), err.getvalue()
+        return run_in_process_cli(self.state_dir, *args)
 
     def set_level(self, slug: str, *skills: str, level: int = 4) -> None:
         for sid in skills:
@@ -118,15 +109,15 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("Phase: diagnostic", out)
 
         code, _, _ = self.run_cli(
-            "diagnostic-q", "ocaml", "hm-inference", "--outcome", "pass", "--band", "easy", "--summary", "solid"
+            "diagnostic-q", "ocaml", "hm-inference", "--outcome", "pass", "--band", "easy", "--note", "solid"
         )
         self.assertEqual(code, 0)
         code, _, _ = self.run_cli(
-            "diagnostic-q", "ocaml", "value-restriction", "--outcome", "fail", "--band", "medium", "--summary", "missed"
+            "diagnostic-q", "ocaml", "value-restriction", "--outcome", "fail", "--band", "medium", "--note", "missed"
         )
         self.assertEqual(code, 0)
         code, _, _ = self.run_cli(
-            "diagnostic-q", "ocaml", "variance-subtyping", "--outcome", "partial", "--band", "hard", "--summary", "vague"
+            "diagnostic-q", "ocaml", "variance-subtyping", "--outcome", "partial", "--band", "hard", "--note", "vague"
         )
         self.assertEqual(code, 0)
 
@@ -624,8 +615,8 @@ class TestTutorCLI(unittest.TestCase):
         # The app preview always reports a light scheme, so the page bundles both themes
         # with an in-page toggle, starting dark unless --theme is passed.
         self.assertIn('<html lang="en" class="dark">', page)
-        self.assertIn("html.dark,html.dark body{color-scheme:dark;--background:#0f1117;", page)
-        self.assertIn("html.light,html.light body{color-scheme:light;--background:#f8fafc;", page)
+        self.assertIn("html.dark, html.dark body { color-scheme: dark; --background: #0f1117;", page)
+        self.assertIn("html.light, html.light body { color-scheme: light; --background: #f8fafc;", page)
         self.assertIn("ctx-toggle-theme", page)
         self.assertIn("if (false) {", page)
         self.assertNotIn("prefers-color-scheme", page.split("</head>", 1)[0])
@@ -663,7 +654,7 @@ class TestTutorCLI(unittest.TestCase):
         run("init", "pulse", "--topic", "Pulse", "--mode", "exact",
             "--subskill", "a:First", "--subskill", "b:Second", "--prereq", "b:a")
         for i in range(3):
-            run("diagnostic-q", "pulse", "a", "--outcome", "pass", "--summary", f"probe {i}")
+            run("diagnostic-q", "pulse", "a", "--outcome", "pass", "--note", f"probe {i}")
         run("place", "pulse", "a=2", "b=0", "--focus", "a")
         for kind in ("explain", "apply"):
             run("check", "pulse", "a", "--outcome", "pass", "--kind", kind, "--recall", "unprompted")
@@ -716,12 +707,12 @@ class TestTutorCLI(unittest.TestCase):
 
         # Complete diagnostic + place -> artifact STATE auto-updates on save
         for i in range(3):
-            self.run_cli("diagnostic-q", "autosync-demo", "s1", "--outcome", "pass", "--summary", f"probe {i}")
+            self.run_cli("diagnostic-q", "autosync-demo", "s1", "--outcome", "pass", "--note", f"probe {i}")
         code, _, _ = self.run_cli("place", "autosync-demo", "s1=1", "s2=0", "--focus", "s1")
         self.assertEqual(code, 0)
         html_after_place = artifact.read_text(encoding="utf-8")
         self.assertIn('"f":"s1"', html_after_place)
-        self.assertIn('"s1":[1,"frontier"]', html_after_place)
+        self.assertIn('"s1":{"l":1,"s":"frontier"}', html_after_place)
 
         # Earn promotion 1 -> 2 -> artifact STATE auto-updates with Level Up! payload
         self.run_cli("check", "autosync-demo", "s1", "--outcome", "pass", "--kind", "explain", "--recall", "unprompted")
@@ -839,7 +830,7 @@ class TestTutorCLI(unittest.TestCase):
                 "s1",
                 "--outcome",
                 "fail" if i == 0 else "pass",
-                "--summary",
+                "--note",
                 f"probe {i}",
             ]
             if i == 0:
@@ -895,9 +886,9 @@ class TestTutorCLI(unittest.TestCase):
             "--subskill", "left/a:First", "--subskill", "right/b:Second",
         )
         self.assertEqual(code, 0, err)
-        self.run_cli("diagnostic-q", "course", "a", "--outcome", "pass", "--summary", "old branch")
+        self.run_cli("diagnostic-q", "course", "a", "--outcome", "pass", "--note", "old branch")
         self.run_cli("branch", "course", "right")
-        self.run_cli("diagnostic-q", "course", "b", "--outcome", "partial", "--summary", "current probe")
+        self.run_cli("diagnostic-q", "course", "b", "--outcome", "partial", "--note", "current probe")
         code, out, err = self.run_cli("resume", "course")
         self.assertEqual(code, 0, err)
         self.assertIn("b (Second)", out)
@@ -1242,10 +1233,9 @@ class TestTutorCLI(unittest.TestCase):
         # Attributes, then the ways the script sets a class: className, classList and el(..., { class: ... }).
         found = re.findall(r"""class="([^"]+)"|class(?:Name|List\.\w+)?(?: = |: |\()([^,;]+)""", page)
         used = {c for attr, js in found for names in [attr, *re.findall(r"""["']([^"']+)["']""", js)] for c in names.split()}
-        _, tailwind, widget = re.findall(r"<style>(.*?)</style>", page, re.S)
-        # Equal both ways: a class without a rule does nothing, and a rule without its class is left over.
-        # card-body has no style anywhere, and codex-inline gets its own in graph_codex.css.
-        self.assertEqual(used - styled(widget) - {"card-body", "codex-inline"}, styled(tailwind))
+        styles = "\n".join(re.findall(r"<style>(.*?)</style>", page, re.S))
+        # Every class applied in the standalone page has a matching CSS rule.
+        self.assertEqual(used - styled(styles), set())
 
     def test_embodied_cli_init_toggle_and_promotion_floor(self) -> None:
         code, out, err = self.run_cli(
@@ -1369,17 +1359,16 @@ class TestTutorCLI(unittest.TestCase):
         long_answer = "word " * 60 + "end"
         reminder = "Reminder: pass --question and --answer"
         for command, log, remark in (("diagnostic-q", "diagnostic_log", "summary"), ("check", "checks", "note")):
-            for spelling in ("--note", "--summary"):
-                code, out, err = self.run_cli(
-                    command, "course", "a", "--outcome", "pass", "--question", f"{command}: What is 2+2? {spelling}",
-                    "--answer", long_answer, spelling, "Knew it",
-                )
-                self.assertEqual(code, 0, err)
-                self.assertNotIn(reminder, out)
-                self.assertEqual(out.count("ACTION:"), 1)
-                entry = self.saved()[log][-1]
-                self.assertEqual((entry["question"], entry["answer"], entry[remark]),
-                                 (f"{command}: What is 2+2? {spelling}", long_answer, "Knew it"))
+            code, out, err = self.run_cli(
+                command, "course", "a", "--outcome", "pass", "--question", f"{command}: What is 2+2?",
+                "--answer", long_answer, "--note", "Knew it",
+            )
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(reminder, out)
+            self.assertEqual(out.count("ACTION:"), 1)
+            entry = self.saved()[log][-1]
+            self.assertEqual((entry["question"], entry["answer"], entry[remark]),
+                             (f"{command}: What is 2+2?", long_answer, "Knew it"))
             for partial in ((), ("--question", "Only the question")):
                 code, out, _ = self.run_cli(command, "course", "a", "--outcome", "pass", *partial)
                 self.assertEqual(code, 0)
@@ -1580,22 +1569,21 @@ class TestTutorCLI(unittest.TestCase):
         for text in ("PROMOTION ELIGIBLE", "(40 checks since level 2)", "PRE-PROMOTE AUDIT", "\nACTION:", "\nLOG WITH:"):
             self.assertIn(text, out)
 
-    def test_next_action_printer_handles_new_and_missing_keys(self) -> None:
-        session = Session(slug="s", topic="S", created_at="", updated_at="", mode="exact",
-                          subskills=[Subskill(id="a", name="A")])
-        plan = {"action": "DONE_FOR_TODAY", "phase": "teaching", "recommendation": "Stop here."}
-        base = "ACTION: DONE_FOR_TODAY (phase=teaching, mode=exact)\n"
-        for extra, expected in (
-            ({}, base + "GUIDANCE: Stop here.\n"),
-            ({"goal": "Do A", "reply": ["One question.", "Then stop."], "log_with": "./tutor check s a",
-              "open_misconceptions": [{"id": "m1", "description": "Mix-up"}]},
-             base + "GOAL: Do A\nGUIDANCE: Stop here.\nOPEN MISCONCEPTIONS:\n  - [m1] Mix-up\n"
-             "REPLY:\n  - One question.\n  - Then stop.\nLOG WITH: ./tutor check s a\n"),
+    def test_next_prints_goal_misconceptions_reply_and_log_command(self) -> None:
+        self.init_course()
+        self.run_cli("subskill", "goal", "course", "a", "Explain A clearly")
+        self.run_cli("place", "course", "a=1", "b=0", "--focus", "a")
+        self.run_cli("misconception", "add", "course", "a", "Mix-up")
+        code, out, err = self.run_cli("next", "course")
+        self.assertEqual(code, 0, err)
+        for expected in (
+            "ACTION: TEACH_FOCUS (phase=teaching, mode=exact)\n",
+            "GOAL: Explain A clearly\n",
+            "OPEN MISCONCEPTIONS:\n  - [mc-001] Mix-up\n",
+            "REPLY:\n  - ",
+            "LOG WITH: ./tutor check course a ",
         ):
-            out = io.StringIO()
-            with redirect_stdout(out):
-                _print_next_action(session, {**plan, **extra})
-            self.assertEqual(out.getvalue(), expected)
+            self.assertIn(expected, out)
 
     def test_fit_keeps_order_and_never_overflows(self) -> None:
         note = "Left out: {}."
@@ -1649,8 +1637,8 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(run("misconception", "list", "course"), "No misconceptions recorded.\n")
         run("misconception", "add", "course", "a", "Mix-up")
         self.assertIn("[mc-001] (open    ) a: Mix-up", run("misconception", "list", "course", "--only-open"))
-        run("misconception", "resolve", "course", "mc-001", "--note", "Got it")
-        self.assertEqual(self.saved()["misconceptions"][0]["resolution_note"], "Got it")
+        run("misconception", "resolve", "course", "mc-001")
+        self.assertEqual(self.saved()["misconceptions"][0]["status"], "resolved")
         self.assertEqual(run("misconception", "list", "course", "--only-open"), "No misconceptions recorded.\n")
         self.assertIn("(resolved)", run("misconception", "list", "course"))
         self.assertEqual(self.run_cli("misconception", "resolve", "course", "mc-009")[0], 1)

@@ -5,13 +5,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
+from .advisor import trouble_spots
+from .assessment import missing_promotion_requirements
+from .curriculum import facet_coverage_summary
 from .models import CheckRecord, Session, Subskill, clip, parse_utc_iso, to_local
-from .rules import (
-    due_reviews,
-    facet_coverage_summary,
-    missing_promotion_requirements,
-    trouble_spots,
-)
+from .spaced_review import due_reviews
 
 SOLID = "\u2588"  # █
 LIGHT = "\u2591"  # ░

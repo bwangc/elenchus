@@ -12,8 +12,8 @@ from .curriculum import (
     only_waiting,
     other_branches,
     select_default_focus,
-    unmet_prereqs,
 )
+from .graph import SkillGraph
 from .models import INTEGRATIVE, LEVEL_LABELS, VALID_OPEN_FLAWS, Misconception, Session, clip, parse_utc_iso, to_local
 from .spaced_review import SITTING_GAP, awaiting_retest, due_reviews, has_cold_pass, review_follow_up
 
@@ -351,7 +351,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
 
     missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
     covered_facets, uncovered_facets = facet_coverage_summary(sub)
-    weak_prereqs = unmet_prereqs(session, sub)
+    weak_prereqs = SkillGraph(session).unmet_prereqs(sub)
     sub_open_mcs = [m for m in open_mcs if m.subskill_id == sub.id]
     sub_theses = [t for t in session.theses if t.subskill_id == sub.id and t.status == "active"]
 

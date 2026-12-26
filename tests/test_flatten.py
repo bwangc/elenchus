@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from tutor_engine.cli import main
+from tests.support import run_cli
 from tutor_engine.graph_widget import build_graph_structure
 from tutor_engine.models import FinalAssessmentState
 from tutor_engine.storage import SessionStore
@@ -22,10 +20,7 @@ class TestBranchFlatten(unittest.TestCase):
         self.state_dir = Path(self.tmp.name)
 
     def cli(self, *argv: str) -> tuple[int, str, str]:
-        out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            code = main(["--state-dir", str(self.state_dir), *argv])
-        return code, out.getvalue(), err.getvalue()
+        return run_cli(self.state_dir, *argv)
 
     def ok(self, *argv: str) -> str:
         code, out, err = self.cli(*argv)
@@ -108,7 +103,7 @@ class TestBranchFlatten(unittest.TestCase):
         self.ok("place", "retry", "open-chords=4", "chord-changes=4")
         store = SessionStore(self.state_dir)
         sess = store.load("retry")
-        failed = FinalAssessmentState(attempt_number=2, passed_subskills=["open-chords"], failed_subskills=["chord-changes"])
+        failed = FinalAssessmentState(attempt_number=2, passed_subskills=["open-chords"])
         sess.final_assessment = failed
         store.save(sess)
         self.ok("branch", "retry", "rhythm")

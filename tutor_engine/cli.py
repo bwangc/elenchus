@@ -11,8 +11,36 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import review
-from .assessment import eligibility_guidance
-from .curriculum import answer_destination, set_destination
+from .advisor import next_action
+from .assessment import (
+    apply_diagnostic_placement,
+    apply_user_requested_override,
+    eligibility_guidance,
+    promote_subskill,
+    record_check,
+    record_diagnostic_question,
+    record_explanation,
+    start_final_assessment,
+)
+from .curriculum import (
+    add_facet,
+    add_misconception,
+    add_prereq,
+    add_subskill,
+    add_thesis,
+    answer_destination,
+    facet_coverage_summary,
+    flatten_branches,
+    remove_encompass,
+    remove_prereq,
+    remove_subskill,
+    resolve_misconception,
+    set_destination,
+    set_encompass,
+    set_focus,
+    switch_branch,
+    update_thesis,
+)
 from .files import atomic_write
 from .graph_widget import (
     graph_output_path,
@@ -40,31 +68,6 @@ from .renderer import (
     render_skill_map,
     render_summary,
     render_verbose_status,
-)
-from .rules import (
-    add_facet,
-    add_misconception,
-    add_prereq,
-    add_subskill,
-    add_thesis,
-    apply_diagnostic_placement,
-    apply_user_requested_override,
-    facet_coverage_summary,
-    flatten_branches,
-    next_action,
-    promote_subskill,
-    record_check,
-    record_diagnostic_question,
-    record_explanation,
-    remove_encompass,
-    remove_prereq,
-    remove_subskill,
-    resolve_misconception,
-    set_encompass,
-    set_focus,
-    start_final_assessment,
-    switch_branch,
-    update_thesis,
 )
 from .storage import SessionStore, sanitize_slug
 
@@ -670,7 +673,7 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
     )
     added_mcs = [add_misconception(session, args.subskill, desc) for desc in (args.add_mc or [])]
     resolved_mcs = [
-        resolve_misconception(session, mc_id, note=args.note)
+        resolve_misconception(session, mc_id)
         for mc_id in (args.resolve_mc or [])
     ]
     store.save(session)
@@ -744,7 +747,7 @@ def _cmd_review_answer(args: argparse.Namespace, store: SessionStore) -> int:
         for desc in args.add_mc or []:
             add_misconception(session, args.subskill, desc)
         for mc_id in args.resolve_mc or []:
-            resolve_misconception(session, mc_id, note=args.gap)
+            resolve_misconception(session, mc_id)
     store.save(session)
     print(
         f"Logged {'follow-up ' if check.mixed == 'repair' else ''}{check.outcome} on "
@@ -1063,7 +1066,7 @@ def _cmd_misconception(args: argparse.Namespace, store: SessionStore) -> int:
         store.save(session)
         print(f"Logged misconception {mc.id} on '{mc.subskill_id}': {mc.description}")
     elif args.mc_action == "resolve":
-        mc = resolve_misconception(session, args.id, note=args.note or "")
+        mc = resolve_misconception(session, args.id)
         store.save(session)
         print(f"Resolved misconception {mc.id} on '{mc.subskill_id}'.")
     elif args.mc_action == "list":
@@ -1157,7 +1160,7 @@ class _StrictArgumentParser(argparse.ArgumentParser):
 def _add_exchange_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--question", default="", help="The question you asked")
     p.add_argument("--answer", default="", help="What the learner said, in their words")
-    p.add_argument("--note", "--summary", default="", help="Your own remark on what they showed or missed")
+    p.add_argument("--note", default="", help="Your own remark on what they showed or missed")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1555,7 +1558,6 @@ def build_parser() -> argparse.ArgumentParser:
     mc_res = mc_sub.add_parser("resolve", help="Mark a misconception resolved after verified check")
     mc_res.add_argument("slug")
     mc_res.add_argument("id")
-    mc_res.add_argument("--note", default="")
     mc_ls = mc_sub.add_parser("list", help="List misconceptions")
     mc_ls.set_defaults(read_only=True)
     mc_ls.add_argument("slug")

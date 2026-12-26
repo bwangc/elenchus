@@ -1001,7 +1001,6 @@ def apply_user_requested_override(
     reason: str,
     subskill_id: Optional[str] = None,
     new_level: Optional[int] = None,
-    initiated_by: str = "user",
 ) -> dict[str, Any]:
     """Apply an explicit judgment-call rule override ONLY with user approval (user-requested or tutor-proposed + user-approved)."""
     if not requested_by_user:
@@ -1009,8 +1008,6 @@ def apply_user_requested_override(
             "Override refused: judgment-call overrides require explicit user approval "
             "(pass --approved-by-user after the user requests or approves it)."
         )
-    if initiated_by not in ("user", "tutor_proposed"):
-        raise ValueError("initiated_by must be 'user' or 'tutor_proposed'.")
     if not reason or not reason.strip():
         raise ValueError("Override refused: a non-empty --reason explaining the judgment call is required.")
 
@@ -1042,7 +1039,6 @@ def apply_user_requested_override(
         "timestamp": now,
         "action": action,
         "requested_by_user": True,
-        "initiated_by": initiated_by,
         "reason": reason.strip(),
     }
 
