@@ -1,6 +1,6 @@
 # Local Tutor Rules (`./tutor`)
 
-These extend Jane Street's [SKILL.md](../SKILL.md). `./tutor` holds all saved state, and `./tutor start` prints this file. Flags beyond the ones shown here are in [cli-reference.md](./cli-reference.md); you rarely need it.
+These extend Jane Street's [SKILL.md](../SKILL.md). `./tutor` holds all saved state, and `./tutor start` prints this file or tells you to read it. Flags beyond the ones shown here are in [cli-reference.md](./cli-reference.md); you rarely need it.
 
 ## 1. Starting a course
 

@@ -6,6 +6,7 @@ import gzip
 import http.client
 import io
 import json
+import os
 import re
 import socket
 import threading
@@ -26,6 +27,10 @@ class TestTutorCLI(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.state_dir = Path(self.tmp.name) / "state"
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("ANTIGRAVITY_AGENT", None)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -1582,6 +1587,61 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn(big_goal.strip(), resumed)
         self.assertIn("\nACTION:", resumed)
+
+    def start_in_antigravity(self, *words: str) -> str:
+        with patch.dict(os.environ, {"ANTIGRAVITY_AGENT": "1"}):
+            code, out, err = self.run_cli("start", *words)
+        self.assertEqual(code, 0, err)
+        self.assertLessEqual(len((out + err).encode()), 9_500)
+        first = out.splitlines()[0]
+        self.assertTrue(first.startswith("RULES: before you reply, read all of /"), first)
+        self.assertIn("tutor-extensions.md with your file reader", first)
+        self.assertNotIn("What a reply looks like", out)
+        return out
+
+    def test_start_in_antigravity_points_to_the_rules_and_stays_short(self) -> None:
+        for i in range(40):
+            slug = f"course-{i:02d}"
+            self.run_cli("init", slug, "--topic", f"汉语 {slug}", "--mode", "open", "--subskill", "a:Skill")
+            self.run_cli("thesis", "add", slug, "a", f"Position on {slug} " + "😀理由" * 60)
+        out = self.start_in_antigravity()
+        self.assertIn("Position on course-", out)
+        for i in range(100):
+            (self.state_dir / f"bad{i}.json").write_text("{broken")
+        for words in ((), ("chemistry",)):
+            out = self.start_in_antigravity(*words)
+            for text in ("SAVED COURSES", "\n  course-", "WHAT THEY ALREADY KNOW", "NEW COURSE", "./tutor init <slug>"):
+                self.assertIn(text, out)
+
+    def test_start_course_in_antigravity_resumes_or_hands_off(self) -> None:
+        for slug, topic, goal in (
+            ("greek-myths", "Greek Gods", "Name the gods"),
+            ("deep-logic", "Deep Logic", "Derive every case " * 500),  # fits in 30,000 bytes but not in 9,500
+        ):
+            self.run_cli("init", slug, "--topic", topic, "--mode", "exact", "--subskill", "a:A", "--goal", f"a:{goal}")
+        for words in (("greek-myths",), ("gods",)):
+            out = self.start_in_antigravity(*words)
+            self.assertIn("RESUMING greek-myths\n", out)
+            self.assertEqual(out.count("\nACTION:"), 1)
+        for words in (("deep-logic",), ("logic",)):
+            out = self.start_in_antigravity(*words)
+            self.assertIn("RESUMING deep-logic\n", out)
+            self.assertIn("Run './tutor resume deep-logic' next.", out)
+            self.assertNotIn("\nACTION:", out)
+
+    def test_long_promotion_check_stays_short_enough_to_be_shown_whole(self) -> None:
+        self.init_course()
+        self.run_cli("place", "course", "a=2", "b=1", "--focus", "a")
+        for i in range(40):
+            self.run_cli("facet", "add", "course", "a", f"f{i}", "One of many")
+            code, out, err = self.run_cli(
+                "check", "course", "a", "--outcome", "pass", "--facet", f"f{i}",
+                "--question", f"Question {i}? " + "q" * 160, "--answer", f"Answer {i}. " + "a" * 160,
+            )
+            self.assertEqual(code, 0, err)
+        self.assertLess(len(out.encode()), 9_800)
+        for text in ("PROMOTION ELIGIBLE", "(40 checks since level 2)", "PRE-PROMOTE AUDIT", "\nACTION:", "\nLOG WITH:"):
+            self.assertIn(text, out)
 
     def test_next_action_printer_handles_new_and_missing_keys(self) -> None:
         session = Session(slug="s", topic="S", created_at="", updated_at="", mode="exact",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -339,6 +340,8 @@ def _print_courses(
 
 # Claude Code shows only the first 2 KB of a command that prints more than 30,000 bytes (not characters).
 START_LIMIT = 30_000
+# Antigravity cuts the middle out of command output past about 9,800 bytes.
+AGY_START_LIMIT = 9_500
 KNOWN = "\nWHAT THEY ALREADY KNOW (build on it, do not re-teach it):"
 KNOWN_LEFT_OUT = (
     "(Courses that did not fit here: {}. "
@@ -359,11 +362,11 @@ def _words(text: str) -> set[str]:
     return {word for raw in text.lower().split() if (word := raw.strip(".,:;!?()'\""))}
 
 
-def _resume_in_start(top: list[str], session: Session) -> int:
+def _resume_in_start(top: list[str], session: Session, limit: int) -> int:
     header = f"RESUMING {session.slug}\n"
     body = render_resume(session) + "\n" + _format_next_action(session)
     print(header)
-    if _size([*top, header]) + len(body.encode("utf-8", "surrogatepass")) <= START_LIMIT:
+    if _size([*top, header]) + len(body.encode("utf-8", "surrogatepass")) <= limit:
         print(body, end="")
     else:
         print(f"Course context did not fit here. Run './tutor resume {session.slug}' next.")
@@ -372,16 +375,22 @@ def _resume_in_start(top: list[str], session: Session) -> int:
 
 def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
     """Everything a tutor needs before its first message, in one call."""
-    top = [RULES.read_text(encoding="utf-8"), "=" * 80]
+    if os.environ.get("ANTIGRAVITY_AGENT"):
+        limit = AGY_START_LIMIT
+        rules = f"RULES: before you reply, read all of {RULES} with your file reader. It does not fit in this output."
+    else:
+        limit = START_LIMIT
+        rules = RULES.read_text(encoding="utf-8")
+    top = [rules, "=" * 80]
     print("\n".join(top))
     asked = " ".join(args.course).lower()
     words = _words(asked)
     if re.fullmatch(r"[a-z0-9_-]+", asked) and store.session_path(asked).stem == asked and store.exists(asked):
-        return _resume_in_start(top, store.load(asked))
+        return _resume_in_start(top, store.load(asked), limit)
     sessions, damaged = store.scan_sessions()
     found = [s for s in sessions if words and words <= _words(s.topic) | {s.slug, *re.split("[-_]", s.slug)}]
     if len(found) == 1:
-        return _resume_in_start(top, found[0])
+        return _resume_in_start(top, found[0], limit)
     heading = "SAVED COURSES (continue one with './tutor resume <slug>'):"
     if words:
         heading = (
@@ -389,7 +398,7 @@ def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
         )
     print(heading)
     reserved = _size([KNOWN_LEFT_OUT.format(len(sessions))])
-    room = START_LIMIT - _size([*top, heading, KNOWN, "\n" + NEW_COURSE]) - reserved
+    room = limit - _size([*top, heading, KNOWN, "\n" + NEW_COURSE]) - reserved
     room = _print_courses(sessions, damaged, room) + reserved
     if sessions:
         print(KNOWN)

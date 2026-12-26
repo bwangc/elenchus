@@ -31,7 +31,7 @@ from .models import (
 from .spaced_review import SITTING_GAP, apply_fire_credit, apply_fire_penalty, has_cold_pass, is_cold, rested_days, waits_until
 
 RETAKE_DAYS = 30
-EVIDENCE_BYTES = 12_000
+EVIDENCE_BYTES = 5_000
 
 
 @dataclass
