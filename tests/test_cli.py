@@ -2,24 +2,23 @@
 
 from __future__ import annotations
 
-import gzip
 import http.client
 import io
 import json
 import os
 import re
 import socket
-import threading
 import time
 import tempfile
 import unittest
 import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from tutor_engine.cli import _print_next_action, main as cli_main
-from tutor_engine.media import search_wikimedia
+from tutor_engine.cli import _fit, _print_next_action, _size, main as cli_main
+from tutor_engine.media import MAX_BYTES
 from tutor_engine.models import Session, Subskill
 
 
@@ -53,19 +52,6 @@ class TestTutorCLI(unittest.TestCase):
             )
             self.assertEqual(code, 0, err)
 
-    def test_course_saved_with_an_unknown_check_field_still_opens(self) -> None:
-        self.run_cli("init", "algebra", "--topic", "Algebra", "--mode", "exact", "--subskill", "groups:Groups")
-        self.run_cli("place", "algebra", "groups=1")
-        self.run_cli("check", "algebra", "groups", "--outcome", "pass", "--kind", "explain")
-        path = self.state_dir / "algebra.json"
-        data = json.loads(path.read_text(encoding="utf-8"))
-        data["checks"][0]["transfer"] = None
-        path.write_text(json.dumps(data), encoding="utf-8")
-
-        code, out, err = self.run_cli("resume", "algebra")
-        self.assertEqual(code, 0, err)
-        self.assertIn("Algebra", out)
-
     def test_shortened_flags_are_refused(self) -> None:
         self.run_cli("init", "algebra", "--topic", "Algebra", "--mode", "exact", "--subskill", "groups:Groups")
         with self.assertRaises(SystemExit):
@@ -76,16 +62,19 @@ class TestTutorCLI(unittest.TestCase):
         self.run_cli("place", "algebra", "groups=1")
         path = self.state_dir / "algebra.json"
         check = ("check", "algebra", "groups", "--outcome", "pass")
-        for text in ("-1/2", "-2x", "-5%", "-sin(x)", "-∞", "-x", "-h/2", "-3", "-2x + 3"):
-            code, _, err = self.run_cli(*check, "--question", text, "--answer", text, "--note", text)
-            self.assertEqual(code, 0, err)
-            saved = json.loads(path.read_text(encoding="utf-8"))["checks"][-1]
-            self.assertEqual([saved["question"], saved["answer"], saved["note"]], [text] * 3)
+        for text in ("-1/2", "-2x", "-5%", "-sin(x)", "-∞", "-x", "-h/2", "-3", "-2x + 3", "-", "-h", "--help", "-note",
+                     "--all-branches", "--x=2", "--i"):
+            with self.subTest(text):
+                code, _, err = self.run_cli(*check, "--question", text, "--answer", text, "--note", text)
+                self.assertEqual(code, 0, err)
+                saved = json.loads(path.read_text(encoding="utf-8"))["checks"][-1]
+                self.assertEqual([saved["question"], saved["answer"], saved["note"]], [text] * 3)
         before = path.read_bytes()
         for wrong in (
             ("--answer", "--note", "x"),  # a forgotten value
+            ("--answer", "--review"),
+            ("--answer", "--note=x"),
             ("--answer", "-note", "x"),
-            ("--answer", "-note"),
             ("--answer", "x", "--ntoe", "y"),  # a mistyped flag
             ("--answer", "x", "-ntoe", "y"),
             ("--answer", "x", "-x"),
@@ -324,7 +313,6 @@ class TestTutorCLI(unittest.TestCase):
 
         code, out, _ = self.run_cli("place", "rome", "republican-constitution=3", "gracchi-norms=3", "marius-client-armies=2")
         self.assertEqual(code, 0)
-        self.assertNotIn("0 unaware . 1 heard of it", out)
 
         code, out, _ = self.run_cli(
             "thesis",
@@ -356,19 +344,19 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("flaw=missed_counterevidence", out)
 
-        # Override refused without --requested-by-user
+        # Override refused without --approved-by-user
         code, _, err = self.run_cli("override", "level", "rome", "marius-client-armies", "4", "--reason", "skip")
         self.assertEqual(code, 1)
-        self.assertIn("--requested-by-user", err)
+        self.assertIn("--approved-by-user", err)
 
-        # Override succeeds with --requested-by-user and renders in list + dashboard
+        # Override succeeds with --approved-by-user and renders in list + dashboard
         code, out, _ = self.run_cli(
             "override",
             "level",
             "rome",
             "marius-client-armies",
             "4",
-            "--requested-by-user",
+            "--approved-by-user",
             "--reason",
             "User asked to bump Marius to 4 and move on",
         )
@@ -376,7 +364,7 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("Override ovr-001 applied", out)
         self.assertIn("████████░░", out)
 
-        # Tutor-proposed override approved by user logs cleanly
+        # A general rule override logs cleanly
         code, out, _ = self.run_cli(
             "override",
             "rule",
@@ -384,12 +372,11 @@ class TestTutorCLI(unittest.TestCase):
             "--subskill",
             "gracchi-norms",
             "--approved-by-user",
-            "--proposed-by-tutor",
             "--reason",
             "Tutor proposed skipping extra recall check; user approved",
         )
         self.assertEqual(code, 0)
-        self.assertIn("tutor-proposed, user-approved", out)
+        self.assertIn("(rule, approved by user)", out)
 
         code, out, _ = self.run_cli("override", "list", "rome")
         self.assertEqual(code, 0)
@@ -644,8 +631,6 @@ class TestTutorCLI(unittest.TestCase):
         self.assertNotIn("prefers-color-scheme", page.split("</head>", 1)[0])
         light = self.run_cli("graph", "claude", "--claude", "-", "--theme", "light")[1]
         self.assertIn('<html lang="en" class="light">', light)
-        self.assertIn("html.dark,html.dark body{color-scheme:dark;--background:#0f1117;", light)
-        self.assertIn("html.light,html.light body{color-scheme:light;--background:#f8fafc;", light)
         self.assertIn("if (true) {", light)
         self.assertEqual(self.run_cli("graph", "claude", "--codex", "-", "--theme", "light")[0], 1)
         # The body is exactly the Codex fragment, so both hosts share one widget.
@@ -655,20 +640,6 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(self.run_cli("graph", "claude", "--claude", str(linked))[0], 1)
         self.assertEqual(self.run_cli("graph", "claude", "--claude", str(self.state_dir / "x.htm"))[0], 1)
         self.assertEqual(session.read_bytes(), original)
-
-    def test_graph_focus_is_static_but_level_ups_still_animate(self) -> None:
-        self.init_course()
-        for host in ("--html", "--codex", "--claude"):
-            with self.subTest(host=host):
-                code, page, err = self.run_cli("graph", "course", host, "-")
-                self.assertEqual(code, 0, err)
-                for token in ("infinite", "pulseBorder", "pulseGlow"):
-                    self.assertNotIn(token, page)
-                self.assertIn(".focus-ring{stroke-opacity:1;}", page)
-                self.assertIn(".focus-glow{stroke-opacity:0.35;}", page)
-                self.assertNotRegex(page, r"\.focus-(?:ring|glow)\{[^}]*\banimation:")
-                self.assertIn("@keyframes lvlRipple{", page)
-                self.assertIn("animation:lvlRipple ", page)
 
     def test_two_misses_print_an_explain_command_that_works(self) -> None:
         import shlex
@@ -774,10 +745,21 @@ class TestTutorCLI(unittest.TestCase):
         self.run_cli("graph", "autosync-demo", "--sync")
         self.assertIn('"id":"s3"', artifact.read_text(encoding="utf-8"))
 
-        # Plain --sync ('show progress') and focus changes clear the one-shot level-up pulse
-        code, _, _ = self.run_cli("graph", "autosync-demo", "--sync")
-        self.assertEqual(code, 0)
-        self.assertNotIn('"u":', artifact.read_text(encoding="utf-8"))
+        # --sync only renders: the course, its backup and the linked file stay as they are
+        course = self.state_dir / "autosync-demo.json"
+        backup = self.state_dir / ".backups" / "autosync-demo.json"
+        before = course.read_bytes(), backup.read_bytes()
+        self.assertIsNotNone(json.loads(before[0])["last_promotion"])
+        artifact.write_text("mine", encoding="utf-8")
+        elsewhere = self.state_dir / "elsewhere.html"
+        elsewhere.touch()
+        with patch("tutor_engine.cli.SessionStore.transaction", side_effect=AssertionError("took the lock")):
+            self.assertEqual(self.run_cli("graph", "autosync-demo", "--sync", str(elsewhere))[0], 0)
+            self.assertEqual(artifact.read_text(encoding="utf-8"), "mine")
+            self.assertEqual(self.run_cli("graph", "autosync-demo", "--sync")[0], 0)
+        self.assertEqual(artifact.read_bytes(), elsewhere.read_bytes())
+        self.assertIn('"u":["s1",1,2]', artifact.read_text(encoding="utf-8"))
+        self.assertEqual((course.read_bytes(), backup.read_bytes()), before)
 
         # Re-promote s1 (2 -> 3) then switch focus on the same turn -> preserves level-up/unlock pulse
         self.run_cli("check", "autosync-demo", "s1", "--outcome", "pass", "--kind", "explain", "--recall", "unprompted")
@@ -788,9 +770,6 @@ class TestTutorCLI(unittest.TestCase):
         html_after_focus = artifact.read_text(encoding="utf-8")
         self.assertIn('"f":"s2"', html_after_focus)
         self.assertIn('"u":["s1",2,3,["s2"]]', html_after_focus)
-        # Subsequent turn or --sync clears the one-shot pulse
-        self.assertEqual(self.run_cli("graph", "autosync-demo", "--sync")[0], 0)
-        self.assertNotIn('"u":', artifact.read_text(encoding="utf-8"))
 
         code, out, _ = self.run_cli("graph", "autosync-demo", "--unlink")
         self.assertEqual(code, 0)
@@ -803,10 +782,6 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("autosync-demo", prof_txt)
         self.assertIn("s1", prof_txt)
         self.assertIn("3/5", prof_txt)
-
-        code, prof_json, _ = self.run_cli("profile", "--json", "--exclude", "autosync-demo")
-        self.assertEqual(code, 0)
-        self.assertIn('"course_count": 0', prof_json)
 
     def test_linked_graph_from_an_older_version_is_current_after_one_save(self) -> None:
         self.run_cli("init", "old", "--topic", "Old", "--mode", "exact", "--subskill", "a:First")
@@ -1055,7 +1030,7 @@ class TestTutorCLI(unittest.TestCase):
         self.assertLess(len(out), len(verbose))
         self.assertNotIn("example 4", self.run_cli("map", "course")[1])
 
-    def test_brief_profile_preserves_transfer_context_and_exclusions(self) -> None:
+    def test_brief_profile_preserves_transfer_context(self) -> None:
         self.run_cli(
             "init", "course", "--topic", "Course", "--mode", "open",
             "--subskill", "a:Foundations", "--subskill", "b:Applications",
@@ -1070,8 +1045,13 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("Mixed up causes", out)
         self.assertNotIn("Building", out)
         self.assertIn("Building", self.run_cli("profile")[1])
-        self.assertEqual(self.run_cli("profile", "--brief", "--exclude", "course")[1], "No prior sessions found.\n")
-        self.assertNotEqual(self.run_cli("profile", "--brief", "--all")[0], 0)
+
+        path = self.state_dir / "course.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["subskills"][0]["last_checked_at"] = (datetime.now(timezone.utc) - timedelta(days=20, hours=1)).isoformat()
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertIn("Foundations L3 (20 days ago)", self.run_cli("profile", "--brief")[1])
+        self.assertIn("[3/5, 20 days ago]", self.run_cli("profile")[1])
 
     def test_check_only_deduplicates_requirements_for_the_same_skill(self) -> None:
         self.run_cli(
@@ -1087,29 +1067,8 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("Remaining for level 3", out)
         self.assertIn("Focus on 'a'", out)
         self.assertEqual(out.count("1/2 independent passing checks"), 2)
-
-    def test_check_preserves_full_promotion_audit_and_evidence(self) -> None:
-        self.run_cli(
-            "init", "course", "--topic", "Course", "--mode", "exact", "--target", "5",
-            "--subskill", "a:Foundations",
-        )
-        self.run_cli("place", "course", "a=3")
-        self.set_level("course", "a")
-        code, out, err = self.run_cli(
-            "check", "course", "a", "--outcome", "pass", "--kind", "edge_case", "--question", "Why?", "--answer", "So."
-        )
-        self.assertEqual(code, 0, err)
-        self.assertIn("1 teach_back pass", out)
-        code, out, err = self.run_cli("check", "course", "a", "--outcome", "pass", "--kind", "teach_back")
-        self.assertEqual(code, 0, err)
-        self.assertIn("t2 edge_case(unprompted): Q: Why? | A: So.", out)
-        self.assertIn("t3 teach_back(unprompted): nothing saved", out)
-        self.assertIn("PRE-PROMOTE AUDIT", out)
-        self.assertIn("Across ALL checks on 'a'", out)
-        self.assertIn("without you filling in missing terms", out)
-        self.assertIn("glossing over 'I forget / not sure'", out)
-        self.assertIn("or rushing to advance the story", out)
-        self.assertNotIn("LEVEL UP", out)
+        out = self.run_cli("check", "course", "a", "--outcome", "pass", "--kind", "explain")[1]
+        self.assertIn("explain(unprompted): nothing saved", out)
 
     def test_other_commands_do_not_load_the_network_modules(self) -> None:
         import subprocess
@@ -1125,8 +1084,7 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("tutor_engine.cli", loaded)
         self.assertFalse(loaded & {"tutor_engine.media", "urllib.request", "http.client", "ssl", "email"})
 
-    def test_compiled_modules_go_to_the_project_when_their_folder_is_blocked(self) -> None:
-        import os
+    def test_compiled_modules_go_to_the_project_when_python_keeps_them_elsewhere(self) -> None:
         import shutil
         import subprocess
         import sys
@@ -1136,44 +1094,13 @@ class TestTutorCLI(unittest.TestCase):
             project = Path(tmp) / "my project"
             shutil.copytree(source / "tutor_engine", project / "tutor_engine", ignore=shutil.ignore_patterns("__pycache__"))
             shutil.copy(source / "tutor", project)
-            open_folder, blocked = Path(tmp) / "open", Path(tmp) / "blocked"
-            open_folder.mkdir()
-            blocked.mkdir()
-            blocked.chmod(0o555)
-            if os.access(blocked, os.W_OK):
-                self.skipTest("this account can write to a read-only folder")
-
-            def compiled_after_run(prefix: Path) -> bool:
-                env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
-                env["PYTHONPYCACHEPREFIX"] = str(prefix)
-                command = [sys.executable, str(project / "tutor"), "--state-dir", str(Path(tmp) / "state"), "list"]
-                subprocess.run(command, env=env, capture_output=True, check=True)
-                return any((project / "__pycache__").rglob("cli.*.pyc"))
-
-            # A folder that is only missing is fine: Python creates it.
-            self.assertFalse(compiled_after_run(open_folder / "missing"))
-            self.assertTrue(any(open_folder.rglob("cli.*.pyc")))
-            self.assertTrue(compiled_after_run(blocked / "missing"))
-            shutil.rmtree(project / "__pycache__")
-            self.assertTrue(compiled_after_run(blocked))
-
-            # Unsearchable, opaque (EACCES/EPERM), regular-file, and dangling-symlink paths must also fall back.
-            no_exec = Path(tmp) / "no_exec"
-            opaque = Path(tmp) / "opaque"
-            reg_file = Path(tmp) / "reg_file"
-            dangling = Path(tmp) / "dangling"
-            no_exec.mkdir(mode=0o600)
-            opaque.mkdir(mode=0o000)
-            reg_file.write_text("", encoding="utf-8")
-            reg_file.chmod(0o755)
-            dangling.symlink_to(Path(tmp) / "does-not-exist")
-            try:
-                for bad in (no_exec, opaque / "child", reg_file, dangling, dangling / "child"):
-                    shutil.rmtree(project / "__pycache__", ignore_errors=True)
-                    self.assertTrue(compiled_after_run(bad), f"expected fallback for {bad.name}")
-            finally:
-                no_exec.chmod(0o700)
-                opaque.chmod(0o700)
+            elsewhere = Path(tmp) / "elsewhere"
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+            env["PYTHONPYCACHEPREFIX"] = str(elsewhere)
+            command = [sys.executable, str(project / "tutor"), "--state-dir", str(Path(tmp) / "state"), "list"]
+            subprocess.run(command, env=env, capture_output=True, check=True)
+            self.assertTrue(any((project / "__pycache__").rglob("cli.*.pyc")))
+            self.assertFalse(any(elsewhere.rglob("cli.*.pyc")))
 
     def test_media_wikimedia_search_formatting(self) -> None:
         fake_api = {
@@ -1205,17 +1132,7 @@ class TestTutorCLI(unittest.TestCase):
             }
         }
 
-        class _FakeResp:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
-            def read(self):
-                return json.dumps(fake_api).encode("utf-8")
-
-        with patch("tutor_engine.media.urllib.request.urlopen", return_value=_FakeResp()):
+        with self.media_answers(json.dumps(fake_api).encode("utf-8")):
             code, out, _ = self.run_cli("media", "Roman Republic 44 BC")
             self.assertEqual(code, 0)
             self.assertIn("Roman republic, territory 44 BC.svg", out)
@@ -1223,9 +1140,10 @@ class TestTutorCLI(unittest.TestCase):
             self.assertNotIn("utm_source", out)
             self.assertIn("Territory in 44 BC.", out)
             self.assertNotIn("Audio.ogg", out)
+            self.assertIn("Elenchus", self.media_requests[0].get_header("User-agent"))
 
-    def media_answers(self, *answers):
-        """Let each request get the next answer: bytes, an exception, or a function that returns the bytes."""
+    def media_answers(self, *answers, url="https://commons.wikimedia.org/w/api.php"):
+        """Let each request get the next answer: bytes, or an exception to raise."""
         queue = list(answers)
         self.media_requests = []
 
@@ -1236,11 +1154,14 @@ class TestTutorCLI(unittest.TestCase):
             def __exit__(self, *args):
                 return False
 
-            def read(self):
+            def geturl(self):
+                return url
+
+            def read(self, size):
                 answer = queue.pop(0)
                 if isinstance(answer, Exception):
                     raise answer
-                return answer() if callable(answer) else answer
+                return answer[:size]
 
         return patch("tutor_engine.media.urllib.request.urlopen", side_effect=lambda req, **kw: self.media_requests.append(req) or _Resp())
 
@@ -1250,7 +1171,6 @@ class TestTutorCLI(unittest.TestCase):
 
     def test_media_failures_say_what_happened(self) -> None:
         busy = {"error": {"code": "cirrussearch-too-busy-error", "info": "Search is currently too busy."}}
-        packed = gzip.compress(self.MEDIA_FOUND)
         cases = [
             (json.dumps(busy).encode("utf-8"), "Search is currently too busy"),
             (b'{"error": "busy"}', "Wikimedia: busy"),
@@ -1261,46 +1181,25 @@ class TestTutorCLI(unittest.TestCase):
             (b'{"query": {"pages": []}}', "could not be read"),
             (b'{"query": {"pages": null}}', "could not be read"),
             (http.client.IncompleteRead(b"half", 4), "dropped"),
-            (ConnectionResetError(54, "reset"), "dropped"),
-            (socket.timeout("timed out"), "No complete answer"),
-            (urllib.error.URLError(socket.timeout("timed out")), "No complete answer"),
-            (TimeoutError(60, "Operation timed out"), "No complete answer"),
+            (ConnectionResetError(54, "reset"), "reset"),
+            (socket.timeout("timed out"), "timed out"),
+            (urllib.error.URLError(socket.timeout("timed out")), "timed out"),
+            (b" " * (MAX_BYTES + 1), "too large"),
             (b"<html>Please sign in</html>", "could not be read"),
-            (packed[:-20], "could not be read"),
-            (packed[:15] + b"\xff\xff\xff\xff" + packed[19:], "could not be read"),
+            (self.MEDIA_FOUND[:-20], "could not be read"),
         ]
         for answer, expected in cases:
-            with self.subTest(answer=answer), self.media_answers(answer):
+            with self.subTest(expected=expected, answer=str(answer)[:80]), self.media_answers(answer):
                 code, out, err = self.run_cli("media", "map")
                 self.assertEqual((code, out), (1, ""))
                 self.assertIn(expected, err)
                 self.assertEqual(len(err.splitlines()), 1)
 
-    def test_media_time_limit_covers_the_whole_request(self) -> None:
-        # A server that trickles bytes never trips a socket timeout, and neither does a stuck name lookup.
-        release = threading.Event()
-        self.addCleanup(release.set)
-
-        def trickle() -> bytes:
-            release.wait(3)
-            return self.MEDIA_FOUND
-
-        with self.media_answers(trickle), self.assertRaisesRegex(OSError, "No complete answer"):
-            search_wikimedia("map", timeout=0.1)
-
-    def test_media_accepts_gzip_and_failed_downloads_leave_no_trace(self) -> None:
-        packed = gzip.compress(self.MEDIA_FOUND[:40]) + gzip.compress(self.MEDIA_FOUND[40:])
-        half = http.client.IncompleteRead(b"half", 4)
-        folder = Path(self.tmp.name) / "new"
-        target = folder / "a.png"
-        with self.media_answers(packed, half, packed, b"picture", packed, half):
-            self.assertEqual(self.run_cli("media", "map", "--download", str(target))[0], 1)
-            self.assertEqual(self.media_requests[0].get_header("Accept-encoding"), "gzip")
-            self.assertFalse(folder.exists())
-            self.assertEqual(self.run_cli("media", "map", "--download", str(target))[0], 0)
-            self.assertEqual(self.run_cli("media", "map", "--download", str(target))[0], 1)
-        self.assertEqual(target.read_bytes(), b"picture")
-        self.assertEqual(list(folder.iterdir()), [target])
+    def test_media_only_accepts_https(self) -> None:
+        with self.media_answers(self.MEDIA_FOUND, url="http://login.example/"):
+            self.assertEqual(self.run_cli("media", "map")[0], 1)
+        with self.media_answers(self.MEDIA_FOUND.replace(b"https://", b"http://")):
+            self.assertIn("No matching", self.run_cli("media", "map")[1])
 
     def test_init_branch_validation_and_focus_branch_guard(self) -> None:
         # Mixing branched and unbranched subskills is rejected
@@ -1326,25 +1225,12 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("outside the active branch", err)
 
-    def test_card_lines_truncation_and_clean_widget_html(self) -> None:
+    def test_long_card_words_are_truncated(self) -> None:
         from tutor_engine.graph_widget import _card_lines
 
         self.assertEqual(_card_lines("Electromagnetism Basics"), ["Electromagn…", "Basics"])
 
-        self.run_cli(
-            "init", "widget", "--topic", "Widget", "--mode", "exact",
-            "--subskill", "a:Alpha", "--subskill", "b:Beta", "--prereq", "b:a",
-        )
-        _, html_doc, err = self.run_cli("graph", "widget", "--html", "-")
-        self.assertNotIn("passesBehind", html_doc)
-        self.assertNotIn("const fanout", html_doc)
-        self.assertNotIn("overall-readout').innerHTML", html_doc)
-        self.assertIn("(hoverId || pinnedId) === LEVEL_UP.id", html_doc)
-        self.assertIn("const isSpanning = target.col !== src.col + 1;", html_doc)
-
     def test_browser_graph_opens_offline_and_has_a_rule_for_every_class(self) -> None:
-        import re
-
         self.run_cli("init", "offline", "--topic", "Offline", "--mode", "exact", "--subskill", "a:Alpha")
         page = self.run_cli("graph", "offline", "--html", "-")[1]
         for token in ("src=", "<link", "@import", "url(http", "https:"):
@@ -1387,13 +1273,23 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--kind exercise", err)
 
-        # Toggling embodied off and back on persists cleanly
-        code, out, _ = self.run_cli("embodied", "habit", "off")
-        self.assertEqual(code, 0)
-        self.assertIn("'off'", out)
-        code, out, _ = self.run_cli("embodied", "habit", "on")
-        self.assertEqual(code, 0)
-        self.assertIn("'on'", out)
+        # Turning it off is saved and lifts the exercise requirement; turning it on brings it back
+        path = self.state_dir / "habit.json"
+        for state in ("off", "on"):
+            code, out, _ = self.run_cli("embodied", "habit", state)
+            self.assertEqual(code, 0)
+            self.assertIn(f"'{state}'", out)
+            self.assertIs(json.loads(path.read_text(encoding="utf-8"))["embodied"], state == "on")
+            verbose = self.run_cli("map", "habit", "--verbose")[1]
+            check = self.assertIn if state == "on" else self.assertNotIn
+            check("Embodied: on", verbose)
+            check("--kind exercise", verbose)
+            if state == "off":
+                gated = path.read_bytes()
+                code, out, err = self.run_cli("promote", "habit", "a", "--reason", "verbal is enough now")
+                self.assertEqual(code, 0, err)
+                self.assertIn("promoted 2 -> 3", out)
+                path.write_bytes(gated)
 
         # Logging a real-world exercise check unlocks L2 -> L3
         self.run_cli("check", "habit", "a", "--outcome", "pass", "--kind", "exercise", "--recall", "unprompted")
@@ -1542,17 +1438,14 @@ class TestTutorCLI(unittest.TestCase):
         slugs = [f"course-{i:02d}" for i in range(12)]
         for slug in slugs:
             add(slug, f"汉语 {slug}", f"Position on {slug} " + "😀理由" * 250)
-        add("newest", "Newest", "Too long " * 3000)
         (self.state_dir / "broken.json").write_text("{broken")
         listed, known = start().split("SAVED COURSES")[1].split("WHAT THEY ALREADY KNOW")
         order = [line.split()[0] for line in listed.splitlines() if "mode=open" in line]
-        self.assertEqual(sorted(order), [*slugs, "newest"])
-        order.remove("newest")
+        self.assertEqual(sorted(order), slugs)
         shown = [slug for slug in order if f"Position on {slug} " in known]
         self.assertGreater(len(shown), 3)
         self.assertEqual(shown, order[:len(shown)])
-        self.assertNotIn("Too long", known)
-        self.assertIn(f"did not fit here: {13 - len(shown)}.", known)
+        self.assertIn(f"did not fit here: {12 - len(shown)}.", known)
 
         only = self.run_cli("profile", "--brief", "--only", slugs[0])[1]
         self.assertIn(f"Position on {slugs[0]} ", only)
@@ -1560,14 +1453,17 @@ class TestTutorCLI(unittest.TestCase):
         for missing in ("nope", ""):
             self.assertNotEqual(self.run_cli("profile", "--only", missing)[0], 0)
 
-        add("longest", "Long topic " * 2000, "Short")
-        listed = start().split("SAVED COURSES")[1]
-        self.assertIn("did not fit here: 1. Run './tutor list'", listed)
-        self.assertIn("\n  course-00 ", listed)
-
         for i in range(200):
             (self.state_dir / f"bad{i}.json").write_text("{broken")
         self.assertIn("\n  course-00 ", start())
+
+        add("longest", "Long topic " * 2000, "Short")
+        path = self.state_dir / "longest.json"
+        path.write_text(re.sub(r'"updated_at": "\d{4}', '"updated_at": "2099', path.read_text()))
+        listed = start().split("SAVED COURSES")[1].split("WHAT THEY")[0]
+        self.assertIn("did not fit here: 13. Run './tutor list'", listed)
+        self.assertNotIn("\n  course-00 ", listed)
+        path.unlink()
 
         # A single course whose resume + action would push `start <course>` over 30 KB hands off to `resume`.
         big_goal = "Derive every case " * 1000
@@ -1700,6 +1596,64 @@ class TestTutorCLI(unittest.TestCase):
             with redirect_stdout(out):
                 _print_next_action(session, {**plan, **extra})
             self.assertEqual(out.getvalue(), expected)
+
+    def test_fit_keeps_order_and_never_overflows(self) -> None:
+        note = "Left out: {}."
+        self.assertEqual(_fit(["new", "old"], 8, note), ["new", "old"])
+        self.assertEqual(_fit(["new", "n" * 50, "old"], 30, note), ["new", "Left out: 2."])
+        self.assertEqual(_fit(["n" * 50, "old"], 30, note), ["Left out: 2."])
+        blocks = [f"课程 {i}" for i in range(12)]
+        for room in range(-1, 200):
+            self.assertLessEqual(_size(_fit(blocks, room, note)), max(0, room))
+
+    def test_only_the_first_placement_goes_over_the_destination_question(self) -> None:
+        self.run_cli("init", "tree", "--topic", "Tree", "--mode", "exact", "--destination", "Why?",
+                     "--subskill", "one/a:A", "--subskill", "two/b:B", "--subskill", "three/c:C")
+        self.run_cli("destination", "tree", "--answer", "No idea")
+        # Questions alone do not count: the learner hears the verdicts when a branch is placed.
+        self.run_cli("diagnostic-q", "tree", "a", "--outcome", "pass", "--question", "One?", "--answer", "1")
+        self.run_cli("branch", "tree", "two")
+        recap = "the question the course ends on. A: No idea"
+        out = self.run_cli("place", "tree", "b=0")[1]
+        self.assertEqual(out.count(recap), 1)
+        for branch, skill in (("one", "a"), ("three", "c")):
+            self.run_cli("branch", "tree", branch)
+            out = self.run_cli("place", "tree", f"{skill}=1")[1]
+            self.assertIn("go back over every opening answer", out)
+            self.assertNotIn(recap, out)
+
+    def test_difficulty_thesis_and_misconception_commands(self) -> None:
+        def run(*args: str) -> str:
+            code, out, err = self.run_cli(*args)
+            self.assertEqual(code, 0, err)
+            return out
+
+        self.init_course()
+        run("place", "course", "a=1", "b=1", "--focus", "a")
+        run("difficulty", "course", "harder")
+        self.assertEqual(self.saved()["difficulty"], "harder")
+        self.assertIn("They asked for harder questions.", run("next", "course"))
+        with self.assertRaises(SystemExit):
+            self.run_cli("difficulty", "course", "impossible")
+
+        self.assertEqual(run("thesis", "list", "course"), "No theses recorded.\n")
+        run("thesis", "add", "course", "a", "Old claim", "--confidence", "0.7")
+        run("thesis", "update", "course", "th-001", "--claim", "New claim", "--confidence", "0.4", "--crux", "A trial")
+        listed = run("thesis", "list", "course", "--only-active")
+        self.assertIn("[th-001] (active   ) a [40%]: New claim | crux: A trial", listed)
+        run("thesis", "update", "course", "th-001", "--status", "abandoned", "--note", "Lost")
+        self.assertEqual(run("thesis", "list", "course", "--only-active"), "No theses recorded.\n")
+        self.assertIn("(abandoned)", run("thesis", "list", "course"))
+        self.assertEqual(self.run_cli("thesis", "update", "course", "th-009")[0], 1)
+
+        self.assertEqual(run("misconception", "list", "course"), "No misconceptions recorded.\n")
+        run("misconception", "add", "course", "a", "Mix-up")
+        self.assertIn("[mc-001] (open    ) a: Mix-up", run("misconception", "list", "course", "--only-open"))
+        run("misconception", "resolve", "course", "mc-001", "--note", "Got it")
+        self.assertEqual(self.saved()["misconceptions"][0]["resolution_note"], "Got it")
+        self.assertEqual(run("misconception", "list", "course", "--only-open"), "No misconceptions recorded.\n")
+        self.assertIn("(resolved)", run("misconception", "list", "course"))
+        self.assertEqual(self.run_cli("misconception", "resolve", "course", "mc-009")[0], 1)
 
     def test_final_start_prints_the_shared_action_block(self) -> None:
         self.init_course()

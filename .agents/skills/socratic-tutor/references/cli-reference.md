@@ -8,8 +8,8 @@ saved to `state/<slug>.json`.
 ```bash
 ./tutor start [course]                                # Rules (or where to read them), then the saved course, or courses + profile (newest that fit) + the init command
 ./tutor list                                          # List existing sessions
-./tutor profile [--json | --brief] [--only <slug>] [--exclude <slug>] [--all]   # Cross-session learner memory digest (3+/5 skills, theses, misconceptions)
-./tutor media "<query>" [--limit 5] [--width 1200] [--download <path> --index 1]  # Search Wikimedia Commons for direct image URLs
+./tutor profile [--brief] [--only <slug>]              # Cross-session learner memory digest (3+/5 skills, theses, misconceptions)
+./tutor media "<query>" [--limit 5] [--width 1200]  # Search Wikimedia Commons for direct image URLs
 ./tutor init <slug> --topic "Title" --mode exact|open --target 4 [--embodied] \
   [--external-prereq "..."] \
   --subskill "s1:Full Subskill Name|Punchy Name" --subskill "s2:Short Name" \
@@ -114,22 +114,9 @@ Mutating commands (`init`, `diagnostic-q`, `place`, `check`, `promote`, `explain
 ## Judgment-Call Overrides (Requires explicit user request OR tutor proposal + user approval)
 
 ```bash
-./tutor override level <slug> <subskill> <0-5> --approved-by-user [--proposed-by-tutor] --reason '...'
-./tutor override skip-review <slug> <subskill> --approved-by-user [--proposed-by-tutor] --reason '...'
-./tutor override pass-final <slug> --approved-by-user [--proposed-by-tutor] --reason '...'
-./tutor override rule <slug> [--subskill <id>] --approved-by-user [--proposed-by-tutor] --reason '...'
+./tutor override level <slug> <subskill> <0-5> --approved-by-user --reason '...'
+./tutor override skip-review <slug> <subskill> --approved-by-user --reason '...'
+./tutor override pass-final <slug> --approved-by-user --reason '...'
+./tutor override rule <slug> [--subskill <id>] --approved-by-user --reason '...'
 ./tutor override list <slug>
 ```
-
-## What the engine enforces
-
-`./tutor` prints what is missing for the next level, so there is no need to memorize this.
-
-- **Up to 3**: two passes since the last level change, at least one unprompted. In every step the latest pass must be unprompted too, except in embodied courses.
-- **3 to 4**: two unprompted passes, one that uses the idea (any kind but `recall`), and one on a later day than the last practice.
-- **4 to 5**: also an edge case or adversarial question (or a defended devil's advocate) and a teach-back. In `open` mode: `steelman`, `adversarial`, or `source_critique`, plus `teach_back`, `crux`, or `synthesis`.
-- **Embodied**: a real rep (`--kind exercise`) for 3, two on different days for 4, another for 5.
-- **What does not count as unprompted**: an answer within two turns of an explanation, or a pass right after a miss. A pass on a different `--facet` from the ones just missed does count.
-- **Same answer twice**: saving it again is refused.
-- **Reviews** come the next day, then after about 3, 7, 14, and 30 days. A miss lowers the level by one. A half-right answer keeps it and gets one follow-up.
-- **Final**: a half-right answer gets one follow-up. A miss ends it and lowers that skill by at least one, to below the target. A retake within 30 days only asks what has not been passed, plus the integrative problem.

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import sys
 import threading
@@ -34,6 +33,15 @@ def _decode_session(data: bytes, slug: str) -> Session:
         raise ValueError(f"Expected session '{slug}', found '{session.slug}'.")
     if session.phase not in VALID_PHASES or session.mode not in VALID_MODES:
         raise ValueError(f"Invalid course phase or mode for '{slug}'.")
+    if isinstance(session.turn, bool) or not isinstance(session.turn, int) or session.turn < 0:
+        raise ValueError(f"Invalid turn count for '{slug}'.")
+    if not isinstance(session.branches, dict):
+        raise ValueError(f"Invalid branches for '{slug}'.")
+    if not all(
+        isinstance(log, list) and all(isinstance(entry, dict) for entry in log)
+        for log in (session.overrides, session.diagnostic_log)
+    ):
+        raise ValueError(f"Invalid override or diagnostic log for '{slug}'.")
     if not isinstance(session.embodied, bool):
         raise ValueError(f"Invalid embodied flag for '{slug}'.")
     if (
@@ -87,17 +95,17 @@ class SessionStore:
     @contextmanager
     def transaction(self, slug: str) -> Iterator[None]:
         """Lock a whole CLI read/modify/write, also allowing save() on its own."""
-        path = self.session_path(slug)
-        previous = getattr(self._local, "locked", None)
-        if previous == path:
+        path = self._lock_path(slug)
+        held: set[Path] = self._local.__dict__.setdefault("held", set())
+        if path in held:
             yield
             return
-        with exclusive_lock(self._lock_path(slug)):
-            self._local.locked = path
+        with exclusive_lock(path):
+            held.add(path)
             try:
                 yield
             finally:
-                self._local.locked = previous
+                held.remove(path)
 
     def load(self, slug: str) -> Session:
         path = self.session_path(slug)
@@ -120,30 +128,27 @@ class SessionStore:
                 raise ValueError(f"Session '{session.slug}' changed on disk. Reload before saving.")
 
             backup = self.state_dir / ".backups" / path.name
-            rotate_previous = previous is not None
+            backup_payload = previous
             if overwrite and previous is not None:
                 # Never rotate a damaged file into the last good backup; quarantine it instead.
                 try:
                     _decode_session(previous, path.stem)
                 except ValueError:
                     atomic_write(backup.with_suffix(".damaged"), previous)
-                    rotate_previous = False
+                    backup_payload = None
 
             session.updated_at = utc_now_iso()
             payload = (json.dumps(session.to_dict(), indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-            if previous is not None and rotate_previous:
-                pending_backup = backup.with_suffix(".pending")
-                try:
-                    atomic_write(pending_backup, previous)
-                    atomic_write(path, payload)
-                    os.replace(pending_backup, backup)
-                finally:
-                    pending_backup.unlink(missing_ok=True)
-            else:
-                atomic_write(path, payload)
-                if not backup.exists():
-                    atomic_write(backup, payload)
+            atomic_write(path, payload)
             session._loaded_digest = hashlib.sha256(payload).digest()
+            if backup_payload is None and not backup.exists():
+                backup_payload = payload
+            if backup_payload is not None:
+                try:
+                    atomic_write(backup, backup_payload)
+                except OSError as exc:
+                    # The course is already saved, so an error here would invite a duplicate answer.
+                    print(f"Warning: session saved, but its backup failed: {exc}", file=sys.stderr)
             _sync_link(session)
         return path
 
@@ -159,8 +164,6 @@ class SessionStore:
             if not restored.active_subskills():
                 raise ValueError(f"Recovery copy for '{slug}' has no active skills.")
             rollback = None
-            if path.is_dir():
-                raise ValueError(f"Cannot restore '{slug}': {path} is a directory. Move or remove it first.")
             if path.exists():
                 try:
                     current = path.read_bytes()
@@ -175,12 +178,10 @@ class SessionStore:
                 else:
                     if not replace:
                         raise ValueError("The live session is readable. Use --replace to roll back one save.")
-                    # Stage the live version first so even a failed restore keeps both copies.
-                    rollback = backup.with_suffix(".rollback")
-                    atomic_write(rollback, current)
+                    rollback = current
             atomic_write(path, payload)
             if rollback is not None:
-                os.replace(rollback, backup)
+                atomic_write(backup, rollback)
             _sync_link(restored)
         return path
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Optional
 
 from .models import CheckRecord, Session, Subskill, clip, parse_utc_iso, to_local
 from .rules import (
@@ -272,131 +272,48 @@ def render_summary(session: Session) -> str:
     return "\n".join(lines)
 
 
-def _days_since(iso_ts: Optional[str], now: datetime) -> Optional[int]:
-    dt = parse_utc_iso(iso_ts)
-    if dt is None:
-        return None
-    return max(0, (now - dt).days)
+def _days_ago(iso_ts: Optional[str]) -> str:
+    at = parse_utc_iso(iso_ts)
+    if at is None:
+        return ""
+    days = max(0, (datetime.now(timezone.utc) - at).days)
+    return f"{days} day{'' if days == 1 else 's'} ago"
 
 
-def build_learner_profile(
-    sessions: list[Session],
-    exclude_slugs: set[str] | None = None,
-    include_zero: bool = False,
-) -> dict[str, Any]:
-    """Build a compact cross-session learner memory digest for knowledge transfer."""
-    excluded = exclude_slugs or set()
-    now = datetime.now(timezone.utc)
-    courses: list[dict[str, Any]] = []
-
-    for s in sessions:
-        if s.slug in excluded:
-            continue
-        strong: list[dict[str, Any]] = []
-        building: list[dict[str, Any]] = []
-        untouched: list[dict[str, Any]] = []
-
-        for sub in s.subskills:
-            age_days = _days_since(sub.last_checked_at or s.updated_at, now)
-            covered_facets, _ = facet_coverage_summary(sub)
-            entry = {
-                "id": sub.id,
-                "name": sub.name,
-                "level": sub.level,
-                "days_since_checked": age_days,
-                "stale": bool(age_days is not None and age_days >= 14),
-                "covered_facets": covered_facets,
-            }
-            if sub.level >= 3:
-                strong.append(entry)
-            elif sub.level > 0:
-                building.append(entry)
-            elif include_zero:
-                untouched.append(entry)
-
-        theses = [
-            {"id": t.id, "subskill_id": t.subskill_id, "claim": t.claim, "crux": t.crux}
-            for t in s.theses
-            if t.status == "active"
-        ]
-        open_mcs = [
-            {"id": m.id, "subskill_id": m.subskill_id, "description": m.description}
-            for m in s.misconceptions
-            if m.status == "open"
-        ]
-        courses.append(
-            {
-                "slug": s.slug,
-                "topic": s.topic,
-                "mode": s.mode,
-                "phase": s.phase,
-                "overall_pct": s.overall_pct(scope="all"),
-                "updated_at": s.updated_at,
-                "strong_skills": strong,
-                "building_skills": building,
-                "untouched_skills": untouched,
-                "active_theses": theses,
-                "open_misconceptions": open_mcs,
-            }
-        )
-
-    return {"course_count": len(courses), "courses": courses}
-
-
-def render_learner_profile(
-    sessions: list[Session],
-    exclude_slugs: set[str] | None = None,
-    include_zero: bool = False,
-    brief: bool = False,
-) -> str:
+def render_learner_profile(sessions: list[Session], brief: bool = False) -> str:
     """Render a compact mentor-side cross-session learner profile."""
-    prof = build_learner_profile(sessions, exclude_slugs=exclude_slugs, include_zero=include_zero)
-    if not prof["courses"]:
+    if not sessions:
         return "No prior sessions found."
-
-    if brief:
-        lines = []
-        for course in prof["courses"]:
-            lines.append(f"{course['slug']} — {course['topic']} [{course['phase']}]")
-            if course["strong_skills"]:
-                lines.append("  " + ", ".join(
-                    f"{sk['name']} L{sk['level']}" + (" (stale)" if sk["stale"] else "")
-                    for sk in course["strong_skills"]
-                ))
-            for thesis in course["active_theses"]:
-                lines.append(f"  Thesis ({thesis['subskill_id']}): {thesis['claim']}")
-            for mc in course["open_misconceptions"]:
-                lines.append(f"  Misconception ({mc['subskill_id']}): {mc['description']}")
-        return "\n".join(lines)
-
-    lines = [f"Learner Cross-Session Profile ({prof['course_count']} courses):"]
-    lines.append("=" * 80)
-    for c in prof["courses"]:
-        updated = (c["updated_at"] or "")[:10]
+    lines = [] if brief else [f"Learner Cross-Session Profile ({len(sessions)} courses):", "=" * 80]
+    for s in sessions:
+        strong = [(sub, _days_ago(sub.last_checked_at or s.updated_at)) for sub in s.subskills if sub.level >= 3]
+        building = [sub for sub in s.subskills if 0 < sub.level < 3]
+        theses = [t for t in s.theses if t.status == "active"]
+        open_mcs = [m for m in s.misconceptions if m.status == "open"]
+        if brief:
+            lines.append(f"{s.slug} — {s.topic} [{s.phase}]")
+            if strong:
+                lines.append("  " + ", ".join(f"{sub.name} L{sub.level}" + (f" ({ago})" if ago else "") for sub, ago in strong))
+            lines.extend(f"  Thesis ({t.subskill_id}): {t.claim}" for t in theses)
+            lines.extend(f"  Misconception ({m.subskill_id}): {m.description}" for m in open_mcs)
+            continue
         lines.append(
-            f"{c['slug']} — {c['topic']}  "
-            f"[{c['overall_pct']}% | {c['mode']} | {c['phase']} | {updated}]"
+            f"{s.slug} — {s.topic}  [{s.overall_pct(scope='all')}% | {s.mode} | {s.phase} | {(s.updated_at or '')[:10]}]"
         )
-        if c["strong_skills"]:
+        if strong:
             lines.append("  Strong / working (3+/5):")
-            for sk in c["strong_skills"]:
-                stale_tag = f", stale {sk['days_since_checked']}d" if sk["stale"] else ""
-                facets = f" | facets: {', '.join(sk['covered_facets'])}" if sk["covered_facets"] else ""
-                lines.append(f"    - {sk['id']} ({sk['name']}) [{sk['level']}/5{stale_tag}]{facets}")
-        if c["building_skills"]:
-            b_txt = ", ".join(f"{sk['id']} ({sk['level']}/5)" for sk in c["building_skills"])
-            lines.append(f"  Building (1-2/5): {b_txt}")
-        if include_zero and c["untouched_skills"]:
-            u_txt = ", ".join(sk["id"] for sk in c["untouched_skills"])
-            lines.append(f"  Untouched (0/5): {u_txt}")
-        if c["active_theses"]:
+            for sub, ago in strong:
+                covered, _ = facet_coverage_summary(sub)
+                facets = f" | facets: {', '.join(covered)}" if covered else ""
+                lines.append(f"    - {sub.id} ({sub.name}) [{sub.level}/5{f', {ago}' if ago else ''}]{facets}")
+        if building:
+            lines.append("  Building (1-2/5): " + ", ".join(f"{sub.id} ({sub.level}/5)" for sub in building))
+        if theses:
             lines.append("  Personal frameworks / theses:")
-            for th in c["active_theses"]:
-                lines.append(f"    - [{th['subskill_id']}] {th['claim']}")
-        if c["open_misconceptions"]:
+            lines.extend(f"    - [{t.subskill_id}] {t.claim}" for t in theses)
+        if open_mcs:
             lines.append("  Open misconceptions to watch:")
-            for mc in c["open_misconceptions"]:
-                lines.append(f"    - [{mc['subskill_id']}] {mc['description']}")
-        if not (c["strong_skills"] or c["building_skills"] or c["active_theses"] or c["open_misconceptions"]):
+            lines.extend(f"    - [{m.subskill_id}] {m.description}" for m in open_mcs)
+        if not (strong or building or theses or open_mcs):
             lines.append("  (No placed or checked skills yet)")
     return "\n".join(lines)

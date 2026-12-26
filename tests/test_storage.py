@@ -1,5 +1,6 @@
 """Course backups, recovery, and concurrent access through the store and CLI."""
 
+import io
 import json
 import os
 import subprocess
@@ -7,9 +8,11 @@ import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from tutor_engine.cli import main as cli_main
 from tutor_engine.models import Session, Subskill
 from tutor_engine.storage import SessionStore
 
@@ -24,18 +27,28 @@ class TestSessionStore(unittest.TestCase):
                           subskills=[Subskill("a", "A", level=1)], current_focus="a")
         self.path = self.store.save(session)
 
-    def cli(self, *args, code=0):
-        tutor = Path(__file__).resolve().parents[1] / "tutor"
-        result = subprocess.run([sys.executable, str(tutor), "--state-dir", str(self.root), *args],
-                                text=True, capture_output=True, timeout=15)
-        self.assertEqual(result.returncode, code, result.stderr)
-        self.assertNotIn("Traceback", result.stderr)
-        return result
+    def cli(self, *args, code=0) -> str:
+        """Run a command in this process and return its stderr."""
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            result = cli_main(["--state-dir", str(self.root), *args])
+        self.assertEqual(result, code, err.getvalue())
+        return err.getvalue()
 
     def test_overlapping_cli_checks_are_all_persisted(self):
+        tutor = Path(__file__).resolve().parents[1] / "tutor"
+
+        def check(note: str) -> None:
+            result = subprocess.run(
+                [sys.executable, str(tutor), "--state-dir", str(self.root),
+                 "check", "demo", "a", "--outcome", "pass", "--note", note],
+                text=True, capture_output=True, timeout=15,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
         notes = [f"attempt {i}" for i in range(8)]
         with ThreadPoolExecutor(max_workers=8) as executor:
-            list(executor.map(lambda note: self.cli("check", "demo", "a", "--outcome", "pass", "--note", note), notes))
+            list(executor.map(check, notes))
         result = self.store.load("demo")
         self.assertCountEqual([c.note for c in result.checks], notes)
         self.assertEqual([c.turn for c in result.checks], list(range(1, 9)))
@@ -53,24 +66,45 @@ class TestSessionStore(unittest.TestCase):
                 self.store.save(stale)
         self.assertEqual(self.store.load("demo").turn, 1)
 
-    def test_failed_atomic_replacement_keeps_live_course_and_cleans_temporary_files(self):
-        original = self.path.read_bytes()
+    def test_failed_save_keeps_the_live_course_and_its_backup(self):
+        v1 = self.path.read_bytes()
+        self.cli("check", "demo", "a", "--outcome", "pass")  # v2 live, v1 backup
+        v2 = self.path.read_bytes()
+        backup = self.root / ".backups" / "demo.json"
         session = self.store.load("demo")
         session.turn += 1
+        with self.fail_replacing(self.path), self.assertRaisesRegex(OSError, "Simulated"):
+            self.store.save(session)
+        self.assertEqual(self.path.read_bytes(), v2)
+        self.assertEqual(backup.read_bytes(), v1)
+        self.assertEqual(list(self.root.rglob("*.tmp")), [])
+        self.store.save(session)
+        self.assertEqual(self.store.load("demo").turn, 2)
+
+    def fail_replacing(self, broken: Path):
         replace = os.replace
 
         def interrupt(source, target):
-            if target == self.path:
+            if target == broken:
                 raise OSError("Simulated write failure")
             replace(source, target)
 
-        with patch("tutor_engine.files.os.replace", side_effect=interrupt):
-            with self.assertRaisesRegex(OSError, "Simulated"):
-                self.store.save(session)
-        self.assertEqual(self.path.read_bytes(), original)
-        self.assertEqual(list(self.root.rglob("*.tmp")), [])
-        self.store.save(session)
+        return patch("tutor_engine.files.os.replace", side_effect=interrupt)
+
+    def test_failed_backup_does_not_report_a_saved_answer_as_failed(self) -> None:
+        with self.fail_replacing(self.root / ".backups" / "demo.json"):
+            self.assertIn("backup failed", self.cli("check", "demo", "a", "--outcome", "pass"))
         self.assertEqual(self.store.load("demo").turn, 1)
+
+    def test_nested_transactions_on_several_courses_do_not_deadlock(self) -> None:
+        # In its own process, so a deadlock fails the test instead of hanging it.
+        code = (
+            "import sys; from tutor_engine.storage import SessionStore; s = SessionStore(sys.argv[1])\n"
+            "with s.transaction('a'), s.transaction('b'), s.transaction('a'): pass\n"
+            "with s.transaction('a'), s.transaction('b'): pass\n"
+        )
+        subprocess.run([sys.executable, "-c", code, str(self.root)],
+                       cwd=Path(__file__).resolve().parents[1], check=True, timeout=15)
 
     def test_legacy_session_is_backed_up_without_reserializing(self):
         data = json.loads(self.path.read_bytes())
@@ -126,8 +160,7 @@ class TestSessionStore(unittest.TestCase):
         data = json.loads(self.path.read_bytes())
         data["graph_artifact"] = str(target)
         self.path.write_text(json.dumps(data), encoding="utf-8")
-        result = self.cli("check", "demo", "a", "--outcome", "pass")
-        self.assertIn("graph", result.stderr.lower())
+        self.assertIn("graph", self.cli("check", "demo", "a", "--outcome", "pass").lower())
         self.assertEqual(target.read_text(), "{}")
         self.assertEqual(self.store.load("demo").turn, 1)
 
@@ -149,27 +182,6 @@ class TestSessionStore(unittest.TestCase):
         self.assertEqual(list(self.root.glob("*.lock")), [])
         self.assertTrue((self.root / ".locks" / "demo.lock").exists())
 
-    def test_failed_save_preserves_prior_backup(self) -> None:
-        v1 = self.path.read_bytes()
-        self.cli("check", "demo", "a", "--outcome", "pass")  # v2 live, v1 backup
-        backup_path = self.root / ".backups" / "demo.json"
-        self.assertEqual(backup_path.read_bytes(), v1)
-        session = self.store.load("demo")
-        session.turn += 1  # v3
-        replace = os.replace
-
-        def fail_live(source, target):
-            if target == self.path:
-                raise OSError("Simulated write failure")
-            replace(source, target)
-
-        with patch("tutor_engine.files.os.replace", side_effect=fail_live):
-            with self.assertRaisesRegex(OSError, "Simulated"):
-                self.store.save(session)
-        self.assertEqual(backup_path.read_bytes(), v1)
-        self.assertEqual(list((self.root / ".backups").glob("*.pending")), [])
-        self.assertEqual(list(self.root.rglob("*.tmp")), [])
-
     def test_overwrite_damaged_live_session_quarantines_and_keeps_backup(self) -> None:
         original = self.path.read_bytes()
         self.path.write_bytes(b"{corrupt")
@@ -184,16 +196,33 @@ class TestSessionStore(unittest.TestCase):
         self.assertEqual(sessions, [])
         self.assertEqual(len(damaged), 1)
         self.assertEqual(damaged[0][0], "demo")
-        result = self.cli("list")
-        self.assertIn("damaged session 'demo'", result.stderr)
-        self.assertIn("./tutor recover demo", result.stderr)
+        warning = self.cli("list")
+        self.assertIn("damaged session 'demo'", warning)
+        self.assertIn("./tutor recover demo", warning)
 
-    def test_non_boolean_embodied_flag_is_rejected_on_load(self) -> None:
+    def test_damaged_values_are_rejected_on_load(self) -> None:
         data = json.loads(self.path.read_bytes())
-        data["embodied"] = "yes"
-        self.path.write_text(json.dumps(data), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "Invalid embodied flag"):
-            self.store.load("demo")
+        skill = data["subskills"][0]
+        for bad in (
+            {"embodied": "yes"}, {"phase": "resting"}, {"mode": "fuzzy"}, {"target_level": True}, {"target_level": 3},
+            {"subskills": [{**skill, "level": True}]}, {"subskills": [{**skill, "level": 6}]},
+            {"destination": {"question": 3}}, {"destination": "Why?"},
+            {"turn": True}, {"turn": -1}, {"turn": "3"}, {"turn": None}, {"branches": []}, {"branches": None},
+            {"overrides": {}}, {"overrides": ["x"]}, {"diagnostic_log": None}, {"diagnostic_log": [["x"]]},
+        ):
+            self.path.write_text(json.dumps({**data, **bad}), encoding="utf-8")
+            with self.subTest(bad), self.assertRaisesRegex(ValueError, "Invalid .*'./tutor recover demo'"):
+                self.store.load("demo")
+        self.assertIn("./tutor recover demo", self.cli("next", "demo", code=1))
+        self.cli("recover", "demo")
+        self.assertEqual(self.store.load("demo").to_dict(), data)
+
+    def test_recover_refuses_a_copy_without_active_skills(self) -> None:
+        original = self.path.read_bytes()
+        backup = self.root / ".backups" / "demo.json"
+        backup.write_text(json.dumps({**json.loads(original), "subskills": []}), encoding="utf-8")
+        self.assertIn("no active skills", self.cli("recover", "demo", "--replace", code=1))
+        self.assertEqual(self.path.read_bytes(), original)
 
     def test_unknown_fields_from_a_newer_version_are_preserved(self) -> None:
         data = json.loads(self.path.read_bytes())
@@ -240,13 +269,15 @@ class TestSessionStore(unittest.TestCase):
         self.assertEqual([slug for slug, _ in damaged], ["bad"])
         for command in ("list", "start", "review"):
             with self.subTest(command):
-                stderr = self.cli(command).stderr
+                stderr = self.cli(command)
                 self.assertIn("damaged session 'bad'", stderr)
                 self.assertNotIn("./tutor recover bad", stderr)
 
     def test_a_directory_named_like_a_course_does_not_block_the_others(self) -> None:
         (self.root / "bad.json").mkdir()
         self.assert_only_bad_is_damaged()
+        (self.root / ".backups" / "bad.json").write_bytes(self.path.read_bytes().replace(b'"demo"', b'"bad"'))
+        self.assertIn("move it aside", self.cli("recover", "bad", "--replace", code=1))
 
     def test_an_unreadable_course_does_not_block_the_others(self) -> None:
         bad = self.root / "bad.json"

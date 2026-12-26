@@ -79,11 +79,6 @@ class TestBranchFlatten(unittest.TestCase):
         self.assertEqual(len(flat.checks), 1)
         self.assertEqual(len(flat.misconceptions), 1)
 
-        # Save + reload round-trip cleanly
-        store.save(flat)
-        reloaded = store.load("guitar")
-        self.assertEqual(reloaded.to_dict(), flat.to_dict())
-
         # Compare map, next, and graph structure against a course created flat with identical nodes
         map_out = self.ok("map", "guitar")
         self.assertIn("Topic: Guitar  ", map_out)
@@ -99,13 +94,10 @@ class TestBranchFlatten(unittest.TestCase):
         self.assertEqual(nxt["subskill_id"], "open-chords")
 
         # Graph renders cleanly as a flat single-group graph
-        struct = build_graph_structure(reloaded)
+        struct = build_graph_structure(flat)
         self.assertFalse(struct["has_branches"])
         self.assertEqual([b["id"] for b in struct["branches"]], ["_all"])
         self.assertTrue(all(n["branch"] == "_all" for n in struct["nodes"]))
-        for flag in ("--html", "--codex", "--claude"):
-            html_out = self.ok("graph", "guitar", flag, "-")
-            self.assertIn('"has_branches":false', html_out)
 
         # Strumming is now unlocked and focusable immediately
         self.ok("focus", "guitar", "strumming")

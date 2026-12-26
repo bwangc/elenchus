@@ -34,7 +34,6 @@ from .models import (
     utc_now_iso,
 )
 from .renderer import (
-    build_learner_profile,
     destination_lines,
     render_learner_profile,
     render_resume,
@@ -299,15 +298,18 @@ def _size(texts: list[str]) -> int:
 
 
 def _fit(blocks: list[str], room: float, note: str) -> list[str]:
-    """Keep the blocks that fit, in order, then say how many were left out."""
+    """Keep the leading blocks that fit, then say how many were left out if that fits too."""
     if _size(blocks) <= room:
         return blocks
     room -= _size([note.format(len(blocks))])
+    if room < 0:
+        return []
     kept = []
     for block in blocks:
-        if _size([block]) <= room:
-            kept.append(block)
-            room -= _size([block])
+        room -= _size([block])
+        if room < 0:
+            break
+        kept.append(block)
     return [*kept, note.format(len(blocks) - len(kept))]
 
 
@@ -424,39 +426,19 @@ def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
 
 
 def _cmd_profile(args: argparse.Namespace, store: SessionStore) -> int:
-    if args.brief and args.all:
-        raise ValueError("Choose --brief for transfer skills or --all for the full profile.")
     sessions = [store.load(args.only)] if args.only is not None else store.list_sessions()
-    excluded = set(args.exclude or [])
-    if args.json:
-        print(
-            json.dumps(
-                build_learner_profile(sessions, exclude_slugs=excluded, include_zero=args.all),
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
-    else:
-        print(render_learner_profile(sessions, exclude_slugs=excluded, include_zero=args.all, brief=args.brief))
+    print(render_learner_profile(sessions, brief=args.brief))
     return 0
 
 
 def _cmd_media(args: argparse.Namespace, store: SessionStore) -> int:
     # Here because it loads urllib, http, ssl and email, which no other command needs.
-    from .media import download_image, search_wikimedia
+    from .media import search_wikimedia
 
     results = search_wikimedia(args.query, limit=args.limit, width=args.width)
     if not results:
         print(f"No matching Wikimedia Commons images found for {args.query!r}.")
         return 0
-    if args.download:
-        idx = max(1, min(len(results), args.index)) - 1
-        chosen = results[idx]
-        saved = download_image(chosen["url"], args.download)
-        print(f"Downloaded [{idx + 1}] {chosen['title']} -> {saved}")
-        if not args.json:
-            print(f"URL: {chosen['url']}")
-            return 0
     if args.json:
         print(json.dumps(results, indent=2, ensure_ascii=False))
         return 0
@@ -525,9 +507,6 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
         target = graph_output_path(raw_path)
         if not target.exists():
             raise FileNotFoundError(f"Graph artifact not found at '{raw_path}'. Create it first via write_file.")
-        if session.last_promotion is not None:
-            session.last_promotion = None
-            store.save(session)
         if sync_graph_artifact(session, path=target) is None:
             raise FileNotFoundError(f"Graph artifact not found at '{raw_path}'. Create it first via write_file.")
         print(f"Synced interactive knowledge graph -> {target}")
@@ -663,7 +642,8 @@ def _print_opening_recap(session: Session) -> None:
         "right, half right, or wrong, and why. Give the correct fact or number wherever they missed it or were unsure, "
         "and leave out only the reasoning you are about to teach."
     )
-    if first := session.destination.get("first"):
+    placed_before = any(s.diagnostic_level is not None and s.id not in active for s in session.subskills)
+    if (first := session.destination.get("first")) and not placed_before:
         print(f"  - the question the course ends on. A: {clip(first)}")
     for d in asked:
         texts = [f"{tag}{clip(d[key])}" for tag, key in (("Q: ", "question"), ("A: ", "answer"), ("", "summary")) if d.get(key)]
@@ -889,7 +869,6 @@ def _cmd_subskill(args: argparse.Namespace, store: SessionStore) -> int:
             level=args.level,
             branch=branch,
             description=args.description or "",
-            level5_criteria=args.level5_criteria or "",
             prereqs=list(args.prereq or []),
             position=args.position,
         )
@@ -977,8 +956,6 @@ def _cmd_encompass(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_difficulty(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
-    if args.level not in VALID_DIFFICULTIES:
-        raise ValueError(f"Difficulty must be one of {VALID_DIFFICULTIES}.")
     session.difficulty = args.level
     store.save(session)
     print(f"Difficulty set to '{args.level}' for '{session.slug}'.")
@@ -987,8 +964,6 @@ def _cmd_difficulty(args: argparse.Namespace, store: SessionStore) -> int:
 
 def _cmd_mode(args: argparse.Namespace, store: SessionStore) -> int:
     session = store.load(args.slug)
-    if args.mode not in VALID_MODES:
-        raise ValueError(f"Mode must be one of {VALID_MODES}.")
     session.mode = args.mode
     store.save(session)
     print(f"Mode set to '{args.mode}' for '{session.slug}'.")
@@ -1072,11 +1047,9 @@ def _cmd_override(args: argparse.Namespace, store: SessionStore) -> int:
         reason=args.reason,
         subskill_id=getattr(args, "subskill", None),
         new_level=getattr(args, "level", None),
-        initiated_by="tutor_proposed" if args.proposed_by_tutor else "user",
     )
     store.save(session)
-    origin = "tutor-proposed, user-approved" if entry["initiated_by"] == "tutor_proposed" else "requested by user"
-    print(f"Override {entry['id']} applied ({entry['action']}, {origin}): {entry['reason']}")
+    print(f"Override {entry['id']} applied ({entry['action']}, approved by user): {entry['reason']}")
     if entry["action"] in ("level", "pass_final"):
         print("")
         print(render_skill_map(session))
@@ -1154,24 +1127,31 @@ class _StrictArgumentParser(argparse.ArgumentParser):
     """Refuse shortened flags, so --ap cannot approve an override, and accept text that starts with a dash."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self.takes_value: dict[str, bool] = {}
         kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, **kwargs)
 
-    def _parse_known_args(self, arg_strings: list[str], *rest: Any) -> Any:
-        # argparse takes "-1/2" or "-2x" for a flag. Right after a flag that needs a value it is that value,
-        # unless it spells a real flag, as in "-note" or "-h".
+    def add_argument(self, *args: Any, **kwargs: Any) -> argparse.Action:
+        action = super().add_argument(*args, **kwargs)
+        if action.dest != "help":  # so "-h" can be an answer
+            self.takes_value.update(dict.fromkeys(action.option_strings, action.nargs is None))
+        return action
+
+    def parse_known_args(self, args: Any = None, namespace: Any = None) -> Any:
+        return super().parse_known_args(self._join_dash_values(sys.argv[1:] if args is None else args), namespace)
+
+    def _join_dash_values(self, argv: list[str]) -> list[str]:
+        """Write '--answer -2x' as '--answer=-2x', unless the next word is another flag of this command."""
         joined: list[str] = []
-        for i, word in enumerate(arg_strings):
-            flag = self._option_string_actions.get(joined[-1]) if joined else None
-            is_value = flag and flag.nargs is None and re.match(r"-(?!-|h+\Z)", word)
-            if is_value and "-" + word.split("=")[0] not in self._option_string_actions:
+        for i, word in enumerate(argv):
+            if word == "--":
+                return joined + argv[i:]
+            is_value = joined and self.takes_value.get(joined[-1]) and word.startswith("-")
+            if is_value and word.split("=")[0] not in self.takes_value:
                 joined[-1] += "=" + word
-            elif word == "--":
-                joined += arg_strings[i:]
-                break
             else:
                 joined.append(word)
-        return super()._parse_known_args(joined, *rest)
+        return joined
 
 
 def _add_exchange_flags(p: argparse.ArgumentParser) -> None:
@@ -1253,20 +1233,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=_cmd_list)
 
     sp = sub.add_parser("profile", help="Show cross-session learner memory digest (strong skills, theses, misconceptions)")
-    output = sp.add_mutually_exclusive_group()
-    output.add_argument("--json", action="store_true", help="Output structured JSON")
-    output.add_argument("--brief", action="store_true", help="List courses, 3+/5 skills, active theses and open misconceptions")
+    sp.add_argument("--brief", action="store_true", help="List courses, 3+/5 skills, active theses and open misconceptions")
     sp.add_argument("--only", metavar="SLUG", help="Show just this session")
-    sp.add_argument("--exclude", action="append", default=[], help="Exclude a session slug (repeatable)")
-    sp.add_argument("--all", action="store_true", help="Also include untouched 0/5 subskills")
     sp.set_defaults(func=_cmd_profile)
 
     sp = sub.add_parser("media", help="Search Wikimedia Commons for verified direct image URLs (maps, diagrams)")
     sp.add_argument("query", help="Search query, e.g. 'Roman Republic 44 BC map'")
     sp.add_argument("--limit", type=int, default=5, help="Max results (default 5)")
     sp.add_argument("--width", type=int, default=1200, help="Target image width in px (default 1200)")
-    sp.add_argument("--download", default=None, help="Optionally download result --index to a local path")
-    sp.add_argument("--index", type=int, default=1, help="1-based result index for --download (default 1)")
     sp.add_argument("--json", action="store_true", help="Output structured JSON")
     sp.set_defaults(func=_cmd_media)
 
@@ -1442,7 +1416,6 @@ def build_parser() -> argparse.ArgumentParser:
     ss_add.add_argument("--branch", default=None, help="Branch id (defaults to active branch)")
     ss_add.add_argument("--position", choices=["start", "end"], default="end")
     ss_add.add_argument("--description", default="")
-    ss_add.add_argument("--level5-criteria", default="")
     ss_add.add_argument("--prereq", action="append", help="Prerequisite subskill id (repeatable)")
     ss_rm = ss_sub.add_parser("remove", help="Remove a subskill from the session")
     ss_rm.add_argument("slug")
@@ -1543,15 +1516,8 @@ def build_parser() -> argparse.ArgumentParser:
     def _add_override_flags(p: argparse.ArgumentParser) -> None:
         p.add_argument(
             "--approved-by-user",
-            "--requested-by-user",
-            dest="approved_by_user",
             action="store_true",
             help="Confirm the user explicitly requested or approved this override",
-        )
-        p.add_argument(
-            "--proposed-by-tutor",
-            action="store_true",
-            help="Mark that the tutor proposed this override and the user approved it",
         )
         p.add_argument("--reason", required=True, help="Why the override was requested/approved")
 
@@ -1617,7 +1583,7 @@ def _writes_session(args: argparse.Namespace) -> bool:
     if not hasattr(args, "slug") or getattr(args, "read_only", False):
         return False
     if args.command == "graph":
-        return bool(args.link or args.unlink or args.sync is not None)
+        return bool(args.link or args.unlink)
     if args.command == "destination":
         return args.set is not None or args.answer is not None
     return args.command not in {"resume", "map", "next", "summary", "history"}
