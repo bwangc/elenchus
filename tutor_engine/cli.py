@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import review
+from .assessment import eligibility_guidance
 from .curriculum import answer_destination, set_destination
 from .files import atomic_write
 from .graph_widget import (
@@ -362,35 +363,49 @@ def _words(text: str) -> set[str]:
     return {word for raw in text.lower().split() if (word := raw.strip(".,:;!?()'\""))}
 
 
-def _resume_in_start(top: list[str], session: Session, limit: int) -> int:
+def _output_limit() -> int:
+    return AGY_START_LIMIT if os.environ.get("ANTIGRAVITY_AGENT") else START_LIMIT
+
+
+def _resume_in_start(top: list[str], session: Session, limit: int, inline_rules: bool) -> int:
     header = f"RESUMING {session.slug}\n"
-    body = render_resume(session) + "\n" + _format_next_action(session)
+    summary = render_resume(session)
+    action = _format_next_action(session)
+    body = summary + "\n" + action
     print(header)
     if _size([*top, header]) + len(body.encode("utf-8", "surrogatepass")) <= limit:
         print(body, end="")
-    else:
+        return 0
+    if inline_rules:
         print(f"Course context did not fit here. Run './tutor resume {session.slug}' next.")
+        return 0
+    note = f"Course summary did not fit here (run './tutor map {session.slug}' for levels and goals).\n"
+    if _size([*top, header, note]) + len(action.encode("utf-8", "surrogatepass")) <= limit:
+        print(note)
+        print(action, end="")
+    else:
+        print(f"Course context did not fit here. Run './tutor next {session.slug}' next.")
     return 0
 
 
 def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
     """Everything a tutor needs before its first message, in one call."""
-    if os.environ.get("ANTIGRAVITY_AGENT"):
-        limit = AGY_START_LIMIT
-        rules = f"RULES: before you reply, read all of {RULES} with your file reader. It does not fit in this output."
-    else:
-        limit = START_LIMIT
+    inline_rules = not os.environ.get("ANTIGRAVITY_AGENT")
+    limit = _output_limit()
+    if inline_rules:
         rules = RULES.read_text(encoding="utf-8")
+    else:
+        rules = f"RULES: before you reply, read all of {RULES} with your file reader. It does not fit in this output."
     top = [rules, "=" * 80]
     print("\n".join(top))
     asked = " ".join(args.course).lower()
     words = _words(asked)
     if re.fullmatch(r"[a-z0-9_-]+", asked) and store.session_path(asked).stem == asked and store.exists(asked):
-        return _resume_in_start(top, store.load(asked), limit)
+        return _resume_in_start(top, store.load(asked), limit, inline_rules)
     sessions, damaged = store.scan_sessions()
     found = [s for s in sessions if words and words <= _words(s.topic) | {s.slug, *re.split("[-_]", s.slug)}]
     if len(found) == 1:
-        return _resume_in_start(top, found[0], limit)
+        return _resume_in_start(top, found[0], limit, inline_rules)
     heading = "SAVED COURSES (continue one with './tutor resume <slug>'):"
     if words:
         heading = (
@@ -682,31 +697,46 @@ def _cmd_check(args: argparse.Namespace, store: SessionStore) -> int:
 
     flaw_str = f" flaw={res.check.flaw}" if res.check.flaw else ""
     facet_str = f" facet={res.check.facet}" if res.check.facet else ""
-    print(
+    prefix_lines = [
         f"Check {res.check.id} logged [turn {res.check.turn}]: "
         f"{res.check.subskill_id} outcome={res.check.outcome} kind={res.check.kind} "
-        f"recall={res.check.recall}{facet_str}{flaw_str} level={res.old_level}->{res.new_level}"
-    )
-    for mc in added_mcs:
-        print(f"  + misconception {mc.id}: {mc.description}")
-    for mc in resolved_mcs:
-        print(f"  - resolved {mc.id}: {mc.description}")
-    for g in res.guidance:
-        print(f"  * {g}")
-    _remind_exchange(args)
+        f"recall={res.check.recall}{facet_str}{flaw_str} level={res.old_level}->{res.new_level}",
+        *(f"  + misconception {mc.id}: {mc.description}" for mc in added_mcs),
+        *(f"  - resolved {mc.id}: {mc.description}" for mc in resolved_mcs),
+    ]
     plan = next_action(session)
     # A review or focus change can make the next action about a different skill.
     repeated = (
         plan.get("subskill_id") == res.check.subskill_id
         and plan.get("missing_for_next_level") == res.missing_for_next_level
     )
+    suffix_lines: list[str] = []
+    if not (args.question and args.answer):
+        suffix_lines.append("Reminder: pass --question and --answer to save what you asked and what the learner said.")
     if res.missing_for_next_level and res.new_level < 5 and not repeated:
-        print(f"  Remaining for level {res.new_level + 1}: " + "; ".join(res.missing_for_next_level))
+        suffix_lines.append(f"  Remaining for level {res.new_level + 1}: " + "; ".join(res.missing_for_next_level))
     if res.level_changed or res.phase_changed:
-        print("")
-        print(render_skill_map(session))
-    print("")
-    _print_next_action(session, plan)
+        suffix_lines.extend(["", render_skill_map(session)])
+    suffix_lines.append("")
+    action_text = _format_next_action(session, plan)
+
+    def render_check(items: list[str]) -> str:
+        lines = [*prefix_lines, *(f"  * {g}" for g in items), *suffix_lines]
+        return "\n".join(lines) + "\n" + action_text
+
+    limit = _output_limit()
+    output = render_check(res.guidance)
+    if res.promotion_audit_start is not None and len(output.encode("utf-8", "surrogatepass")) > limit:
+        base_guidance = res.guidance[: res.promotion_audit_start]
+        sub = session.get_subskill(res.check.subskill_id)
+        empty_audit = eligibility_guidance(session, sub, via_review=args.review, evidence_budget=None)
+        overhead = len(render_check(base_guidance + empty_audit).encode("utf-8", "surrogatepass"))
+        room = max(0, limit - overhead)
+        shrunk = eligibility_guidance(
+            session, sub, via_review=args.review, evidence_budget=room, line_overhead=5
+        )
+        output = render_check(base_guidance + shrunk)
+    print(output, end="")
     return 0
 
 

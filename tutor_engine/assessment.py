@@ -31,7 +31,7 @@ from .models import (
 from .spaced_review import SITTING_GAP, apply_fire_credit, apply_fire_penalty, has_cold_pass, is_cold, rested_days, waits_until
 
 RETAKE_DAYS = 30
-EVIDENCE_BYTES = 5_000
+EVIDENCE_BYTES = 12_000
 
 
 @dataclass
@@ -43,6 +43,7 @@ class CheckResult:
     guidance: list[str] = field(default_factory=list)
     missing_for_next_level: list[str] = field(default_factory=list)
     phase_changed: bool = False
+    promotion_audit_start: Optional[int] = None
 
 
 def evidence_entry(
@@ -452,26 +453,28 @@ def _evidence_line(session: Session, sub: Subskill, entry: dict[str, Any]) -> st
     return f"  t{entry.get('turn')} {_evidence_label(entry)}: {said or 'nothing saved'}"
 
 
-def _evidence_lines(session: Session, sub: Subskill) -> list[str]:
+def _evidence_lines(
+    session: Session, sub: Subskill, budget: int = EVIDENCE_BYTES, line_overhead: int = 1
+) -> list[str]:
     """The newest passes in full while they fit, and what kinds the older ones were.
 
     Command output that runs too long is cut off, and the next action prints after this."""
     def byte_len(line: str) -> int:
-        return len(line.encode("utf-8", "replace")) + 1
+        return len(line.encode("utf-8", "replace")) + line_overhead
 
     evidence, lines, size = sub.evidence_since_level, [], 0
     for entry in reversed(evidence):
         line = _evidence_line(session, sub, entry)
         line_size = byte_len(line)
-        if size + line_size > EVIDENCE_BYTES:
+        if size + line_size > budget:
             break
         size += line_size
         lines.insert(0, line)
     if len(lines) == len(evidence):
         return lines
-    summary_budget = EVIDENCE_BYTES // 3
-    recent_budget = EVIDENCE_BYTES - summary_budget
-    while len(lines) > 1 and size > recent_budget:
+    summary_budget = max(0, budget // 3)
+    recent_budget = max(0, budget - summary_budget)
+    while lines and size > recent_budget:
         size -= byte_len(lines.pop(0))
     older = evidence[: len(evidence) - len(lines)]
     turns: dict[str, list[Any]] = {}
@@ -498,22 +501,35 @@ def _evidence_lines(session: Session, sub: Subskill) -> list[str]:
         )
         if used + byte_len(gline) + reserve > summary_budget:
             rem_checks = sum(n for _, n in groups[idx:])
-            kept_groups.append(f"  ... and {rem_checks} more across {len(groups) - idx} other kinds")
+            note = f"  ... and {rem_checks} more across {len(groups) - idx} other kinds"
+            if used + byte_len(note) <= summary_budget:
+                kept_groups.append(note)
             break
         kept_groups.append(gline)
         used += byte_len(gline)
     return [header, *kept_groups, *lines]
 
 
-def _eligibility_guidance(session: Session, target_sub: Subskill, via_review: bool = False) -> list[str]:
+def eligibility_guidance(
+    session: Session,
+    target_sub: Subskill,
+    via_review: bool = False,
+    evidence_budget: Optional[int] = EVIDENCE_BYTES,
+    line_overhead: int = 1,
+) -> list[str]:
     covered, uncovered = facet_coverage_summary(target_sub)
     next_lvl = target_sub.level + 1
     next_label = LEVEL_LABELS[next_lvl]
     prefix = "via spaced review " if via_review else ""
+    evidence = (
+        []
+        if evidence_budget is None
+        else _evidence_lines(session, target_sub, budget=evidence_budget, line_overhead=line_overhead)
+    )
     lines_out = [
         f"PROMOTION ELIGIBLE {prefix}({target_sub.level} -> {next_lvl}, {next_label}) — DO NOT RUBBER-STAMP. "
         f"Minimum floor met ({len(target_sub.evidence_since_level)} checks since level {target_sub.level}):",
-        *_evidence_lines(session, target_sub),
+        *evidence,
     ]
     if target_sub.description:
         lines_out.append(f"Subskill scope: {target_sub.description}")
@@ -912,8 +928,10 @@ def record_check(
     session.checks.append(check)
     missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
     earned_now = any(e.get("turn") == session.turn for e in sub.evidence_since_level[-1:])
+    audit_start: Optional[int] = None
     if earned_now and sub.level < 5 and not missing:
-        guidance.extend(_eligibility_guidance(session, sub, via_review=is_review))
+        audit_start = len(guidance)
+        guidance.extend(eligibility_guidance(session, sub, via_review=is_review))
 
     return CheckResult(
         check=check,
@@ -923,6 +941,7 @@ def record_check(
         guidance=guidance,
         missing_for_next_level=missing,
         phase_changed=phase_changed,
+        promotion_audit_start=audit_start,
     )
 
 

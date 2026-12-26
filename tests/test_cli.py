@@ -1616,7 +1616,7 @@ class TestTutorCLI(unittest.TestCase):
     def test_start_course_in_antigravity_resumes_or_hands_off(self) -> None:
         for slug, topic, goal in (
             ("greek-myths", "Greek Gods", "Name the gods"),
-            ("deep-logic", "Deep Logic", "Derive every case " * 500),  # fits in 30,000 bytes but not in 9,500
+            ("deep-logic", "Deep Logic", "Derive every case " * 500),  # resume is ~9.9 KB; action alone fits
         ):
             self.run_cli("init", slug, "--topic", topic, "--mode", "exact", "--subskill", "a:A", "--goal", f"a:{goal}")
         for words in (("greek-myths",), ("gods",)):
@@ -1626,20 +1626,61 @@ class TestTutorCLI(unittest.TestCase):
         for words in (("deep-logic",), ("logic",)):
             out = self.start_in_antigravity(*words)
             self.assertIn("RESUMING deep-logic\n", out)
-            self.assertIn("Run './tutor resume deep-logic' next.", out)
-            self.assertNotIn("\nACTION:", out)
+            self.assertIn("run './tutor map deep-logic'", out)
+            self.assertNotIn("./tutor resume deep-logic", out)
+            self.assertEqual(out.count("\nACTION:"), 1)
+        code, mapped, err = self.run_cli("map", "deep-logic")
+        self.assertEqual(code, 0, err)
+        self.assertLessEqual(len(mapped.encode()), 9_500)
 
-    def test_long_promotion_check_stays_short_enough_to_be_shown_whole(self) -> None:
-        self.init_course()
-        self.run_cli("place", "course", "a=2", "b=1", "--focus", "a")
-        for i in range(40):
-            self.run_cli("facet", "add", "course", "a", f"f{i}", "One of many")
+        # When even ACTION itself exceeds 9,500 bytes (e.g. huge goal printed inside TEACH_FOCUS), point to `next`.
+        self.run_cli("place", "deep-logic", "a=1")
+        out = self.start_in_antigravity("deep-logic")
+        self.assertIn("Run './tutor next deep-logic' next.", out)
+        self.assertNotIn("\nACTION:", out)
+
+    def test_long_promotion_check_respects_client_output_limit(self) -> None:
+        # Non-Antigravity clients keep the full 12 KB evidence budget (e.g. 6 Chinese passes fit in full).
+        self.run_cli(
+            "init", "policy", "--topic", "政策", "--mode", "open",
+            "--subskill", "s0:技能0", "--goal", "s0:" + "法" * 90,
+            *sum((["--facet", f"s0:f{i}:" + "政" * 55] for i in range(5)), []),
+        )
+        self.run_cli("place", "policy", "s0=2")
+        for i in range(5):
+            self.run_cli("thesis", "add", "policy", "s0", f"论点{i}：" + "理" * 145)
+        for i in range(6):
             code, out, err = self.run_cli(
-                "check", "course", "a", "--outcome", "pass", "--facet", f"f{i}",
-                "--question", f"Question {i}? " + "q" * 160, "--answer", f"Answer {i}. " + "a" * 160,
+                "check", "policy", "s0", "--outcome", "pass", "--kind", "explain", "--facet", f"f{i % 5}",
+                "--question", f"问题{i}：" + "问" * 145, "--answer", f"回答{i}：" + "答" * 145,
             )
             self.assertEqual(code, 0, err)
-        self.assertLess(len(out.encode()), 9_800)
+        self.assertNotIn("older without their text", out)
+        self.assertIn("PRE-PROMOTE AUDIT", out)
+
+        # Under Antigravity, the same check shrinks evidence to fit the full stdout (including theses + audit + ACTION) <= 9,500 B.
+        with patch.dict(os.environ, {"ANTIGRAVITY_AGENT": "1"}):
+            code, agy_out, err = self.run_cli(
+                "check", "policy", "s0", "--outcome", "pass", "--kind", "explain", "--facet", "f0",
+                "--question", "问题6：" + "问" * 145, "--answer", "回答6：" + "答" * 145,
+            )
+        self.assertEqual(code, 0, err)
+        self.assertLessEqual(len(agy_out.encode()), 9_500)
+        for text in ("PROMOTION ELIGIBLE", "older without their text", "PRE-PROMOTE AUDIT", "\nACTION:", "\nLOG WITH:"):
+            self.assertIn(text, agy_out)
+
+        # 40 distinct facets under Antigravity also stay <= 9,500 bytes.
+        self.init_course()
+        self.run_cli("place", "course", "a=2", "b=1", "--focus", "a")
+        with patch.dict(os.environ, {"ANTIGRAVITY_AGENT": "1"}):
+            for i in range(40):
+                self.run_cli("facet", "add", "course", "a", f"f{i}", "One of many")
+                code, out, err = self.run_cli(
+                    "check", "course", "a", "--outcome", "pass", "--facet", f"f{i}",
+                    "--question", f"Question {i}? " + "q" * 160, "--answer", f"Answer {i}. " + "a" * 160,
+                )
+                self.assertEqual(code, 0, err)
+        self.assertLessEqual(len(out.encode()), 9_500)
         for text in ("PROMOTION ELIGIBLE", "(40 checks since level 2)", "PRE-PROMOTE AUDIT", "\nACTION:", "\nLOG WITH:"):
             self.assertIn(text, out)
 
