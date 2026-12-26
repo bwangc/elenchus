@@ -10,6 +10,12 @@ import unittest
 from pathlib import Path
 
 from tutor_engine.graph import SkillGraph
+from tutor_engine.graph_widget import (
+    _card_lines,
+    build_graph_state,
+    graph_output_path,
+    render_interactive_graph_html,
+)
 from tutor_engine.models import Session, Subskill
 from tutor_engine.rules import (
     add_subskill,
@@ -113,3 +119,65 @@ class TestSkillGraph(unittest.TestCase):
             run("check", "cycle", "a", "--outcome", "fail")
             skills = json.loads(path.read_text(encoding="utf-8"))["subskills"]
             self.assertEqual([s["upward_penalty"] for s in skills], [0, 0.777, 0.6037, 0.6037])
+
+
+class TestGraphWidget(unittest.TestCase):
+    def test_output_path_rejects_a_symlinked_file_but_allows_a_symlinked_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            real = root / "real"
+            real.mkdir()
+            page = real / "page.html"
+            page.touch()
+            for name, destination in (("live.html", page), ("dangling.html", real / "missing.html")):
+                link = root / name
+                link.symlink_to(destination)
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "symlink"):
+                    graph_output_path(link)
+            folder = root / "folder"
+            folder.symlink_to(real, target_is_directory=True)
+            self.assertEqual(graph_output_path(folder / "page.html"), page)
+            self.assertEqual(graph_output_path(folder / "new.html"), real / "new.html")
+
+    def test_card_lines_break_after_hyphens_without_changing_the_label(self) -> None:
+        for label, lines in (
+            ("-Superlongword", ["-Superlongword"]),
+            ("High-Freq Oscillations", ["High-Freq", "Oscillations"]),
+            ("Electromagnetism Basics", ["Electromagn…", "Basics"]),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(_card_lines(label), lines)
+
+    def test_state_leaves_out_defaults_and_keeps_review_fields(self) -> None:
+        session = Session(
+            slug="t", topic="T", created_at="", updated_at="", turn=1,
+            subskills=[
+                Subskill("constructor", "Constructor", level=2, implicit_review_credit=0.25, upward_penalty=0.5,
+                         facets={"f1": "One", "f2": "Two"}, covered_facets=["f2"]),
+                Subskill("open", "Open"),
+                Subskill("locked", "Locked", prereqs=["open"]),
+            ],
+        )
+        state = build_graph_state(session)["s"]
+        speed = state["constructor"].pop("v", 1.0)
+        self.assertGreater(speed, 0)
+        self.assertEqual(state, {
+            "constructor": {"l": 2, "s": "frontier", "c": 0.25, "p": 0.5, "f": ["f2"]},
+            "open": {"s": "frontier"},
+        })
+
+    def test_every_host_embeds_the_same_state_and_loads_nothing_external(self) -> None:
+        session = Session(
+            slug="t", topic="T </script>", created_at="", updated_at="", turn=1,
+            subskills=[Subskill("constructor", "Constructor", level=1), Subskill("toString", "To String")],
+        )
+        for host in (None, "codex", "claude"):
+            with self.subTest(host=host):
+                page = render_interactive_graph_html(session, host=host)
+                state = page.split("\nconst STATE = ", 1)[1].split(";\n", 1)[0]
+                self.assertEqual(json.loads(state), build_graph_state(session))
+                graph = page.split("\nconst GRAPH = ", 1)[1].split(";\n", 1)[0]
+                self.assertEqual([n["id"] for n in json.loads(graph)["nodes"]], ["constructor", "toString"])
+                for token in ("src=", "<link", "@import", "url(http", "https:", "graph_codex.css", "WIDGET -->", "innerHTML"):
+                    self.assertNotIn(token, page)
+                self.assertEqual("max-height: calc(100vh - 140px)" in page, host is None)

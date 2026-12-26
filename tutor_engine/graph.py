@@ -70,6 +70,10 @@ class SkillGraph:
                     children[pid].append(sub.id)
         return children
 
+    def children(self, sid: str) -> list[str]:
+        self._require(sid)
+        return list(self._children[sid])
+
     def _distances(self, source: str, *, downstream: bool) -> dict[str, int]:
         self._require(source)
         distances = {source: 0}
@@ -154,14 +158,13 @@ def topological_layers(session: Session, scope: str = "active") -> list[list[Sub
         return []
 
     order_idx = {s.id: idx for idx, s in enumerate(items)}
-    in_scope = set(order_idx.keys())
     by_id = {s.id: s for s in items}
 
     in_deg: dict[str, int] = {s.id: 0 for s in items}
     dependents: dict[str, list[str]] = {s.id: [] for s in items}
     for s in items:
         for pid in s.prereqs:
-            if pid in in_scope:
+            if pid in order_idx:
                 in_deg[s.id] += 1
                 dependents[pid].append(s.id)
 

@@ -10,6 +10,7 @@ from typing import Any
 
 from .files import atomic_write
 from .graph import (
+    SkillGraph,
     frontier_classification,
     topological_layers,
 )
@@ -28,70 +29,27 @@ CHART_VARS = [
 
 def _card_lines(name: str, line1_max: int = 12, line2_max: int = 15) -> list[str]:
     """Wrap a punchy subskill display name cleanly onto 1-2 lines, breaking on spaces or hyphens."""
-    clean = " ".join(name.strip().split())
-    if not clean:
-        return [""]
+    clean = " ".join(name.split())
     if len(clean) <= line1_max:
         return [clean]
+    breaks = [m.end() for m in re.finditer(r"-*[^ -]+-*|-+", clean)]
 
-    # Tokenize into (chunk, sep_after) where hyphenated pieces stay joined without spaces on the same line
-    tokens: list[tuple[str, str]] = []
-    words = clean.split(" ")
-    for wi, w in enumerate(words):
-        sep = " " if wi < len(words) - 1 else ""
-        if "-" in w and len(w) > 1:
-            parts = w.split("-")
-            for pi, part in enumerate(parts):
-                if pi < len(parts) - 1:
-                    tokens.append((f"{part}-", ""))
-                elif part:
-                    tokens.append((part, sep))
-                elif tokens:
-                    # trailing hyphen (e.g. "foo-")
-                    prev_txt, _ = tokens[-1]
-                    tokens[-1] = (prev_txt, sep)
-        else:
-            tokens.append((w, sep))
+    def line_end(start: int, limit: int) -> int:
+        ends = [e for e in breaks if e > start]
+        return max((e for e in ends if e - start <= limit), default=ends[0])
 
-    def _join(slice_tokens: list[tuple[str, str]]) -> str:
-        out = ""
-        for i, (txt, sep) in enumerate(slice_tokens):
-            out += txt + (sep if i < len(slice_tokens) - 1 else "")
-        return out
+    def clip(text: str, limit: int) -> str:
+        return text if len(text) <= limit else text[: limit - 1].rstrip(" ,&-") + "…"
 
-    line1_toks: list[tuple[str, str]] = []
-    idx = 0
-    for i, tok in enumerate(tokens):
-        cand = _join(line1_toks + [tok])
-        if not line1_toks or len(cand) <= line1_max:
-            line1_toks.append(tok)
-            idx = i + 1
-        else:
-            break
-    line1 = _join(line1_toks)
-    rem = tokens[idx:]
-    if not rem:
-        if len(line1) > line2_max:
-            line1 = line1[: line2_max - 1].rstrip(" ,&-") + "…"
-        return [line1]
-    if len(line1) > line1_max:
-        line1 = line1[: line1_max - 1].rstrip(" ,&-") + "…"
-
-    line2_toks: list[tuple[str, str]] = []
-    truncated = False
-    for tok in rem:
-        cand = _join(line2_toks + [tok])
-        if not line2_toks or len(cand) <= line2_max:
-            line2_toks.append(tok)
-        else:
-            truncated = True
-            break
-    line2 = _join(line2_toks)
-    if len(line2) > line2_max:
-        line2 = line2[: line2_max - 1].rstrip(" ,&-") + "…"
-    elif truncated:
+    end1 = line_end(0, line1_max)
+    if end1 == len(clean):
+        return [clip(clean, line2_max)]
+    start2 = end1 + (clean[end1] == " ")
+    end2 = line_end(start2, line2_max)
+    line2 = clip(clean[start2:end2], line2_max)
+    if end2 < len(clean) and not line2.endswith("…"):
         line2 = line2.rstrip(" ,&-") + "…"
-    return [line1, line2]
+    return [clip(clean[:end1], line1_max), line2]
 
 
 def _short_branch_label(index: int, branch_name: str) -> str:
@@ -104,52 +62,19 @@ def _short_branch_label(index: int, branch_name: str) -> str:
     return f"B{index + 1} {compact}"
 
 
-def _pav_place_rows(desired: list[float], max_row: float) -> list[float]:
-    """Place rows as close to desired parent barycenters as possible with >= 1.0 spacing in [0, max_row]."""
-    n = len(desired)
-    if n == 0:
-        return []
-    # Pool Adjacent Violators on z[i] = desired[i] - i so monotonicity equals y[i] - y[i-1] >= 1.0
-    blocks: list[list[float]] = []  # [start, end, sum_z, count]
-    for i, d in enumerate(desired):
-        z = d - i
-        blocks.append([float(i), float(i), z, 1.0])
-        while len(blocks) >= 2 and (blocks[-2][2] / blocks[-2][3]) > (blocks[-1][2] / blocks[-1][3]):
-            b2 = blocks.pop()
-            b1 = blocks[-1]
-            b1[1] = b2[1]
-            b1[2] += b2[2]
-            b1[3] += b2[3]
-
-    y = [0.0] * n
-    for start, end, sum_z, count in blocks:
-        mean_z = sum_z / count
-        for i in range(int(start), int(end) + 1):
-            y[i] = mean_z + i
-
-    if y[0] < 0.0:
-        for i in range(n):
-            low = 0.0 if i == 0 else y[i - 1] + 1.0
-            if y[i] < low:
-                y[i] = low
-    if y[-1] > max_row:
-        for i in range(n - 1, -1, -1):
-            high = max_row if i == n - 1 else y[i + 1] - 1.0
-            if y[i] > high:
-                y[i] = high
-    return [round(v, 2) for v in y]
+def _branch_ids(session: Session) -> list[str]:
+    """Declared branches first, then any that only a subskill names."""
+    return list(dict.fromkeys([*session.branches, *(s.branch for s in session.subskills if s.branch)]))
 
 
 def build_graph_structure(session: Session) -> dict[str, Any]:
     """Compute static DAG topology & layout (changes only when subskills/prereqs/encompasses change)."""
     layers = topological_layers(session, scope="all")
-    by_id = {s.id: s for s in session.subskills}
+    graph = SkillGraph(session)
+    by_id = graph.by_id
 
     # Build branch metadata
-    branch_ids = list(session.branches.keys()) if session.branches else []
-    for s in session.subskills:
-        if s.branch and s.branch not in branch_ids:
-            branch_ids.append(s.branch)
+    branch_ids = _branch_ids(session)
 
     branches_out: list[dict[str, Any]] = []
     if branch_ids:
@@ -210,30 +135,12 @@ def build_graph_structure(session: Session) -> dict[str, Any]:
 
     # Compute transitive reduction of prereqs for row-layout barycenters so redundant
     # skip-edges don't pull single-node columns off-center (full prereqs are preserved in JSON).
-    ancestors_of: dict[str, set[str]] = {}
-
-    def _ancestors(sid: str) -> set[str]:
-        if sid in ancestors_of:
-            return ancestors_of[sid]
-        seen: set[str] = set()
-        stack = [p for p in by_id[sid].prereqs if p in by_id]
-        while stack:
-            cur = stack.pop()
-            if cur in seen:
-                continue
-            seen.add(cur)
-            stack.extend(p for p in by_id[cur].prereqs if p in by_id)
-        ancestors_of[sid] = seen
-        return seen
-
+    ancestors_of = {sid: graph.ancestors(sid) for sid in by_id}
     direct_prereqs: dict[str, list[str]] = {}
-    all_children: dict[str, list[str]] = {s.id: [] for s in session.subskills}
     for sub in session.subskills:
         valid_p = [p for p in sub.prereqs if p in by_id]
-        for p in valid_p:
-            all_children[p].append(sub.id)
         direct_prereqs[sub.id] = [
-            p for p in valid_p if not any(p in _ancestors(other) for other in valid_p if other != p)
+            p for p in valid_p if not any(p in ancestors_of[other] for other in valid_p if other != p)
         ]
 
     # Same-branch slack tightening (branched courses only): if a non-root node in a later branch
@@ -243,7 +150,7 @@ def build_graph_structure(session: Session) -> dict[str, Any]:
     if len(branch_ids) > 1:
         first_branch = branch_ids[0]
         for sub in sorted(session.subskills, key=lambda x: -global_col_of.get(x.id, 0)):
-            ch = all_children[sub.id]
+            ch = graph.children(sub.id)
             if not ch or not sub.branch:
                 continue
             if not sub.prereqs and sub.branch == first_branch:
@@ -293,26 +200,12 @@ def build_graph_structure(session: Session) -> dict[str, Any]:
                     mid = (min(parent_rows) + max(parent_rows)) / 2.0
                     row_val = round(mid * 2.0) / 2.0
                 rows = [row_val]
-            elif n == comp_max_layer:
-                rows = [float(i) for i in range(n)]
             elif comp_max_layer - n == 1:
                 # Centered half-integer rails (e.g. 0.5/1.5 in 3-row, 0.5/1.5/2.5 in 4-row)
                 rows = [i + 0.5 for i in range(n)]
-            elif comp_max_layer / n <= 2.0:
+            else:
                 # Airy, balanced constellation spread across this component's height
                 rows = [round((i + 0.5) * comp_max_layer / n - 0.5, 2) for i in range(n)]
-            else:
-                # Cap sibling spread in unusually tall single components via PAV near parent barycenters
-                desired = [
-                    (
-                        sum(local_row[p] for p in direct_prereqs[sub.id] if p in local_row)
-                        / sum(1 for p in direct_prereqs[sub.id] if p in local_row)
-                        if any(p in local_row for p in direct_prereqs[sub.id])
-                        else round((i + 0.5) * comp_max_layer / n - 0.5, 2)
-                    )
-                    for i, sub in enumerate(ordered)
-                ]
-                rows = _pav_place_rows(desired, comp_max_row)
 
             for sub, r in zip(ordered, rows):
                 local_row[sub.id] = r
@@ -354,10 +247,7 @@ def build_graph_structure(session: Session) -> dict[str, Any]:
 def build_graph_state(session: Session) -> dict[str, Any]:
     """Compute ultra-compact dynamic progress payload (only what changes on level/focus/facet/FIRe updates)."""
     statuses = frontier_classification(session, scope="all")
-    branch_ids = list(session.branches.keys()) if session.branches else []
-    for s in session.subskills:
-        if s.branch and s.branch not in branch_ids:
-            branch_ids.append(s.branch)
+    branch_ids = _branch_ids(session)
 
     default_branch = session.active_branch if (session.active_branch and len(branch_ids) > 1) else "all"
     default_pin = session.current_focus or (session.subskills[0].id if session.subskills else "")
@@ -376,26 +266,21 @@ def build_graph_state(session: Session) -> dict[str, Any]:
             if lp.get("unlocked"):
                 level_up_payload.append(list(lp["unlocked"]))
 
-    states: dict[str, list[Any]] = {}
+    # Per skill: l=level, s=status, c=credit, p=penalty, v=speed, f=covered facets. Defaults are left out.
+    defaults = {"l": 0, "s": "locked", "c": 0, "p": 0, "v": 1.0, "f": []}
+    states: dict[str, dict[str, Any]] = {}
     for sub in session.subskills:
-        st = statuses.get(sub.id, "locked")
-        lvl = sub.level
-        credit = round(sub.implicit_review_credit, 2)
-        penalty = round(sub.upward_penalty, 2)
-        speed = topic_learning_speed(sub)
-        covered = [fid for fid in sub.facets if fid in sub.covered_facets]
-        if lvl == 0 and st == "locked" and credit == 0 and penalty == 0 and speed == 1.0 and not covered:
-            continue
-        entry: list[Any] = [lvl, st]
-        if covered:
-            entry.extend([credit, penalty, speed, covered])
-        elif speed != 1.0:
-            entry.extend([credit, penalty, speed])
-        elif penalty > 0:
-            entry.extend([credit, penalty])
-        elif credit > 0:
-            entry.append(credit)
-        states[sub.id] = entry
+        fields = {
+            "l": sub.level,
+            "s": statuses.get(sub.id, "locked"),
+            "c": round(sub.implicit_review_credit, 2),
+            "p": round(sub.upward_penalty, 2),
+            "v": topic_learning_speed(sub),
+            "f": [fid for fid in sub.facets if fid in sub.covered_facets],
+        }
+        entry = {key: value for key, value in fields.items() if value != defaults[key]}
+        if entry:
+            states[sub.id] = entry
 
     out: dict[str, Any] = {
         "b": default_branch,
@@ -414,19 +299,11 @@ def _script_json(data: dict[str, Any]) -> str:
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", r"\u003c")
 
 
-def render_graph_structure_json(session: Session) -> str:
-    """Render compact static GRAPH JSON."""
-    return _script_json(build_graph_structure(session))
-
-
-def render_graph_state_json(session: Session) -> str:
-    """Render compact dynamic STATE JSON."""
-    return _script_json(build_graph_state(session))
-
-
 def graph_output_path(path: str | Path, *, snapshot: bool = False) -> Path:
-    """Validate both the requested file and the destination of any symlink."""
+    """Validate the output file. Its folder may be a symlink, but the file itself may not."""
     requested = Path(path).expanduser()
+    if requested.is_symlink():
+        raise ValueError("Graph output must not be a symlink.")
     target = requested.resolve()
     extensions = {".html"} if snapshot else {".html", ".htm"}
     if any(p.suffix.lower() not in extensions for p in (requested, target)):
@@ -456,25 +333,6 @@ def sync_graph_artifact(
     if target.read_bytes() != page:
         atomic_write(target, page)
     return target
-
-
-def _compact_html(doc: str) -> str:
-    """Strip comments, blank lines, and CSS whitespace while keeping GRAPH/STATE on clean single lines."""
-    doc = re.sub(r"<!--.*?-->", "", doc, flags=re.S)
-
-    def _min_css(m: re.Match[str]) -> str:
-        css = re.sub(r"\s+", " ", m.group(1)).strip()
-        css = re.sub(r"\s*([{}:;,])\s*", r"\1", css)
-        return f"<style>{css}</style>"
-
-    doc = re.sub(r"<style>(.*?)</style>", _min_css, doc, flags=re.S)
-    out: list[str] = []
-    for raw in doc.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("//"):
-            continue
-        out.append(line)
-    return "\n".join(out) + "\n"
 
 
 # The Claude app's file preview supplies no theme tokens and always reports a light
@@ -564,21 +422,22 @@ def render_interactive_graph_html(
     with an in-page light/dark toggle.
     """
     template = Path(__file__).with_name("graph_template.html").read_text(encoding="utf-8")
-    if host in ("codex", "claude"):
-        _, widget = template.split("<!-- BEGIN WIDGET -->", 1)
-        widget, _ = widget.split("<!-- END WIDGET -->", 1)
-        styles = Path(__file__).with_name("graph_codex.css").read_text(encoding="utf-8")
-        template = f"<style>{styles}</style>\n{widget}"
+    head, rest = template.split("  <!-- BEGIN WIDGET -->\n", 1)
+    widget, foot = rest.split("  <!-- END WIDGET -->\n", 1)
+    if host is None:
+        template = f"{head}{widget}{foot}"
+    elif host in ("codex", "claude"):
+        template = widget
         if host == "claude":
             resolved = theme if theme is not None else "dark"
-            head = _claude_page_head(resolved, explicit_theme=theme is not None)
-            template = f"{head}{template}\n</body>\n</html>\n"
-    elif host is not None:
+            page_head = _claude_page_head(resolved, explicit_theme=theme is not None)
+            template = f"{page_head}{widget}\n</body>\n</html>\n"
+    else:
         raise ValueError(f"Unknown graph host '{host}'.")
 
     values = {
         "__TOPIC__": html.escape(session.topic),
-        "__GRAPH_JSON__": render_graph_structure_json(session),
-        "__STATE_JSON__": render_graph_state_json(session),
+        "__GRAPH_JSON__": _script_json(build_graph_structure(session)),
+        "__STATE_JSON__": _script_json(build_graph_state(session)),
     }
-    return re.sub(r"__TOPIC__|__GRAPH_JSON__|__STATE_JSON__", lambda m: values[m[0]], _compact_html(template))
+    return re.sub(r"__TOPIC__|__GRAPH_JSON__|__STATE_JSON__", lambda m: values[m[0]], template)
