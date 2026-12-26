@@ -1130,13 +1130,13 @@ class _StrictArgumentParser(argparse.ArgumentParser):
     """Refuse shortened flags, so --ap cannot approve an override, and accept text that starts with a dash."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        self.takes_value: dict[str, bool] = {}
+        self.takes_value: dict[str, Any] = {}
         kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, **kwargs)
 
     def _record_options(self, action: argparse.Action) -> argparse.Action:
         if action.dest != "help":  # so "-h" can be an answer
-            self.takes_value.update(dict.fromkeys(action.option_strings, action.nargs in (None, "?")))
+            self.takes_value.update(dict.fromkeys(action.option_strings, action.nargs))
         return action
 
     def add_argument(self, *args: Any, **kwargs: Any) -> argparse.Action:
@@ -1162,8 +1162,9 @@ class _StrictArgumentParser(argparse.ArgumentParser):
         for i, word in enumerate(argv):
             if word == "--":
                 return joined + argv[i:]
-            is_value = joined and self.takes_value.get(joined[-1]) and word.startswith("-")
-            if is_value and word.split("=")[0] not in self.takes_value:
+            nargs = self.takes_value.get(joined[-1], 0) if joined else 0
+            takes = nargs is None or (nargs == "?" and word not in ("-h", "--help"))
+            if takes and word.startswith("-") and word.split("=")[0] not in self.takes_value:
                 joined[-1] += "=" + word
             else:
                 joined.append(word)

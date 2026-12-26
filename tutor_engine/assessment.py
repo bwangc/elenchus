@@ -1053,7 +1053,7 @@ def apply_user_requested_override(
         target_sub.last_checked_at = now
         target_sub.last_reviewed_turn = session.turn
         target_sub.last_reviewed_at = now
-        if session.phase == "diagnostic":
+        if session.phase == "diagnostic" and (not session.active_branch or target_sub.branch == session.active_branch):
             if target_sub.diagnostic_level is None:
                 target_sub.diagnostic_level = new_level
             session.phase = "teaching"

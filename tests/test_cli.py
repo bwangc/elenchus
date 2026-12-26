@@ -1695,6 +1695,10 @@ class TestTutorCLI(unittest.TestCase):
             cli_main(["--state-dir", str(self.state_dir), "graph", "course", "--theme", "--html", str(self.state_dir / "x.html")])
         self.assertEqual(cm.exception.code, 2)
         self.assertIn("--theme: expected one argument", err_buf.getvalue())
+        for help_flag in ("-h", "--help"):
+            with self.subTest(help_flag=help_flag), patch("sys.stdout", io.StringIO()), self.assertRaises(SystemExit) as cm:
+                cli_main(["--state-dir", str(self.state_dir), "graph", "course", "--sync", help_flag])
+            self.assertEqual(cm.exception.code, 0)
 
 
 if __name__ == "__main__":

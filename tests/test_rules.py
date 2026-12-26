@@ -1594,14 +1594,20 @@ class TestMissStreaks(unittest.TestCase):
         self.assertEqual(next_action(s)["action"], "REVIEW_FOLLOW_UP")
         apply_user_requested_override(s, "level", True, "set to 3", subskill_id="s2", new_level=3)
         self.assertEqual(next_action(s)["action"], "TEACH_FOCUS")
+        # A subsequent partial review within 3h gets its own follow-up, and a second partial lapses.
+        record_check(s, "s2", "partial", is_review=True)
+        self.assertEqual(next_action(s)["action"], "REVIEW_FOLLOW_UP")
+        record_check(s, "s2", "partial", is_review=True)
+        self.assertEqual(s.get_subskill("s2").level, 2)
+        self.assertEqual(s.get_subskill("s2").lapses, 1)
 
         b = Session(
             slug="branched", topic="Branched", created_at="", updated_at="",
             branches={"a": "A", "b": "B"}, active_branch="a", phase="teaching",
             subskills=[
-                Subskill("a1", "A1", branch="a", level=4),
-                Subskill("a2", "A2", branch="a", level=4),
-                Subskill("b1", "B1", branch="b", level=2),
+                Subskill("a1", "A1", branch="a", level=4, diagnostic_level=3),
+                Subskill("a2", "A2", branch="a", level=4, diagnostic_level=3),
+                Subskill("b1", "B1", branch="b", level=0),
             ],
             current_focus="a1",
         )
@@ -1609,7 +1615,10 @@ class TestMissStreaks(unittest.TestCase):
         record_check(b, "a1", "pass")
         record_check(b, "a2", "partial")
         switch_branch(b, "b")
+        self.assertEqual(b.phase, "diagnostic")
         apply_user_requested_override(b, "level", True, "revisit a1", subskill_id="a1", new_level=2)
+        # Overriding a parked branch must not skip the active branch's diagnostic.
+        self.assertEqual(b.phase, "diagnostic")
         switch_branch(b, "a")
         self.assertEqual(b.phase, "teaching")
         self.assertFalse(b.final_assessment.active)
