@@ -293,3 +293,26 @@ class TestSessionStore(unittest.TestCase):
                 self.store.recover("bad")
         finally:
             bad.chmod(0o600)
+
+    def test_recover_replace_keeps_both_copies_when_backup_dir_or_live_write_fails(self) -> None:
+        v1 = self.path.read_bytes()
+        self.cli("check", "demo", "a", "--outcome", "pass")
+        v2 = self.path.read_bytes()
+        backup_dir = self.root / ".backups"
+        backup = backup_dir / "demo.json"
+
+        with self.fail_replacing(self.path):
+            self.cli("recover", "demo", "--replace", code=1)
+        self.assertEqual(self.path.read_bytes(), v2)
+        self.assertEqual(backup.read_bytes(), v1)
+        self.assertFalse(backup.with_suffix(".rollback").exists())
+
+        backup_dir.chmod(0o500)
+        try:
+            if os.access(backup_dir, os.W_OK):
+                self.skipTest("directory permissions are not enforced here")
+            self.cli("recover", "demo", "--replace", code=1)
+            self.assertEqual(self.path.read_bytes(), v2)
+            self.assertEqual(backup.read_bytes(), v1)
+        finally:
+            backup_dir.chmod(0o700)

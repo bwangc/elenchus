@@ -184,6 +184,7 @@ def pick_next(sessions: list[Session], now: Optional[datetime] = None) -> Option
     """Choose the next skill, mixing courses when more than one has something due."""
     now = _now(now)
     asked = [e.session.slug for e in sitting(sessions, now) if e.check.mixed == "cold"]
+    block = asked[len(asked) // BLOCK * BLOCK :]
     ranked = []
     for session in sessions:
         subs = eligible(session, now)
@@ -195,6 +196,7 @@ def pick_next(sessions: list[Session], now: Optional[datetime] = None) -> Option
             days = (now - _last_seen(sub)).total_seconds() / 86400
             _, credit = knockouts(graph, sub.id, ids)
             rank = (
+                block.count(session.slug) >= 2,
                 asked[-1:] == [session.slug],
                 -min(3.0, days / review_day_threshold(sub)) - credit * 0.5,
                 EPOCH - lesson,

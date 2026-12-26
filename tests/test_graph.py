@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from tests.support import embedded_json
 from tutor_engine.curriculum import (
     add_subskill,
     remove_prereq,
@@ -174,10 +176,33 @@ class TestGraphWidget(unittest.TestCase):
         for host in (None, "codex", "claude"):
             with self.subTest(host=host):
                 page = render_interactive_graph_html(session, host=host)
-                state = page.split("\nconst STATE = ", 1)[1].split(";\n", 1)[0]
-                self.assertEqual(json.loads(state), build_graph_state(session))
-                graph = page.split("\nconst GRAPH = ", 1)[1].split(";\n", 1)[0]
-                self.assertEqual([n["id"] for n in json.loads(graph)["nodes"]], ["constructor", "toString"])
+                self.assertEqual(embedded_json(page, "STATE"), build_graph_state(session))
+                self.assertEqual([n["id"] for n in embedded_json(page, "GRAPH")["nodes"]], ["constructor", "toString"])
                 for token in ("src=", "<link", "@import", "url(http", "https:", "graph_codex.css", "WIDGET -->", "innerHTML"):
                     self.assertNotIn(token, page)
                 self.assertEqual("max-height: calc(100vh - 140px)" in page, host is None)
+
+    def test_proto_skill_id_keeps_its_progress_and_fire_weight_in_js(self) -> None:
+        session = Session(
+            slug="js", topic="JS Prototypes", created_at="", updated_at="", turn=2,
+            subskills=[
+                Subskill("__proto__", "Dunder Proto", level=3),
+                Subskill("lookup", "Prototype Lookup", level=1, prereqs=["__proto__"], encompasses={"__proto__": 0.9}),
+            ],
+        )
+        page = render_interactive_graph_html(session, host="codex")
+        state = embedded_json(page, "STATE")
+        graph = embedded_json(page, "GRAPH")
+        self.assertEqual(state["s"]["__proto__"]["l"], 3)
+        self.assertEqual(graph["nodes"][1]["encompasses"]["__proto__"], 0.9)
+        if shutil.which("node"):
+            decls = "\n".join(line for line in page.splitlines() if line.startswith(("const GRAPH =", "const STATE =")))
+            script = (
+                f"{decls}\n"
+                "const ownState = Object.hasOwn(STATE.s, '__proto__') ? STATE.s['__proto__'] : null;\n"
+                "const enc = GRAPH.nodes[1].encompasses;\n"
+                "const ownWeight = Object.hasOwn(enc, '__proto__') ? enc['__proto__'] : null;\n"
+                "console.log(JSON.stringify({level: ownState && ownState.l, weight: ownWeight}));\n"
+            )
+            result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=5)
+            self.assertEqual(json.loads(result.stdout), {"level": 3, "weight": 0.9})

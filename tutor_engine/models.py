@@ -213,7 +213,6 @@ class Subskill:
     total_partials: int = 0
     total_fails: int = 0
     notes: list[str] = field(default_factory=list)
-    level5_criteria: str = ""
     prereqs: list[str] = field(default_factory=list)  # subskill IDs this subskill depends on
     encompasses: dict[str, float] = field(default_factory=dict)  # optional explicit FIRe weights (0.0-1.0)
     implicit_review_credit: float = 0.0  # FIRe fractional implicit repetition credit accumulated

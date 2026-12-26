@@ -1060,17 +1060,21 @@ def apply_user_requested_override(
         if target_sub.level < session.target_level:
             if target_sub.branch and target_sub.branch in session.completed_branches:
                 session.completed_branches.remove(target_sub.branch)
+            fa = (
+                session.final_assessment
+                if not session.active_branch or target_sub.branch == session.active_branch
+                else session.branch_assessments.get(target_sub.branch or "")
+            )
+            if fa is not None:
+                fa.active, fa.follow_up = False, ""
+                fa.passed_subskills = [sid for sid in fa.passed_subskills if sid != target_sub.id]
+                fa.passed_at.pop(target_sub.id, None)
         reopened = (
             target_sub.level < session.target_level
             and session.phase in ("completed", "final_assessment")
             and (not session.active_branch or target_sub.branch == session.active_branch)
         )
         if reopened:
-            if session.phase == "final_assessment":
-                fa = session.final_assessment
-                fa.active, fa.follow_up = False, ""
-                fa.passed_subskills = [sid for sid in fa.passed_subskills if sid != target_sub.id]
-                fa.passed_at.pop(target_sub.id, None)
             session.phase = "teaching"
             session.current_focus = target_sub.id
         elif session.current_focus is None or (target_sub.id == session.current_focus and target_sub.level >= 3):

@@ -1587,6 +1587,35 @@ class TestMissStreaks(unittest.TestCase):
         self.assertEqual(self.misses(s), 0)
         self.assertNotIn("explanation is allowed now", " ".join(record_check(s, "s1", "fail").guidance))
 
+    def test_level_override_clears_pending_review_follow_up_and_parked_final(self) -> None:
+        s = placed(focus="s1", s1=2, s2=4, s3=4)
+        rest(s, "s2")
+        record_check(s, "s2", "partial", is_review=True)
+        self.assertEqual(next_action(s)["action"], "REVIEW_FOLLOW_UP")
+        apply_user_requested_override(s, "level", True, "set to 3", subskill_id="s2", new_level=3)
+        self.assertEqual(next_action(s)["action"], "TEACH_FOCUS")
+
+        b = Session(
+            slug="branched", topic="Branched", created_at="", updated_at="",
+            branches={"a": "A", "b": "B"}, active_branch="a", phase="teaching",
+            subskills=[
+                Subskill("a1", "A1", branch="a", level=4),
+                Subskill("a2", "A2", branch="a", level=4),
+                Subskill("b1", "B1", branch="b", level=2),
+            ],
+            current_focus="a1",
+        )
+        start_final_assessment(b)
+        record_check(b, "a1", "pass")
+        record_check(b, "a2", "partial")
+        switch_branch(b, "b")
+        apply_user_requested_override(b, "level", True, "revisit a1", subskill_id="a1", new_level=2)
+        switch_branch(b, "a")
+        self.assertEqual(b.phase, "teaching")
+        self.assertFalse(b.final_assessment.active)
+        self.assertEqual(b.final_assessment.passed_subskills, [])
+        self.assertEqual(b.final_assessment.follow_up, "")
+
     def test_help_after_a_miss_keeps_the_next_pass_prompted(self) -> None:
         for hours, steps in (
             (4, [("fail", {})]),

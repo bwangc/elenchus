@@ -68,7 +68,7 @@ class TestPicking(unittest.TestCase):
         self.assertEqual(picked(sessions[::-1]), ("a", "one"))
         self.assertEqual(review.render_review(sessions, NOW), review.render_review(sessions, NOW))
 
-    def test_courses_interleave_with_the_most_overdue_first(self) -> None:
+    def test_courses_interleave_with_at_most_two_each_per_block(self) -> None:
         sessions = [course("a", *(skill(f"a{i}", days=60) for i in range(5))),
                     course("b", *(skill(f"b{i}") for i in range(2))),
                     course("c", skill("c0", days=4))]
@@ -77,7 +77,7 @@ class TestPicking(unittest.TestCase):
             slug, sid = picked(sessions, minute)
             order.append(slug)
             log(sessions, slug, sid, minutes=minute)
-        self.assertEqual(order, ["a", "b", "a", "b", "a"])
+        self.assertEqual(order, ["a", "b", "a", "b", "c"])
 
     def test_one_course_alone_can_fill_a_block(self) -> None:
         sessions = [course("a", *(skill(f"a{i}") for i in range(4)))]

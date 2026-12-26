@@ -367,10 +367,7 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
             "and test it from a different angle."
         )
     elif sub.level == 4 and session.target_level == 5:
-        move = (
-            f"Target is 5/5 mastery on '{sub.id}'. Missing: {'; '.join(missing)}. "
-            + (f"Level-5 criterion: {sub.level5_criteria}" if sub.level5_criteria else "")
-        )
+        move = f"Target is 5/5 mastery on '{sub.id}'. Missing: {'; '.join(missing)}."
     elif sub_open_mcs:
         move = (
             f"Target open misconception [{sub_open_mcs[0].id}]: {sub_open_mcs[0].description}. "

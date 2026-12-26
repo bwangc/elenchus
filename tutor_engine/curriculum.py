@@ -442,6 +442,8 @@ def update_thesis(
     note: str = "",
 ) -> Thesis:
     """Update a learner's thesis/confidence/crux when evidence causes a revision."""
+    if claim is not None and not claim.strip():
+        raise ValueError("Thesis claim cannot be empty.")
     if confidence is not None and not (0.0 <= confidence <= 1.0):
         raise ValueError(f"Confidence must be in [0.0, 1.0], got {confidence}.")
     if status is not None and status not in VALID_THESIS_STATUSES:

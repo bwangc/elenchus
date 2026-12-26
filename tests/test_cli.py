@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import os
 import re
@@ -11,12 +12,13 @@ import time
 import tempfile
 import unittest
 import urllib.error
+from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.support import run_cli as run_in_process_cli
-from tutor_engine.cli import _fit, _size
+from tests.support import embedded_json, run_cli as run_in_process_cli
+from tutor_engine.cli import _fit, _size, main as cli_main
 from tutor_engine.media import MAX_BYTES
 from tutor_engine.models import Session, Subskill
 
@@ -382,9 +384,9 @@ class TestTutorCLI(unittest.TestCase):
         self.assertIn("Advanced display", graph_html)
         self.assertIn("contextmenu", graph_html)
         self.assertIn("Republican Constitution & Checks", graph_html)
-        self.assertIn('"lines":["Constitution"]', graph_html)
+        self.assertEqual(embedded_json(graph_html, "GRAPH")["nodes"][0]["lines"], ["Constitution"])
         self.assertIn("const STATE =", graph_html)
-        self.assertNotIn('"u":', graph_html)  # no level-up animation on non-promotion turn
+        self.assertNotIn("u", embedded_json(graph_html, "STATE"))  # no level-up animation on non-promotion turn
 
         # Attempting to add a cycle on existing DAG fails cleanly
         code, _, err = self.run_cli("prereq", "add", "rome", "republican-constitution", "gracchi-norms")
@@ -464,8 +466,7 @@ class TestTutorCLI(unittest.TestCase):
         self.assertEqual(self.run_cli("prereq", "add", "compact-dag", "leaf", "c2")[0], 0)
         code, chtml, _ = self.run_cli("graph", "compact-dag", "--html", "-")
         self.assertEqual(code, 0)
-        graph_line = next(line for line in chtml.splitlines() if line.startswith("const GRAPH = "))
-        graph_obj = json.loads(graph_line.removeprefix("const GRAPH = ").rstrip(";"))
+        graph_obj = embedded_json(chtml, "GRAPH")
         nodes_by_id = {n["id"]: n for n in graph_obj["nodes"]}
         self.assertEqual(nodes_by_id["root"]["row"], 0.5)
         self.assertEqual(nodes_by_id["c1"]["row"], 0.0)
@@ -582,7 +583,7 @@ class TestTutorCLI(unittest.TestCase):
         start = '<div id="graph-shell"'
         self.assertEqual(fragment[fragment.index(start):].strip(),
                          document[document.index(start):document.index("</body>")].strip())
-        graph = json.loads(fragment.split("const GRAPH = ", 1)[1].split(";\n", 1)[0])
+        graph = embedded_json(fragment, "GRAPH")
         self.assertEqual(graph["topic"], topic)
         self.assertEqual(graph["nodes"][1]["prereqs"], ["pitch"])
         self.assertEqual(self.run_cli("graph", "music", "--codex", str(linked))[0], 1)
@@ -666,10 +667,10 @@ class TestTutorCLI(unittest.TestCase):
         # widget plays it only while fresh (and pins the promoted card only then).
         for host in ("--codex", "--claude"):
             snapshot = run("graph", "pulse", host, "-")
-            self.assertIn('"p":"b","f":"b"', snapshot)
-            self.assertIn('"u":["a",2,3,["b"]]', snapshot)
-            promoted_at = int(snapshot.split('"t":', 1)[1].split("}", 1)[0])
-            self.assertLess(abs(time.time() - promoted_at), 60)
+            state = embedded_json(snapshot, "STATE")
+            self.assertEqual((state["p"], state["f"]), ("b", "b"))
+            self.assertEqual(state["u"], ["a", 2, 3, ["b"]])
+            self.assertLess(abs(time.time() - state["t"]), 60)
             self.assertIn("LEVEL_UP_FRESH_SECONDS", snapshot)
         self.assertEqual(path.read_bytes(), original)
 
@@ -677,7 +678,7 @@ class TestTutorCLI(unittest.TestCase):
         data = json.loads(original)
         del data["last_promotion"]["at"]
         path.write_text(json.dumps(data), encoding="utf-8")
-        self.assertNotIn('"u":', run("graph", "pulse", "--codex", "-"))
+        self.assertNotIn("u", embedded_json(run("graph", "pulse", "--codex", "-"), "STATE"))
 
     def test_graph_artifact_link_and_auto_sync(self) -> None:
         code, _, _ = self.run_cli(
@@ -710,31 +711,29 @@ class TestTutorCLI(unittest.TestCase):
             self.run_cli("diagnostic-q", "autosync-demo", "s1", "--outcome", "pass", "--note", f"probe {i}")
         code, _, _ = self.run_cli("place", "autosync-demo", "s1=1", "s2=0", "--focus", "s1")
         self.assertEqual(code, 0)
-        html_after_place = artifact.read_text(encoding="utf-8")
-        self.assertIn('"f":"s1"', html_after_place)
-        self.assertIn('"s1":{"l":1,"s":"frontier"}', html_after_place)
+        state_after_place = embedded_json(artifact.read_text(encoding="utf-8"), "STATE")
+        self.assertEqual(state_after_place["f"], "s1")
+        self.assertEqual(state_after_place["s"]["s1"], {"l": 1, "s": "frontier"})
 
         # Earn promotion 1 -> 2 -> artifact STATE auto-updates with Level Up! payload
         self.run_cli("check", "autosync-demo", "s1", "--outcome", "pass", "--kind", "explain", "--recall", "unprompted")
         self.run_cli("check", "autosync-demo", "s1", "--outcome", "pass", "--kind", "apply", "--recall", "unprompted")
         code, _, _ = self.run_cli("promote", "autosync-demo", "s1", "--reason", "Earned L2")
         self.assertEqual(code, 0)
-        html_after_promo = artifact.read_text(encoding="utf-8")
-        self.assertIn('"u":["s1",1,2]', html_after_promo)
+        self.assertEqual(embedded_json(artifact.read_text(encoding="utf-8"), "STATE")["u"], ["s1", 1, 2])
 
         # Add a new subskill -> topology change auto-regenerates GRAPH too
         code, _, _ = self.run_cli("subskill", "add", "autosync-demo", "s3", "Third Skill")
         self.assertEqual(code, 0)
-        html_after_add = artifact.read_text(encoding="utf-8")
-        self.assertIn('"id":"s3"', html_after_add)
+        self.assertIn("s3", [n["id"] for n in embedded_json(artifact.read_text(encoding="utf-8"), "GRAPH")["nodes"]])
 
         # --sync repairs a linked file that was overwritten with another course's graph
         self.run_cli("init", "other", "--topic", "Other", "--mode", "exact", "--subskill", "zz:Zed")
         self.run_cli("graph", "other", "--html", str(artifact))
-        self.assertIn('"id":"zz"', artifact.read_text(encoding="utf-8"))
+        self.assertEqual([n["id"] for n in embedded_json(artifact.read_text(encoding="utf-8"), "GRAPH")["nodes"]], ["zz"])
         (self.state_dir / "other.json").unlink()
         self.run_cli("graph", "autosync-demo", "--sync")
-        self.assertIn('"id":"s3"', artifact.read_text(encoding="utf-8"))
+        self.assertIn("s3", [n["id"] for n in embedded_json(artifact.read_text(encoding="utf-8"), "GRAPH")["nodes"]])
 
         # --sync only renders: the course, its backup and the linked file stay as they are
         course = self.state_dir / "autosync-demo.json"
@@ -749,18 +748,18 @@ class TestTutorCLI(unittest.TestCase):
             self.assertEqual(artifact.read_text(encoding="utf-8"), "mine")
             self.assertEqual(self.run_cli("graph", "autosync-demo", "--sync")[0], 0)
         self.assertEqual(artifact.read_bytes(), elsewhere.read_bytes())
-        self.assertIn('"u":["s1",1,2]', artifact.read_text(encoding="utf-8"))
+        self.assertEqual(embedded_json(artifact.read_text(encoding="utf-8"), "STATE")["u"], ["s1", 1, 2])
         self.assertEqual((course.read_bytes(), backup.read_bytes()), before)
 
         # Re-promote s1 (2 -> 3) then switch focus on the same turn -> preserves level-up/unlock pulse
         self.run_cli("check", "autosync-demo", "s1", "--outcome", "pass", "--kind", "explain", "--recall", "unprompted")
         self.run_cli("check", "autosync-demo", "s1", "--outcome", "pass", "--kind", "apply", "--recall", "unprompted")
         self.assertEqual(self.run_cli("promote", "autosync-demo", "s1", "--reason", "Earned L3")[0], 0)
-        self.assertIn('"u":["s1",2,3,["s2"]]', artifact.read_text(encoding="utf-8"))
+        self.assertEqual(embedded_json(artifact.read_text(encoding="utf-8"), "STATE")["u"], ["s1", 2, 3, ["s2"]])
         self.assertEqual(self.run_cli("focus", "autosync-demo", "s2")[0], 0)
-        html_after_focus = artifact.read_text(encoding="utf-8")
-        self.assertIn('"f":"s2"', html_after_focus)
-        self.assertIn('"u":["s1",2,3,["s2"]]', html_after_focus)
+        state_after_focus = embedded_json(artifact.read_text(encoding="utf-8"), "STATE")
+        self.assertEqual(state_after_focus["f"], "s2")
+        self.assertEqual(state_after_focus["u"], ["s1", 2, 3, ["s2"]])
 
         code, out, _ = self.run_cli("graph", "autosync-demo", "--unlink")
         self.assertEqual(code, 0)
@@ -1626,6 +1625,7 @@ class TestTutorCLI(unittest.TestCase):
 
         self.assertEqual(run("thesis", "list", "course"), "No theses recorded.\n")
         run("thesis", "add", "course", "a", "Old claim", "--confidence", "0.7")
+        self.assertEqual(self.run_cli("thesis", "update", "course", "th-001", "--claim", "   ")[0], 1)
         run("thesis", "update", "course", "th-001", "--claim", "New claim", "--confidence", "0.4", "--crux", "A trial")
         listed = run("thesis", "list", "course", "--only-active")
         self.assertIn("[th-001] (active   ) a [40%]: New claim | crux: A trial", listed)
@@ -1679,6 +1679,22 @@ class TestTutorCLI(unittest.TestCase):
         (self.state_dir / "course.json").write_text(json.dumps(data), encoding="utf-8")
         for args in (("list",), ("summary", "course")):
             self.assertIn("Held from memory: 1 of 1 after 1-6 days.", self.run_cli(*args)[1])
+
+    def test_graph_mutually_exclusive_flags_accept_leading_dash_paths(self) -> None:
+        self.init_course()
+        cwd = os.getcwd()
+        os.chdir(self.tmp.name)
+        try:
+            code, _, err = self.run_cli("graph", "course", "--html", "-out.html")
+            self.assertEqual(code, 0, err)
+            self.assertTrue((Path(self.tmp.name) / "-out.html").exists())
+        finally:
+            os.chdir(cwd)
+        err_buf = io.StringIO()
+        with redirect_stderr(err_buf), self.assertRaises(SystemExit) as cm:
+            cli_main(["--state-dir", str(self.state_dir), "graph", "course", "--theme", "--html", str(self.state_dir / "x.html")])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn("--theme: expected one argument", err_buf.getvalue())
 
 
 if __name__ == "__main__":

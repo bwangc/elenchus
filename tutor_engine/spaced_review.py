@@ -66,7 +66,11 @@ def review_follow_up(session: Session, now: datetime) -> str:
     if last is None or not half_right(last, now):
         return ""
     sub = next((s for s in session.active_subskills() if s.id == last.subskill_id), None)
-    if sub is None or (sub.just_explained_turn or 0) > last.turn:
+    overridden = any(
+        o.get("action") == "level" and o.get("subskill_id") == last.subskill_id and o.get("turn", 0) > last.turn
+        for o in session.overrides
+    )
+    if sub is None or (sub.just_explained_turn or 0) > last.turn or overridden:
         return ""
     asked_at = parse_utc_iso(last.timestamp)
     asked_again = any(c.subskill_id == sub.id and half_right(c, asked_at) for c in session.checks[-2:-1])

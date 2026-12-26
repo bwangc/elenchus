@@ -260,8 +260,8 @@
 
   <script>
     (() => {
-const GRAPH = __GRAPH_JSON__;
-const STATE = __STATE_JSON__;
+const GRAPH = JSON.parse(__GRAPH_JSON__);
+const STATE = JSON.parse(__STATE_JSON__);
     // Celebrate a promotion only when it happened moments ago, so reopening an old graph stays calm.
     const LEVEL_UP_FRESH_SECONDS = 600;
     const LEVEL_UP = Array.isArray(STATE.u) && STATE.u[2] > STATE.u[1]

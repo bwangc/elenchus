@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
 import threading
@@ -179,9 +180,17 @@ class SessionStore:
                     if not replace:
                         raise ValueError("The live session is readable. Use --replace to roll back one save.")
                     rollback = current
-            atomic_write(path, payload)
             if rollback is not None:
-                atomic_write(backup, rollback)
+                stage = backup.with_suffix(".rollback")
+                atomic_write(stage, rollback)
+                try:
+                    atomic_write(path, payload)
+                except BaseException:
+                    stage.unlink(missing_ok=True)
+                    raise
+                os.replace(stage, backup)
+            else:
+                atomic_write(path, payload)
             _sync_link(restored)
         return path
 

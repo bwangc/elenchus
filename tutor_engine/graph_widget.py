@@ -295,8 +295,9 @@ def build_graph_state(session: Session) -> dict[str, Any]:
 
 
 def _script_json(data: dict[str, Any]) -> str:
-    """Keep literal markup in course names from closing the script or becoming a comment."""
-    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", r"\u003c")
+    """Encode as a JS string literal for JSON.parse so '__proto__' stays an own property and markup cannot close <script>."""
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(payload, ensure_ascii=False).replace("<", r"\u003c")
 
 
 def graph_output_path(path: str | Path, *, snapshot: bool = False) -> Path:

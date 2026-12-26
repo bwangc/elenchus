@@ -1134,11 +1134,24 @@ class _StrictArgumentParser(argparse.ArgumentParser):
         kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, **kwargs)
 
-    def add_argument(self, *args: Any, **kwargs: Any) -> argparse.Action:
-        action = super().add_argument(*args, **kwargs)
+    def _record_options(self, action: argparse.Action) -> argparse.Action:
         if action.dest != "help":  # so "-h" can be an answer
-            self.takes_value.update(dict.fromkeys(action.option_strings, action.nargs is None))
+            self.takes_value.update(dict.fromkeys(action.option_strings, action.nargs in (None, "?")))
         return action
+
+    def add_argument(self, *args: Any, **kwargs: Any) -> argparse.Action:
+        return self._record_options(super().add_argument(*args, **kwargs))
+
+    def _wrap_group(self, group: Any) -> Any:
+        add_arg = group.add_argument
+        group.add_argument = lambda *a, **kw: self._record_options(add_arg(*a, **kw))
+        return group
+
+    def add_mutually_exclusive_group(self, **kwargs: Any) -> Any:
+        return self._wrap_group(super().add_mutually_exclusive_group(**kwargs))
+
+    def add_argument_group(self, *args: Any, **kwargs: Any) -> Any:
+        return self._wrap_group(super().add_argument_group(*args, **kwargs))
 
     def parse_known_args(self, args: Any = None, namespace: Any = None) -> Any:
         return super().parse_known_args(self._join_dash_values(sys.argv[1:] if args is None else args), namespace)
