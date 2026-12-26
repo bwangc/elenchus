@@ -92,12 +92,14 @@ def skipped_until(session: Session, subskill_id: str, now: datetime) -> Optional
 
 
 def _in_assessment(session: Session, sub: Subskill) -> bool:
+    """Its own branch is in an opening diagnostic or a final."""
+    here = not session.active_branch or sub.branch == session.active_branch
     parked = session.branch_assessments.get(sub.branch or "")
-    return session.phase == "final_assessment" or bool(parked and parked.active)
+    return (here and session.phase in ("diagnostic", "final_assessment")) or bool(parked and parked.active)
 
 
 def _overtaken(session: Session, sub: Subskill, cold: CheckRecord) -> bool:
-    """A later lesson check, final assessment, override or replaced skill makes a follow-up moot."""
+    """A later lesson check, final assessment or override makes a follow-up moot."""
     later = session.checks[next(i for i, c in enumerate(session.checks) if c is cold) + 1 :]
     here = not sub.branch or sub.branch == session.active_branch
     final = session.final_assessment if here else session.branch_assessments.get(sub.branch)
@@ -112,7 +114,6 @@ def _overtaken(session: Session, sub: Subskill, cold: CheckRecord) -> bool:
         _in_assessment(session, sub)
         or any(c.subskill_id == sub.id and not c.mixed for c in later)
         or any((at := parse_utc_iso(raw)) and at >= asked for raw in settled)
-        or not (sub.total_partials or sub.total_fails)
     )
 
 
@@ -154,7 +155,6 @@ def _answerable_at(session: Session, sub: Subskill) -> Optional[datetime]:
     seen = _last_seen(sub)
     if (
         not session.review_active
-        or session.phase == "diagnostic"
         or _in_assessment(session, sub)
         or not (sub.total_passes > 0 or (sub.diagnostic_level or 0) >= 3)
         or (sub.level < 2 and not sub.lapses)
@@ -184,7 +184,6 @@ def pick_next(sessions: list[Session], now: Optional[datetime] = None) -> Option
     """Choose the next skill, mixing courses when more than one has something due."""
     now = _now(now)
     asked = [e.session.slug for e in sitting(sessions, now) if e.check.mixed == "cold"]
-    block = asked[len(asked) // BLOCK * BLOCK :]
     ranked = []
     for session in sessions:
         subs = eligible(session, now)
@@ -196,7 +195,6 @@ def pick_next(sessions: list[Session], now: Optional[datetime] = None) -> Option
             days = (now - _last_seen(sub)).total_seconds() / 86400
             _, credit = knockouts(graph, sub.id, ids)
             rank = (
-                block.count(session.slug) >= 2,
                 asked[-1:] == [session.slug],
                 -min(3.0, days / review_day_threshold(sub)) - credit * 0.5,
                 EPOCH - lesson,

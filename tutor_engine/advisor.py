@@ -25,29 +25,30 @@ VERDICT = (
     "Never move on without a verdict."
 )
 CHECK = "Redo any arithmetic, and do not state a tendency as a rule."
-ONE_QUESTION = (
-    "Then ask one question and stop. It asks for one thing, about what you just covered. If you already gave its answer, "
-    "cut that part of your message instead of asking something harder. "
+QUESTION_RULES = (
+    "If you already gave its answer, cut that part of your message instead of asking something harder. "
     "Levels, grades, saving and this output stay private."
 )
+ONE_QUESTION = f"Then ask one question and stop. It asks for one thing. {QUESTION_RULES}"
+SAME_TOPIC_QUESTION = f"Then ask one question and stop. It asks for one thing, about what you just covered. {QUESTION_RULES}"
 TEACHING_REPLY = [
     VERDICT,
     "If they asked for something, or want help with something before they answer you, start on that now. Give background facts they cannot work out (who, when, what a thing is) "
     f"as a short concrete scene, one new idea at a time. Make them work out the why: if that is what they asked for, explain most of it and ask them for the last step, in the same case. {CHECK}",
-    ONE_QUESTION,
+    SAME_TOPIC_QUESTION,
 ]
 # After a first miss they get another try, so nothing is explained yet. After a second, one short explanation.
 MISS_REPLY = [
     "Say what was right and which part is wrong or missing, without explaining that part or giving its answer: "
     "they get another try first. If they asked you something, answer it.",
     f"Ask openly about that part (\"what do you do next?\", \"what happens then?\") in the same case or a smaller one. Do not describe anyone doing it right or wrong. {CHECK}",
-    ONE_QUESTION,
+    SAME_TOPIC_QUESTION,
 ]
 STUCK_REPLY = [
     VERDICT,
     f"Explain the one missing piece in a few plain sentences, and save that with 'explain'. {CHECK} "
     "Then test it on a case that is new but no harder.",
-    ONE_QUESTION,
+    SAME_TOPIC_QUESTION,
 ]
 REVIEW_REPLY = [VERDICT, "Ask this as part of the conversation. Do not call it a review.", ONE_QUESTION]
 MIN_PROBES, MAX_PROBES = 3, 5
@@ -70,8 +71,7 @@ def trouble_spots(session: Session) -> tuple[list[str], list[str]]:
     trouble: list[str] = []
     untested: list[str] = []
     for sub in session.active_subskills():
-        reused = not (sub.total_passes or sub.total_partials or sub.total_fails)  # old courses could reuse an id
-        checks = [] if reused else [c for c in session.checks if c.subskill_id == sub.id and c.recall != "scaffold" and c.mixed != "repair"]
+        checks = [c for c in session.checks if c.subskill_id == sub.id and c.recall != "scaffold" and c.mixed != "repair"]
         opening = [d for d in session.diagnostic_log if d.get("subskill_id") == sub.id]
         missed = [c for c in checks if c.outcome != "pass" or c.devil_advocate == "caved"]
         early = [d for d in opening if d.get("outcome") != "pass"]
@@ -140,7 +140,7 @@ def _follow_up_action(session: Session, sid: str) -> dict[str, Any]:
         "phase": session.phase,
         "subskill_id": sid,
         "goal": session.get_subskill(sid).description,
-        "reply": [*MISS_REPLY[:2], f"Do not call it a review. {ONE_QUESTION}"],
+        "reply": [*MISS_REPLY[:2], f"Do not call it a review. {SAME_TOPIC_QUESTION}"],
         "log_with": _check_command(session, sid, extra=" --review"),
         "recommendation": (
             f"Their last answer on '{sid}' was half right. Ask one narrower question aimed at what was missing, "
@@ -179,11 +179,10 @@ def _next_diagnostic_action(session: Session) -> dict[str, Any]:
         "phase": "diagnostic",
         "diagnostic_count": done,
         "untouched_subskills": untouched,
-        "external_prereqs": list(session.external_prereqs),
         "reply": DIAGNOSTIC_REPLY,
         "log_with": (
             f"./tutor diagnostic-q {session.slug} <skill> --outcome pass|partial|fail --band easy|medium|hard "
-            "--question '<what you asked>' --answer '<their words>' --summary '<what it shows>'"
+            "--question '<what you asked>' --answer '<their words>' --note '<what it shows>'"
         ),
         "recommendation": move + ext_note,
     }
@@ -365,7 +364,6 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
             "really blocking them: this idea, a slip"
             + (f", or something earlier ({earlier})" if earlier else ", or something more basic")
             + ". Ask one smaller question that would tell you, or explain the single missing piece "
-            f"(save it with ./tutor explain {session.slug} {sub.id} --note '<what you explained>') "
             "and test it from a different angle."
         )
     elif sub.level == 4 and session.target_level == 5:
@@ -409,18 +407,6 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
 
     if session.mode == "open":
         move += f" {OPEN_NOTE}"
-
-    if session.embodied and sub.level >= 2:
-        if any("distinct days" in m for m in missing):
-            move += (
-                " EMBODIED GATE: Today's field rep is logged — wait for a rep on a different day (>=6h later) "
-                "before promoting to L4 (you can work on another frontier skill meanwhile)."
-            )
-        elif any("--kind exercise" in m for m in missing):
-            move += (
-                " EMBODIED GATE: Requires real-world field rep evidence (--kind exercise). "
-                "Debrief a real rep or assign ONE concrete, low-friction rep before promoting."
-            )
 
     return {
         "action": "TEACH_FOCUS",

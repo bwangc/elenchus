@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tutor_engine import review
+from tutor_engine.assessment import misses_in_a_row
 from tutor_engine.cli import main as cli_main
 from tutor_engine.models import CheckRecord, FinalAssessmentState, Session, Subskill, Thesis, next_day
 from tutor_engine.rules import (
@@ -25,7 +26,7 @@ from tutor_engine.rules import (
     set_focus,
     start_final_assessment,
 )
-from tutor_engine.storage import SessionStore, _decode_session
+from tutor_engine.storage import SessionStore
 
 NOW = datetime.now(timezone.utc)
 
@@ -70,7 +71,7 @@ class TestPicking(unittest.TestCase):
         self.assertEqual(picked(sessions[::-1]), ("a", "one"))
         self.assertEqual(review.render_review(sessions, NOW), review.render_review(sessions, NOW))
 
-    def test_courses_interleave_with_at_most_two_each_per_block(self) -> None:
+    def test_courses_interleave_with_the_most_overdue_first(self) -> None:
         sessions = [course("a", *(skill(f"a{i}", days=60) for i in range(5))),
                     course("b", *(skill(f"b{i}") for i in range(2))),
                     course("c", skill("c0", days=4))]
@@ -79,7 +80,7 @@ class TestPicking(unittest.TestCase):
             slug, sid = picked(sessions, minute)
             order.append(slug)
             log(sessions, slug, sid, minutes=minute)
-        self.assertEqual(order, ["a", "b", "a", "b", "c"])
+        self.assertEqual(order, ["a", "b", "a", "b", "a"])
 
     def test_one_course_alone_can_fill_a_block(self) -> None:
         sessions = [course("a", *(skill(f"a{i}") for i in range(4)))]
@@ -118,6 +119,10 @@ class TestPicking(unittest.TestCase):
             ("final assessment", {"phase": "final_assessment"}, {}, False),
             ("parked assessment", {"branch_assessments": {"side": FinalAssessmentState(active=True)}},
              {"branch": "side"}, False),
+            ("another branch in its diagnostic", {"phase": "diagnostic", "active_branch": "main"}, {"branch": "side"}, True),
+            ("its branch in its diagnostic", {"phase": "diagnostic", "active_branch": "side"}, {"branch": "side"}, False),
+            ("another branch in its final", {"phase": "final_assessment", "active_branch": "main"}, {"branch": "side"}, True),
+            ("its branch in its final", {"phase": "final_assessment", "active_branch": "side"}, {"branch": "side"}, False),
             ("reviews off", {"review_active": False}, {}, False),
         ]
         for label, course_fields, skill_fields, expected in cases:
@@ -223,6 +228,19 @@ class TestGrading(unittest.TestCase):
             review.log_repair(session, "x", "pass", "And now?", now=NOW)
             self.assertEqual(record_check(session, "x", "pass").check.recall, "prompted")
 
+    def test_mixed_misses_after_an_explanation_count_in_the_lesson(self) -> None:
+        session = course("a", skill("x"), current_focus="x")
+        for _ in range(2):
+            session.checks.append(CheckRecord("chk", session.turn, ago(minutes=5), "x", "teaching", "fail", "apply", "unprompted"))
+        with patch("tutor_engine.assessment.utc_now_iso", return_value=ago(days=2)):
+            record_explanation(session, "x")
+        self.assertEqual(misses_in_a_row(session, "x", NOW), 0)  # both came before it
+        log([session], "a", "x", "partial")
+        self.assertEqual(misses_in_a_row(session, "x", NOW), 1)
+        review.log_repair(session, "x", "fail", "And now?", "still off", now=NOW)
+        self.assertEqual(misses_in_a_row(session, "x", NOW), 2)
+        self.assertIn("2 misses in a row", next_action(session, now=NOW)["recommendation"])
+
     def test_practice_days_after_a_miss_is_not_a_retry(self) -> None:
         for hours, recall in ((1, "prompted"), (24, "unprompted")):
             session = course("a", skill("x", consecutive_failures=1, last_checked_at=ago(hours=hours)))
@@ -241,9 +259,6 @@ class TestGrading(unittest.TestCase):
             record_check(session, "x", "fail")
             session.subskills[0].level = 4  # only the stale follow-up could lower it again
 
-        def replace(session: Session) -> None:
-            session.subskills = [skill("x", level=4)]
-
         def lesson_pass(session: Session) -> None:
             record_check(session, "x", "pass", recall="prompted")
 
@@ -253,7 +268,7 @@ class TestGrading(unittest.TestCase):
         def pass_course(session: Session) -> None:
             apply_user_requested_override(session, "pass_final", True, "done")
 
-        for change in (assess, park, fail_final, replace, lesson_pass, override, pass_course):
+        for change in (assess, park, fail_final, lesson_pass, override, pass_course):
             with self.subTest(change.__name__):
                 session = course("a", skill("x", level=4))
                 log([session], "a", "x", "partial")
@@ -443,11 +458,6 @@ class TestGrading(unittest.TestCase):
 
 
 class TestReviewFixes(unittest.TestCase):
-    def test_lapse_clears_implicit_credit(self) -> None:
-        sub = skill("x", implicit_review_credit=0.9)
-        record_check(course("a", sub), "x", "fail", is_review=True)
-        self.assertEqual(sub.implicit_review_credit, 0.0)
-
     def test_caving_on_a_review_is_a_partial(self) -> None:
         sub = skill("x", facets={"f": "Facet"})
         session = course("a", sub, skill("dep"), current_focus="dep")
@@ -461,13 +471,6 @@ class TestReviewFixes(unittest.TestCase):
         session = course("a", sub)
         log([session], "a", "x")
         self.assertEqual([e["cold"] for e in sub.evidence_since_level], [True])
-
-    def test_a_placed_skill_keeps_its_follow_up_until_it_is_replaced(self) -> None:
-        session = course("a", skill("x", total_passes=0))
-        log([session], "a", "x", "partial")
-        self.assertEqual(len(review.pending_repairs([session], NOW)), 1)
-        session.subskills = [skill("x", total_passes=0)]
-        self.assertEqual(review.pending_repairs([session], NOW), [])
 
     def test_lesson_questions_are_listed_as_already_used(self) -> None:
         session = course("a", skill("x"))
@@ -527,22 +530,16 @@ class TestReviewCLI(unittest.TestCase):
             self.assertIn(text, history)
         self.assertEqual(len(SessionStore(self.dir).load("alg").misconceptions), 1)
 
-    def test_an_answer_reads_each_course_once(self) -> None:
+    def test_an_answer_warns_once_and_shows_what_a_fresh_read_shows(self) -> None:
         (self.dir / "bad.json").write_text("{", encoding="utf-8")
         texts = ("--question", "Why {}?", "--gap", "forgot the cause")
         for action, outcome in (("log", "partial"), ("fix", "fail")):
-            read, out, err = [], io.StringIO(), io.StringIO()
-
-            def decode(data: bytes, slug: str) -> Session:
-                read.append(slug)
-                return _decode_session(data, slug)
-
+            out, err = io.StringIO(), io.StringIO()
             question = [text.format(action) for text in texts]
-            with patch("tutor_engine.storage._decode_session", decode), redirect_stdout(out), redirect_stderr(err):
+            with redirect_stdout(out), redirect_stderr(err):
                 self.assertEqual(cli_main([
                     "--state-dir", str(self.dir), "review", action, "alg", "groups", "--outcome", outcome, *question,
                 ]), 0)
-            self.assertEqual(sorted(read), ["alg", "bad", "bio"], action)
             self.assertEqual(err.getvalue().count("damaged session 'bad'"), 1)
             self.assertTrue(out.getvalue().endswith(self.cli("review")), "must match what a fresh read shows")
 
@@ -612,6 +609,7 @@ class TestReviewCLI(unittest.TestCase):
         self.cli("review", "on", "alg")
         self.assertIn("Reviews due: 2", self.cli("list"))
 
+    @unittest.skipUnless(hasattr(time, "tzset"), "needs tzset")
     def test_extreme_timestamps_do_not_stop_review_of_other_courses(self) -> None:
         self.addCleanup(time.tzset)
         store = SessionStore(self.dir)

@@ -7,6 +7,7 @@ from typing import Optional
 
 from .graph import SkillGraph, validate_dag
 from .models import (
+    INTEGRATIVE,
     VALID_THESIS_STATUSES,
     FinalAssessmentState,
     Misconception,
@@ -106,6 +107,22 @@ def closing_question(session: Session) -> str:
     return "" if other_branches(session) else session.destination.get("question", "")
 
 
+def finish_final(session: Session) -> bool:
+    """Close the final once everything in it is passed. A forced early one returns to teaching: it awards no levels."""
+    fa, active = session.final_assessment, session.active_subskills()
+    if not fa.integrative_passed or any(s.id not in fa.passed_subskills for s in active):
+        return False
+    fa.active = False
+    if any(s.level < session.target_level for s in active):
+        session.phase = "teaching"
+        session.current_focus = select_default_focus(session)
+    else:
+        session.phase = "completed"
+        if session.active_branch and session.active_branch not in session.completed_branches:
+            session.completed_branches.append(session.active_branch)
+    return True
+
+
 def set_focus(session: Session, subskill_id: str) -> Subskill:
     """Set focus to a subskill in the active branch, reopening a finished scope if it is below target."""
     sub = active_skill(session, subskill_id)
@@ -137,6 +154,7 @@ def switch_branch(session: Session, branch: str) -> None:
         session.phase = "completed"
     elif session.final_assessment.active:
         session.phase = "final_assessment"
+        finish_final(session)  # a skill removed while this branch was parked may have been the last one owed
     elif any(s.diagnostic_level is not None for s in active):
         session.phase = "teaching"
         session.current_focus = select_default_focus(session)
@@ -199,7 +217,11 @@ def add_subskill(
     position: str = "end",
 ) -> Subskill:
     """Add a new subskill mid-session cleanly."""
-    if not (0 <= level <= 5):
+    if not subskill_id.strip() or subskill_id == INTEGRATIVE:
+        raise ValueError(f"Invalid subskill id: {subskill_id!r}")
+    if not name.strip():
+        raise ValueError("Subskill name cannot be empty.")
+    if isinstance(level, bool) or not (0 <= level <= 5):
         raise ValueError(f"Level must be 0..5, got {level}.")
     if position not in ("start", "end"):
         raise ValueError(f"Position must be 'start' or 'end', got {position!r}.")
@@ -249,10 +271,10 @@ def add_subskill(
         session.subskills.remove(sub)
         raise
 
+    if level < session.target_level and sub.branch in session.completed_branches:
+        session.completed_branches.remove(sub.branch)
     if session.phase == "completed" and level < session.target_level and sub.branch == session.active_branch:
         session.phase = "teaching"
-        if session.active_branch and session.active_branch in session.completed_branches:
-            session.completed_branches.remove(session.active_branch)
         session.current_focus = sub.id
     elif session.phase == "teaching":
         focus = next((s for s in session.subskills if s.id == session.current_focus), None)
@@ -278,10 +300,11 @@ def remove_subskill(session: Session, subskill_id: str) -> Subskill:
     for assessment in [session.final_assessment, *session.branch_assessments.values()]:
         if subskill_id in assessment.passed_subskills:
             assessment.passed_subskills.remove(subskill_id)
-        if subskill_id in assessment.failed_subskills:
-            assessment.failed_subskills.remove(subskill_id)
+        assessment.passed_at.pop(subskill_id, None)
         if assessment.follow_up == subskill_id:
             assessment.follow_up = ""
+    if session.phase == "final_assessment":
+        finish_final(session)
     session.review_skips.pop(subskill_id, None)
     session.explained_at.pop(subskill_id, None)
     if session.last_promotion:
@@ -363,6 +386,8 @@ def facet_coverage_summary(subskill: Subskill) -> tuple[list[str], list[str]]:
 
 def add_misconception(session: Session, subskill_id: str, description: str) -> Misconception:
     session.get_subskill(subskill_id)
+    if not description.strip():
+        raise ValueError("Misconception description cannot be empty.")
     mid = f"mc-{len(session.misconceptions) + 1:03d}"
     mc = Misconception(
         id=mid,
@@ -379,9 +404,6 @@ def resolve_misconception(session: Session, misconception_id: str, note: str = "
     for mc in session.misconceptions:
         if mc.id == misconception_id:
             mc.status = "resolved"
-            mc.resolved_at = utc_now_iso()
-            mc.resolved_turn = session.turn
-            mc.resolution_note = note.strip()
             return mc
     raise KeyError(f"Unknown misconception '{misconception_id}'.")
 
@@ -395,6 +417,8 @@ def add_thesis(
 ) -> Thesis:
     """Record a learner's substantive take/thesis in open-ended domains."""
     session.get_subskill(subskill_id)
+    if not claim.strip():
+        raise ValueError("Thesis claim cannot be empty.")
     if confidence is not None and not (0.0 <= confidence <= 1.0):
         raise ValueError(f"Confidence must be in [0.0, 1.0], got {confidence}.")
     now = utc_now_iso()

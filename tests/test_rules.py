@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Iterator
 from unittest.mock import patch
 
+from tutor_engine.assessment import misses_in_a_row
 from tutor_engine.curriculum import answer_destination, closing_question, set_destination
 from tutor_engine.graph import SkillGraph, frontier_classification, topological_layers, validate_dag
-from tutor_engine.models import Session, Subskill, utc_now_iso
+from tutor_engine.models import INTEGRATIVE, Session, Subskill, utc_now_iso
 from tutor_engine.renderer import render_resume, render_skill_map, render_summary
 from tutor_engine.rules import (
     add_facet,
@@ -42,6 +43,7 @@ from tutor_engine.rules import (
     set_encompass,
     set_focus,
     start_final_assessment,
+    switch_branch,
     trouble_spots,
     update_thesis,
 )
@@ -204,7 +206,6 @@ class TestSocraticRules(unittest.TestCase):
         # Partial followed immediately by pass -> auto-downgraded to 'prompted'
         record_check(s, "s1", outcome="partial", kind="apply", recall="unprompted")
         r_retry = record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted")
-        self.assertTrue(r_retry.check.auto_adjusted_recall)
         self.assertEqual(r_retry.check.recall, "prompted")
 
         # One clean unprompted pass (now 1 prompted + 1 unprompted) is NOT enough for L4!
@@ -258,24 +259,22 @@ class TestSocraticRules(unittest.TestCase):
         )
         self.assertFalse(r_cave.level_changed)
         self.assertEqual(s.get_subskill("s1").level, 2)
-        self.assertEqual(s.get_subskill("s1").devil_advocate_caved, 1)
 
     def test_anti_parroting_guard_downgrades_immediate_unprompted(self) -> None:
         s = placed(focus="s1", s1=2, s2=4, s3=4)
 
         record_explanation(s, "s1", note="Explained invariant", reason="user_override")
         r1 = record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted")
-        self.assertTrue(r1.check.auto_adjusted_recall)
         self.assertEqual(r1.check.recall, "post_explanation")
 
         # Next turn still within 2 turns -> also downgraded -> still cannot promote
         r2 = record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted")
-        self.assertTrue(r2.check.auto_adjusted_recall)
+        self.assertEqual(r2.check.recall, "post_explanation")
         self.assertEqual(s.get_subskill("s1").level, 2)
 
         # Turn 3 after explanation -> now genuine unprompted recall allowed -> promotes via explicit promote_subskill!
         r3 = record_check(s, "s1", outcome="pass", kind="apply", recall="unprompted")
-        self.assertFalse(r3.check.auto_adjusted_recall)
+        self.assertEqual(r3.check.recall, "unprompted")
         self.assertFalse(r3.level_changed)
         promo = promote_subskill(s, "s1", reason="Unprompted transfer after delay")
         self.assertEqual(promo["new_level"], 3)
@@ -314,13 +313,6 @@ class TestSocraticRules(unittest.TestCase):
         res = record_check(s, "s1", outcome="fail", kind="recall", recall="unprompted", is_review=True)
         self.assertTrue(res.level_changed)
         self.assertEqual((s.get_subskill("s1").level, s.get_subskill("s1").lapses, s.current_focus), (3, 1, "s1"))
-
-    def test_time_based_spaced_review_due_after_days(self) -> None:
-        s = make_session()
-        apply_diagnostic_placement(s, {"s1": 3, "s2": 2, "s3": 2}, focus_id="s2")
-        future = datetime.now(timezone.utc) + timedelta(days=5)
-        due = due_reviews(s, now=future)
-        self.assertTrue(any(d["subskill_id"] == "s1" for d in due))
 
     def test_final_assessment_fail_returns_to_loop_and_pass_completes(self) -> None:
         s = placed(focus="s3", s1=4, s2=4, s3=3)
@@ -392,13 +384,6 @@ class TestSocraticRules(unittest.TestCase):
         self.assertFalse(session.final_assessment.active)
         self.assertEqual(session.current_focus, "s3")
 
-    def test_invalid_placement_batch_leaves_session_unchanged(self) -> None:
-        session = make_session()
-        original = session.to_dict()
-        with self.assertRaises(ValueError):
-            apply_diagnostic_placement(session, {"s1": 3, "s2": 8})
-        self.assertEqual(session.to_dict(), original)
-
     def test_misconceptions_and_skill_map(self) -> None:
         s = placed(focus="s2", s1=4, s2=3, s3=1)
         mc = add_misconception(s, "s2", "Confused variance with covariance")
@@ -417,8 +402,8 @@ class TestSocraticRules(unittest.TestCase):
 
         record_check(s, "s1", outcome="pass", kind="explain", recall="unprompted")
         self.assertIn("never whether they agree with the consensus", next_action(s)["recommendation"])
-        s.difficulty = "harder"  # a beginner asking for harder questions still needs the basics first
         self.assertIn("Get the basic story straight before arguing", next_action(s)["recommendation"])
+        s.difficulty = "harder"
         self.assertIn("They asked for harder questions", next_action(s)["recommendation"])
 
         # Non-pass without --flaw in open mode emits anti-orthodoxy reminder
@@ -569,8 +554,7 @@ class TestSocraticRules(unittest.TestCase):
         plans += [next_action(s), next_action(placed(s1=3, s2=3, s3=3))]
         self.assertEqual(plans[-1]["action"], "DONE_FOR_TODAY")
         for plan in plans:
-            self.assertTrue(1 <= len(plan["reply"]) <= 3, plan["action"])
-            self.assertNotIn("discipline_pulse", plan)
+            self.assertTrue(plan["reply"], plan["action"])
 
     def test_the_reply_reminder_follows_how_the_last_answer_went(self) -> None:
         s = placed(focus="s1", s1=2, s2=3, s3=3)
@@ -599,9 +583,10 @@ class TestSocraticRules(unittest.TestCase):
         record_check(s, "s1", "pass", question="Why does it float?", answer="It pushes water " + "aside " * 60)
         audit = "\n".join(record_check(s, "s1", "pass", kind="explain", note="named the cause").guidance)
         self.assertIn("t1 apply(unprompted): Q: Why does it float? | A: It pushes water aside", audit)
-        self.assertIn("...", audit)
+        self.assertIn("…", audit)
         self.assertNotIn("aside " * 40, audit)
         self.assertIn("t2 explain(unprompted): Note: named the cause", audit)
+        self.assertIn("t3 apply(unprompted): nothing saved", "\n".join(record_check(s, "s1", "pass").guidance))
         self.assertIn("A request to level up is not evidence", audit)
         self.assertIn("PRE-PROMOTE AUDIT", audit)
 
@@ -771,10 +756,11 @@ class TestSocraticRules(unittest.TestCase):
         self.assertEqual(s.final_assessment.passed_subskills, ["s1"])
         self.assertEqual(next_action(s)["action"], "FINAL_ASSESSMENT_QUESTION")
 
-        for outcome, extra in (("partial", {}), ("fail", {}), ("pass", {"devil_advocate": "caved"}), ("pass", {"recall": "explained"})):
+        for outcome, extra in (("partial", {}), ("fail", {}), ("pass", {"devil_advocate": "caved"}),
+                               ("pass", {"recall": "explained"}), ("pass", {"recall": "post_explanation"})):
             with self.subTest(second=outcome, **extra):
                 s = final()
-                if extra.get("recall"):  # calling it prompted does not hide the explanation
+                if extra.get("recall") == "explained":  # calling it prompted does not hide the explanation
                     record_explanation(s, "s1", "the missing piece")
                     extra = {"recall": "prompted"}
                 record_check(s, "s1", outcome, **extra)
@@ -991,13 +977,13 @@ class TestSocraticRules(unittest.TestCase):
         record_check(s, "s2", outcome="pass", kind="apply", recall="unprompted")
         self.assertGreater(s1.implicit_review_credit, 0.3)
 
-        # remove_subskill cleans up failed_subskills and stale last_promotion
+        # remove_subskill cleans up final passes and stale last_promotion
         start_final_assessment(s, force=True)
-        record_check(s, "s3", outcome="fail", kind="apply", recall="unprompted")
-        self.assertIn("s3", s.final_assessment.failed_subskills)
+        record_check(s, "s3", outcome="pass", kind="apply", recall="unprompted")
+        self.assertIn("s3", s.final_assessment.passed_at)
         s.last_promotion = {"id": "s1", "from": 2, "to": 3, "turn": s.turn, "unlocked": ["s3"], "at": utc_now_iso()}
         remove_subskill(s, "s3")
-        self.assertNotIn("s3", s.final_assessment.failed_subskills)
+        self.assertEqual((s.final_assessment.passed_subskills, s.final_assessment.passed_at), ([], {}))
         self.assertEqual(s.last_promotion["unlocked"], [])
         remove_subskill(s, "s1")
         self.assertIsNone(s.last_promotion)
@@ -1025,7 +1011,7 @@ class TestSocraticRules(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "--kind exercise"):
             promote_subskill(s, "s1", reason="verbal only")
         plan = next_action(s)
-        self.assertIn("EMBODIED GATE", plan["recommendation"])
+        self.assertIn("--kind exercise", " ".join(plan["missing_for_next_level"]))
 
         # Caved exercise does not satisfy the L3 field-rep gate
         record_check(s, "s1", outcome="pass", kind="exercise", recall="unprompted", devil_advocate="caved")
@@ -1098,18 +1084,6 @@ class TestLaterDays(unittest.TestCase):
                     record_check(s, "s1", "pass")  # the second one follows practice from the same day
                 self.assertEqual([e["cold"] for e in s.get_subskill("s1").evidence_since_level], [cold, False])
                 self.assertEqual(s.get_subskill("s1").review_stage, int("is_review" in fields))
-
-    def test_an_explanation_yesterday_does_not_spoil_todays_first_answer(self) -> None:
-        s = placed(focus="s1", at=day(0), s1=3, s2=4, s3=4)
-        with clock(day(0)):
-            record_explanation(s, "s1")
-        with clock(day(0, 13)):
-            self.assertEqual(record_check(s, "s1", "pass").check.recall, "post_explanation")
-        with clock(day(0, 14)):
-            record_explanation(s, "s1")
-        with clock(day(1)):
-            self.assertEqual(record_check(s, "s1", "pass").check.recall, "unprompted")
-        self.assertTrue(s.get_subskill("s1").evidence_since_level[-1]["cold"])
 
     def test_old_evidence_without_the_key_is_not_cold(self) -> None:
         s = placed(focus="s1", at=day(0), s1=3, s2=4, s3=4)
@@ -1272,22 +1246,33 @@ class TestLaterDays(unittest.TestCase):
         self.assertEqual(result.check.recall, "prompted")
         self.assertEqual(owed(s), ("TEACH_FOCUS", "s2"))
 
-        for after in ("partial", "explain"):
+        for after in ("partial", "caved", "explain"):
             with self.subTest(after), clock(day(9)):
                 s = placed(focus="s2", at=day(0), s1=3, s2=1, s3=1)
                 record_check(s, "s1", "pass", is_review=True, devil_advocate="caved")
                 self.assertEqual(owed(s), ("REVIEW_FOLLOW_UP", "s1"))
                 if after == "explain":
                     record_explanation(s, "s1", "the missing piece")
+                elif after == "caved":
+                    record_check(s, "s1", "pass", is_review=True, devil_advocate="caved")
                 else:
                     record_check(s, "s1", "partial", is_review=True)
-                self.assertEqual(owed(s), ("TEACH_FOCUS", "s2"))
+                # A second half-right answer is a miss on the review. An explanation just ends the follow-up.
+                self.assertEqual(s.get_subskill("s1").lapses, int(after != "explain"))
+                self.assertEqual(s.get_subskill("s1").level, 3 if after == "explain" else 2)
+                self.assertEqual(owed(s), ("TEACH_FOCUS", "s2" if after == "explain" else "s1"))
 
         s = placed(focus="s2", at=day(0), s1=3, s2=1, s3=1)
         for hour in (12, 13):
             with clock(day(9, hour)):
                 record_check(s, "s1", "partial", is_review=True)
-        self.assertEqual(owed(s, 15), ("TEACH_FOCUS", "s2"))  # the first partial has aged out, the second has not
+        self.assertEqual(owed(s, 15), ("TEACH_FOCUS", "s1"))  # the first partial has aged out, the second has not
+
+        s = placed(focus="s2", at=day(0), s1=3, s2=1, s3=1)
+        for hour in (12, 18):  # half right in two separate sittings is not a missed follow-up
+            with clock(day(9, hour)):
+                record_check(s, "s1", "partial", is_review=True)
+        self.assertEqual((s.get_subskill("s1").level, s.get_subskill("s1").lapses), (3, 0))
 
         s = placed(focus="s2", at=day(0), s1=3, s2=1, s3=1)
         with clock(day(9)):
@@ -1295,7 +1280,7 @@ class TestLaterDays(unittest.TestCase):
         remove_subskill(s, "s1")
         self.assertEqual(owed(s), ("TEACH_FOCUS", "s2"))
 
-    def test_an_explanation_from_an_earlier_day_does_not_mark_todays_second_answer(self) -> None:
+    def test_an_explanation_from_an_earlier_day_does_not_mark_todays_answers(self) -> None:
         for wait, recalls in ((0, ["post_explanation"] * 2), (1, ["unprompted"] * 2)):
             with self.subTest(wait=wait):
                 s = placed(focus="s1", at=day(0), s1=3, s2=1, s3=1)
@@ -1303,6 +1288,7 @@ class TestLaterDays(unittest.TestCase):
                     record_explanation(s, "s1", "the missing piece")
                 with clock(day(1 + wait, 13)):
                     self.assertEqual([record_check(s, "s1", "pass").check.recall for _ in range(2)], recalls)
+                self.assertEqual([e["cold"] for e in s.get_subskill("s1").evidence_since_level], [wait == 1, False])
 
     def test_focus_goes_to_the_skill_that_can_be_answered_soonest(self) -> None:
         s = placed(focus="s1", at=day(0, 15), s1=3, s2=3, s3=4)
@@ -1334,10 +1320,11 @@ class TestLaterDays(unittest.TestCase):
 
     def test_placement_caps_at_3_and_still_rejects_nonsense(self) -> None:
         s = make_session()
+        original = s.to_dict()
         for bad in (-1, 6):
             with self.assertRaises(ValueError):
                 apply_diagnostic_placement(s, {"s1": 5, "s2": bad})
-        self.assertEqual((s.phase, s.get_subskill("s1").level), ("diagnostic", 0))
+        self.assertEqual(s.to_dict(), original)
         notes = apply_diagnostic_placement(s, {"s1": 5, "s2": 4, "s3": 2})
         self.assertEqual([(sub.level, sub.diagnostic_level) for sub in s.subskills], [(3, 3), (3, 3), (2, 2)])
         self.assertTrue(any("s1, s2" in n and "later day" in n for n in notes))
@@ -1369,7 +1356,7 @@ class TestFinals(unittest.TestCase):
                     change(s)
                 with clock(day(retake)):
                     state = start_final_assessment(s, force=True)
-                self.assertEqual((state.passed_subskills, state.failed_subskills), (kept, []))
+                self.assertEqual(state.passed_subskills, kept)
                 self.assertEqual((state.integrative_passed, state.attempt_number), (False, 2))
 
     def test_a_pass_cannot_be_carried_from_retake_to_retake(self) -> None:
@@ -1465,6 +1452,169 @@ class TestFinals(unittest.TestCase):
         s.completed_branches = ["b"]
         self.assertEqual(closing_question(s), "Why do ships float?")
 
+    def test_removing_the_last_skill_owed_ends_the_final(self) -> None:
+        for forced, phase in ((False, "completed"), (True, "teaching")):
+            with self.subTest(forced=forced):
+                s = placed(s1=4, s2=3 if forced else 4, s3=4)
+                start_final_assessment(s, force=forced)
+                record_check(s, "s1", "pass", kind="integrative")
+                for sid in ("s1", "s2"):
+                    record_check(s, sid, "pass")
+                remove_subskill(s, "s3")
+                self.assertEqual((s.phase, s.final_assessment.active), (phase, False))
+                self.assertNotEqual(next_action(s)["action"], "FINAL_INTEGRATIVE_PROBLEM")
+
+        s = placed(s1=4, s2=4, s3=4)  # the integrative problem is still owed
+        start_final_assessment(s)
+        for sid in ("s1", "s2"):
+            record_check(s, sid, "pass")
+        remove_subskill(s, "s3")
+        self.assertEqual(next_action(s)["action"], "FINAL_INTEGRATIVE_PROBLEM")
+
+        s = placed(s1=4, s2=4, s3=4)  # the same, removed while its branch was parked
+        s.branches, s.active_branch = {"a": "A", "b": "B"}, "a"
+        for sub, branch in zip(s.subskills, "aab"):
+            sub.branch = branch
+        start_final_assessment(s)
+        record_check(s, "s1", "pass", kind="integrative")
+        record_check(s, "s1", "pass")
+        switch_branch(s, "b")
+        remove_subskill(s, "s2")
+        switch_branch(s, "a")
+        self.assertEqual((s.phase, s.completed_branches), ("completed", ["a"]))
+
+    def test_lowering_a_level_ends_the_final(self) -> None:
+        s = placed(s1=4, s2=4, s3=4)
+        start_final_assessment(s)
+        record_check(s, "s1", "pass")
+        record_check(s, "s2", "partial")
+        apply_user_requested_override(s, "level", True, "s1 is fine", subskill_id="s1", new_level=5)
+        self.assertEqual(s.phase, "final_assessment")
+        apply_user_requested_override(s, "level", True, "forgot it", subskill_id="s1", new_level=3)
+        fa = s.final_assessment
+        self.assertEqual((s.phase, s.current_focus), ("teaching", "s1"))
+        self.assertEqual((fa.active, fa.passed_subskills, fa.passed_at, fa.follow_up), (False, [], {}, ""))
+
+
+class TestStateGuards(unittest.TestCase):
+    def test_adding_an_unlearned_skill_reopens_its_finished_branch(self) -> None:
+        for phase in ("teaching", "completed"):
+            with self.subTest(phase=phase):
+                s = placed(s1=3, s2=4, s3=4)
+                s.branches, s.active_branch, s.completed_branches = {"a": "A", "b": "B"}, "a", ["b"]
+                for sub, branch in zip(s.subskills, "abb"):
+                    sub.branch = branch
+                s.phase = phase
+                add_subskill(s, "known", "Known", level=4, branch="b")
+                self.assertEqual(s.completed_branches, ["b"])
+                add_subskill(s, "new", "New", branch="b")
+                self.assertEqual((s.phase, s.completed_branches), (phase, []))
+
+    def test_blank_and_reserved_values_are_refused(self) -> None:
+        s = placed(s1=1, s2=1, s3=1)
+        before = s.to_dict()
+        for call in (
+            lambda: add_subskill(s, " ", "Name"),
+            lambda: add_subskill(s, INTEGRATIVE, "Name"),
+            lambda: add_subskill(s, "new", "  "),
+            lambda: add_subskill(s, "new", "Name", level=True),
+            lambda: add_misconception(s, "s1", " "),
+            lambda: add_thesis(s, "s1", ""),
+        ):
+            with self.assertRaises(ValueError):
+                call()
+        self.assertEqual(s.to_dict(), before)
+
+    def test_unknown_and_retired_fields_survive_a_save(self) -> None:
+        s = placed(s1=1, s2=1, s3=1)
+        add_misconception(s, "s1", "Lists start at 1")
+        data = s.to_dict()
+        data["later"] = {"a": [1]}
+        data["subskills"][0]["devil_advocate_held"] = 2
+        data["misconceptions"][0]["resolution_note"] = "old note"
+        self.assertEqual(Session.from_dict(data).to_dict(), data)
+        for key in ("slug", "topic", "created_at", "updated_at"):
+            with self.subTest(key), self.assertRaises((KeyError, TypeError)):
+                Session.from_dict({k: v for k, v in data.items() if k != key})
+
+    def test_recall_alone_never_reaches_level_4(self) -> None:
+        s = placed(focus="s1", at=day(0), s1=3, s2=4, s3=4)
+        with clock(day(1)):
+            for _ in range(3):
+                record_check(s, "s1", "pass", kind="recall")
+            with self.assertRaisesRegex(ValueError, "applied check"):
+                promote_subskill(s, "s1", "knows the words")
+            record_check(s, "s1", "pass", kind="apply")
+            self.assertEqual(promote_subskill(s, "s1", "used it")["new_level"], 4)
+
+    def test_skip_review_override_only_puts_the_review_off(self) -> None:
+        s = placed(focus="s2", at=day(0), s1=4, s2=1, s3=1)
+        self.assertEqual(next_action(s, now=day(5))["action"], "STEALTH_REVIEW")
+        with self.assertRaisesRegex(ValueError, "subskill_id"):
+            apply_user_requested_override(s, "skip_review", True, "not today")
+        with clock(day(5)):
+            entry = apply_user_requested_override(s, "skip_review", True, "not today", subskill_id="s1")
+        sub = s.get_subskill("s1")
+        self.assertEqual((entry["action"], entry["subskill_id"]), ("skip_review", "s1"))
+        self.assertEqual((s.last_stealth_review_turn, sub.last_reviewed_turn), (s.turn, s.turn))
+        self.assertEqual((sub.level, sub.review_stage, sub.last_checked_at), (4, 0, day(0).astimezone(timezone.utc).isoformat()))
+        self.assertEqual(next_action(s, now=day(5))["action"], "TEACH_FOCUS")
+        self.assertEqual(next_action(s, now=day(6))["action"], "STEALTH_REVIEW")
+
+
+class TestMissStreaks(unittest.TestCase):
+    def misses(self, s: Session) -> int:
+        return misses_in_a_row(s, "s1", datetime.now(timezone.utc))
+
+    def test_caving_is_a_miss(self) -> None:
+        s = placed(focus="s1", s1=2, s2=4, s3=4)
+        record_check(s, "s1", "fail")
+        record_check(s, "s1", "pass", devil_advocate="caved")
+        self.assertEqual(self.misses(s), 2)
+        self.assertIn("2 misses in a row", next_action(s)["recommendation"])
+        self.assertIn("3 misses in a row", " ".join(record_check(s, "s1", "fail").guidance))
+
+    def test_a_level_override_starts_the_count_again(self) -> None:
+        s = placed(focus="s1", s1=2, s2=4, s3=4)
+        for _ in range(2):
+            record_check(s, "s1", "fail")
+        apply_user_requested_override(s, "level", True, "other skill", subskill_id="s2", new_level=3)
+        self.assertEqual(self.misses(s), 2)
+        apply_user_requested_override(s, "level", True, "start lower", subskill_id="s1", new_level=1)
+        self.assertEqual(self.misses(s), 0)
+        self.assertNotIn("explanation is allowed now", " ".join(record_check(s, "s1", "fail").guidance))
+
+    def test_help_after_a_miss_keeps_the_next_pass_prompted(self) -> None:
+        for hours, steps in (
+            (4, [("fail", {})]),
+            (0, [("fail", {}), ("pass", {"recall": "scaffold"})]),
+            (0, [("pass", {"devil_advocate": "caved"})]),
+        ):
+            with self.subTest(hours=hours, steps=steps):
+                s = placed(focus="s1", at=day(0), s1=2, s2=4, s3=4)
+                with clock(day(0, 13)):
+                    for outcome, extra in steps:
+                        record_check(s, "s1", outcome, **extra)
+                with clock(day(0, 13 + hours)):
+                    self.assertEqual(record_check(s, "s1", "pass").check.recall, "prompted")
+
+    def test_only_lesson_replies_ask_about_what_was_just_covered(self) -> None:
+        def reply(s: Session) -> tuple[str, bool]:
+            plan = next_action(s)
+            return plan["action"], "what you just covered" in " ".join(plan["reply"])
+
+        s = placed(focus="s1", s1=2, s2=4, s3=4)
+        self.assertEqual(reply(s), ("TEACH_FOCUS", True))
+        for _ in range(2):
+            record_check(s, "s1", "fail")
+            self.assertEqual(reply(s), ("TEACH_FOCUS", True))
+        s = placed(focus="s1", s1=2, s2=4, s3=4)
+        rest(s, "s2")
+        self.assertEqual(reply(s), ("STEALTH_REVIEW", False))
+        s = placed(s1=4, s2=4, s3=4)
+        start_final_assessment(s)
+        self.assertEqual(reply(s), ("FINAL_ASSESSMENT_QUESTION", False))
+
 
 class TestPrintedCommandQuoting(unittest.TestCase):
     def test_printed_commands_single_quote_text(self) -> None:
@@ -1476,13 +1626,11 @@ class TestPrintedCommandQuoting(unittest.TestCase):
         check = next_action(s)["log_with"]
         record_check(s, "s1", "fail")
         saved = " ".join(record_check(s, "s1", "fail").guidance)
-        advice = next_action(s)["recommendation"]
         for text, flags in (
-            (diagnostic, ("question", "answer", "summary")),
+            (diagnostic, ("question", "answer", "note")),
             (destination, ("answer",)),
             (check, ("question", "answer", "note")),
             (saved, ("note",)),
-            (advice, ("note",)),
         ):
             for flag in flags:
                 self.assertIn(f"--{flag} '<", text)

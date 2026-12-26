@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import copy
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, Optional
 
@@ -104,10 +103,19 @@ def _from_dict(cls: Any, data: dict[str, Any]) -> Any:
     return obj
 
 
+def _plain(value: Any) -> Any:
+    if is_dataclass(value):
+        return value.to_dict()
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    return value
+
+
 def _to_dict(obj: Any) -> dict[str, Any]:
-    data = asdict(obj)
-    extra = data.pop("_extra", {})
-    return {**extra, **data}
+    known = {f.name: getattr(obj, f.name) for f in fields(obj) if not f.name.startswith("_")}
+    return _plain({**obj._extra, **known})
 
 
 @dataclass
@@ -127,7 +135,6 @@ class CheckRecord:
     note: str = ""
     level_before: int = 0
     level_after: int = 0
-    auto_adjusted_recall: bool = False
     mixed: str = ""  # "" | cold | repair (cross-course mixed review)
     question: str = ""  # what was asked
     answer: str = ""  # what the learner said, in their words
@@ -173,9 +180,6 @@ class Misconception:
     detected_at: str
     detected_turn: int
     status: str = "open"  # open | resolved
-    resolved_at: Optional[str] = None
-    resolved_turn: Optional[int] = None
-    resolution_note: str = ""
     _extra: dict[str, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
@@ -208,8 +212,6 @@ class Subskill:
     total_passes: int = 0
     total_partials: int = 0
     total_fails: int = 0
-    devil_advocate_held: int = 0
-    devil_advocate_caved: int = 0
     notes: list[str] = field(default_factory=list)
     level5_criteria: str = ""
     prereqs: list[str] = field(default_factory=list)  # subskill IDs this subskill depends on
@@ -307,78 +309,17 @@ class Session:
         return round(sum(s.level for s in items) / (len(items) * 5) * 100)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            **copy.deepcopy(self._extra),
-            "slug": self.slug,
-            "topic": self.topic,
-            "created_at": self.created_at,
-            "updated_at": self.updated_at,
-            "mode": self.mode,
-            "embodied": self.embodied,
-            "target_level": self.target_level,
-            "phase": self.phase,
-            "difficulty": self.difficulty,
-            "turn": self.turn,
-            "active_branch": self.active_branch,
-            "branches": self.branches,
-            "branch_short_names": self.branch_short_names,
-            "completed_branches": self.completed_branches,
-            "external_prereqs": self.external_prereqs,
-            "current_focus": self.current_focus,
-            "last_promotion": self.last_promotion,
-            "graph_artifact": self.graph_artifact,
-            "last_stealth_review_turn": self.last_stealth_review_turn,
-            "subskills": [s.to_dict() for s in self.subskills],
-            "diagnostic_log": self.diagnostic_log,
-            "checks": [c.to_dict() for c in self.checks],
-            "misconceptions": [m.to_dict() for m in self.misconceptions],
-            "theses": [t.to_dict() for t in self.theses],
-            "overrides": self.overrides,
-            "final_assessment": self.final_assessment.to_dict(),
-            "branch_assessments": {bid: fa.to_dict() for bid, fa in self.branch_assessments.items()},
-            "review_active": self.review_active,
-            "review_skips": self.review_skips,
-            "explained_at": self.explained_at,
-            "destination": self.destination,
-        }
+        return _to_dict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Session":
-        session = cls(
-            slug=data["slug"],
-            topic=data["topic"],
-            created_at=data["created_at"],
-            updated_at=data["updated_at"],
-            mode=data.get("mode", "exact"),
-            embodied=data.get("embodied", False),
-            target_level=data.get("target_level", 4),
-            phase=data.get("phase", "diagnostic"),
-            difficulty=data.get("difficulty", "normal"),
-            turn=data.get("turn", 0),
-            active_branch=data.get("active_branch"),
-            branches=data.get("branches", {}),
-            branch_short_names=data.get("branch_short_names", {}),
-            completed_branches=data.get("completed_branches", []),
-            external_prereqs=data.get("external_prereqs", []),
-            current_focus=data.get("current_focus"),
-            last_promotion=data.get("last_promotion"),
-            graph_artifact=data.get("graph_artifact"),
-            last_stealth_review_turn=data.get("last_stealth_review_turn", 0),
-            subskills=[Subskill.from_dict(s) for s in data.get("subskills", [])],
-            diagnostic_log=data.get("diagnostic_log", []),
-            checks=[CheckRecord.from_dict(c) for c in data.get("checks", [])],
-            misconceptions=[Misconception.from_dict(m) for m in data.get("misconceptions", [])],
-            theses=[Thesis.from_dict(t) for t in data.get("theses", [])],
-            overrides=data.get("overrides", []),
-            final_assessment=FinalAssessmentState.from_dict(data.get("final_assessment", {})),
-            branch_assessments={
-                bid: FinalAssessmentState.from_dict(fa) for bid, fa in data.get("branch_assessments", {}).items()
-            },
-            review_active=data.get("review_active", True),
-            review_skips=data.get("review_skips", {}),
-            explained_at=data.get("explained_at", {}),
-            destination=data.get("destination", {}),
-        )
-        known = {k for k in cls.__dataclass_fields__ if not k.startswith("_")}
-        session._extra = {k: v for k, v in data.items() if k not in known}
-        return session
+        data = dict(data)
+        for name, kind in (
+            ("subskills", Subskill), ("checks", CheckRecord), ("misconceptions", Misconception), ("theses", Thesis)
+        ):
+            data[name] = [kind.from_dict(item) for item in data.get(name, [])]
+        data["final_assessment"] = FinalAssessmentState.from_dict(data.get("final_assessment", {}))
+        data["branch_assessments"] = {
+            bid: FinalAssessmentState.from_dict(fa) for bid, fa in data.get("branch_assessments", {}).items()
+        }
+        return _from_dict(cls, data)
