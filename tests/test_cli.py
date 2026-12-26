@@ -1564,6 +1564,25 @@ class TestTutorCLI(unittest.TestCase):
             (self.state_dir / f"bad{i}.json").write_text("{broken")
         self.assertIn("\n  course-00 ", start())
 
+        # A single course whose resume + action would push `start <course>` over 30 KB hands off to `resume`.
+        big_goal = "Derive every case " * 1000
+        self.run_cli(
+            "init", "deep-logic", "--topic", "Deep Logic", "--mode", "exact",
+            "--subskill", "a:Axioms", "--goal", f"a:{big_goal}",
+        )
+        for query in (("deep-logic",), ("Deep", "Logic")):
+            with self.subTest(query=query):
+                code, out, err = self.run_cli("start", *query)
+                self.assertEqual(code, 0, err)
+                self.assertLessEqual(len(out.encode()), 30_000)
+                self.assertIn("RESUMING deep-logic\n", out)
+                self.assertIn("Run './tutor resume deep-logic' next.", out)
+                self.assertNotIn("\nACTION:", out)
+        code, resumed, err = self.run_cli("resume", "deep-logic")
+        self.assertEqual(code, 0, err)
+        self.assertIn(big_goal.strip(), resumed)
+        self.assertIn("\nACTION:", resumed)
+
     def test_next_action_printer_handles_new_and_missing_keys(self) -> None:
         session = Session(slug="s", topic="S", created_at="", updated_at="", mode="exact",
                           subskills=[Subskill(id="a", name="A")])

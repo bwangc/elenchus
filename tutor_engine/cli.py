@@ -359,6 +359,17 @@ def _words(text: str) -> set[str]:
     return {word for raw in text.lower().split() if (word := raw.strip(".,:;!?()'\""))}
 
 
+def _resume_in_start(top: list[str], session: Session) -> int:
+    header = f"RESUMING {session.slug}\n"
+    body = render_resume(session) + "\n" + _format_next_action(session)
+    print(header)
+    if _size([*top, header]) + len(body.encode("utf-8", "surrogatepass")) <= START_LIMIT:
+        print(body, end="")
+    else:
+        print(f"Course context did not fit here. Run './tutor resume {session.slug}' next.")
+    return 0
+
+
 def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
     """Everything a tutor needs before its first message, in one call."""
     top = [RULES.read_text(encoding="utf-8"), "=" * 80]
@@ -366,13 +377,11 @@ def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
     asked = " ".join(args.course).lower()
     words = _words(asked)
     if re.fullmatch(r"[a-z0-9_-]+", asked) and store.session_path(asked).stem == asked and store.exists(asked):
-        print(f"RESUMING {asked}\n")
-        return _cmd_resume(argparse.Namespace(slug=asked), store)
+        return _resume_in_start(top, store.load(asked))
     sessions, damaged = store.scan_sessions()
     found = [s for s in sessions if words and words <= _words(s.topic) | {s.slug, *re.split("[-_]", s.slug)}]
     if len(found) == 1:
-        print(f"RESUMING {found[0].slug}\n")
-        return _cmd_resume(argparse.Namespace(slug=found[0].slug), store)
+        return _resume_in_start(top, found[0])
     heading = "SAVED COURSES (continue one with './tutor resume <slug>'):"
     if words:
         heading = (
@@ -518,43 +527,44 @@ def _cmd_graph(args: argparse.Namespace, store: SessionStore) -> int:
     raise ValueError("Specify --html, --codex, --claude, --link, --sync, or --unlink.")
 
 
-def _print_next_action(session: Session, plan: Optional[dict[str, Any]] = None) -> None:
+def _format_next_action(session: Session, plan: Optional[dict[str, Any]] = None) -> str:
     if plan is None:
         plan = next_action(session)
     emb = ", embodied=on" if session.embodied else ""
-    print(f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{emb})")
+    lines = [f"ACTION: {plan['action']} (phase={plan['phase']}, mode={session.mode}{emb})"]
     if plan.get("goal"):
-        print(f"GOAL: {plan['goal']}")
-    print(f"GUIDANCE: {plan['recommendation']}")
+        lines.append(f"GOAL: {plan['goal']}")
+    lines.append(f"GUIDANCE: {plan['recommendation']}")
     if plan.get("missing_for_next_level"):
-        print("MISSING FOR NEXT LEVEL:")
-        for item in plan["missing_for_next_level"]:
-            print(f"  - {item}")
+        lines.append("MISSING FOR NEXT LEVEL:")
+        lines.extend(f"  - {item}" for item in plan["missing_for_next_level"])
     if plan.get("uncovered_facets"):
-        print("UNCOVERED FACETS:")
+        lines.append("UNCOVERED FACETS:")
         sub = session.get_subskill(plan["subskill_id"])
-        for fid in plan["uncovered_facets"]:
-            print(f"  - {fid}: {sub.facets.get(fid, '')}")
+        lines.extend(f"  - {fid}: {sub.facets.get(fid, '')}" for fid in plan["uncovered_facets"])
     if plan.get("open_misconceptions"):
-        print("OPEN MISCONCEPTIONS:")
-        for mc in plan["open_misconceptions"]:
-            print(f"  - [{mc['id']}] {mc['description']}")
+        lines.append("OPEN MISCONCEPTIONS:")
+        lines.extend(f"  - [{mc['id']}] {mc['description']}" for mc in plan["open_misconceptions"])
     if plan.get("active_theses"):
-        print("ACTIVE THESES:")
+        lines.append("ACTIVE THESES:")
         for th in plan["active_theses"]:
             conf = f" ({int(th['confidence'] * 100)}%)" if th.get("confidence") is not None else ""
-            print(f"  - [{th['id']}]{conf} {th['claim']}")
+            lines.append(f"  - [{th['id']}]{conf} {th['claim']}")
     if plan.get("reply"):
-        print("REPLY:")
-        for line in plan["reply"]:
-            print(f"  - {line}")
+        lines.append("REPLY:")
+        lines.extend(f"  - {line}" for line in plan["reply"])
     if plan.get("log_with"):
-        print(f"LOG WITH: {plan['log_with']}")
+        lines.append(f"LOG WITH: {plan['log_with']}")
         if "--recall" in plan["log_with"]:
-            print(
+            lines.append(
                 "  partial if any part you asked for was vague, missing or \"I forget\", or you asked why and got no reason (odds, or the same answer again, are not one). "
                 "prompted if your question or your last few messages gave any of it away."
             )
+    return "\n".join(lines) + "\n"
+
+
+def _print_next_action(session: Session, plan: Optional[dict[str, Any]] = None) -> None:
+    print(_format_next_action(session, plan), end="")
 
 
 def _cmd_next(args: argparse.Namespace, store: SessionStore) -> int:
