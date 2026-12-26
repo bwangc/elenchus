@@ -379,7 +379,7 @@ def _resume_in_start(top: list[str], session: Session, limit: int, inline_rules:
     if inline_rules:
         print(f"Course context did not fit here. Run './tutor resume {session.slug}' next.")
         return 0
-    note = f"Course summary did not fit here (run './tutor map {session.slug}' for levels and goals).\n"
+    note = f"Course summary did not fit here (run './tutor map {session.slug}' for levels).\n"
     if _size([*top, header, note]) + len(action.encode("utf-8", "surrogatepass")) <= limit:
         print(note)
         print(action, end="")
