@@ -15,7 +15,7 @@ from .curriculum import (
     unmet_prereqs,
 )
 from .models import INTEGRATIVE, LEVEL_LABELS, VALID_OPEN_FLAWS, Misconception, Session, clip, parse_utc_iso, to_local
-from .spaced_review import SITTING_GAP, due_reviews, has_cold_pass, review_follow_up
+from .spaced_review import SITTING_GAP, awaiting_retest, due_reviews, has_cold_pass, review_follow_up
 
 REVIEW_EVERY_TURNS = 10
 
@@ -314,9 +314,10 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
         focus_id = select_default_focus(session, now)
     assert focus_id is not None
 
-    # Finish what they just missed before bringing up an older skill.
+    # Finish what they just missed or had explained before bringing up an older skill.
+    sub = session.get_subskill(focus_id)
     misses = misses_in_a_row(session, focus_id, now)
-    if not misses and (top := _review_to_offer(session, now, focus_id)):
+    if not misses and not awaiting_retest(sub) and (top := _review_to_offer(session, now, focus_id)):
         active_theses = [
             t for t in session.theses if t.subskill_id == top["subskill_id"] and t.status == "active"
         ]
@@ -349,7 +350,6 @@ def _next_teaching_action(session: Session, now: datetime, open_mcs: list[Miscon
             ),
         }
 
-    sub = session.get_subskill(focus_id)
     missing = missing_promotion_requirements(sub, mode=session.mode, embodied=session.embodied)
     covered_facets, uncovered_facets = facet_coverage_summary(sub)
     weak_prereqs = unmet_prereqs(session, sub)

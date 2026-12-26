@@ -74,10 +74,14 @@ def review_follow_up(session: Session, now: datetime) -> str:
     return "" if asked_again else sub.id
 
 
+def awaiting_retest(sub: Subskill) -> bool:
+    """True after an explanation until the learner has been tested on the skill again."""
+    return (sub.just_explained_turn or 0) > (sub.last_checked_turn or 0)
+
+
 def waits_until(session: Session, sub: Subskill, now: datetime) -> Optional[datetime]:
     """When a skill at 3 can move on, if only a later day will do. None if it can be taught now."""
-    awaiting_retest = (sub.just_explained_turn or 0) > (sub.last_checked_turn or 0)
-    if sub.level != 3 or sub.consecutive_failures or awaiting_retest:
+    if sub.level != 3 or sub.consecutive_failures or awaiting_retest(sub):
         return None
     if session.embodied:
         reps = [

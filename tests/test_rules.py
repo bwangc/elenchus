@@ -590,6 +590,8 @@ class TestSocraticRules(unittest.TestCase):
         self.assertIn("another try", said())
         record_explanation(s, "s1", note="the missing piece")
         self.assertNotIn("another try", said())
+        self.assertEqual(next_action(s)["action"], "TEACH_FOCUS")
+        record_check(s, "s1", "pass", recall="post_explanation")
         self.assertEqual(next_action(s)["action"], "STEALTH_REVIEW")
 
     def test_pre_promote_audit_shows_what_was_asked_and_answered(self) -> None:
