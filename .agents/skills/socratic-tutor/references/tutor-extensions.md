@@ -42,6 +42,8 @@ What the actions mean:
 
 **Notes.** `state/<slug>-notes.md` is a plain bullet list for takeaways. Only touch it when asked.
 
+**Sync.** Where the private lessons repo is set up, every `./tutor` command syncs `state/`, `exercises/` and `music-audio/`. After you edit one of those files yourself, run `./tutor sync`. If it says a file changed in two places, ask the learner which version to keep.
+
 ## 4. Showing the graph
 
 After placement, when a level goes up, at the end of the course, and when they ask for progress. Run it in the same command as `place` or `promote` (`./tutor promote ... && ./tutor graph ...`). The level-up animation plays by itself. Make a fresh file each time.

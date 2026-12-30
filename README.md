@@ -64,6 +64,7 @@ Additions:
 - **Cross-session memory**: Reads your mastered skills, active theses, and open misconceptions across separate courses so a new topic bridges directly from mental models you already know.
 - **Verified visuals & vetted resources**: Pulls real Wikimedia Commons diagrams and maps inline (`./tutor media`), and links online resources when text falls short.
 - **Local & private**: All sessions, automatic backups, and per-course notepads (`state/<slug>-notes.md`) stay on your machine in `state/` (gitignored).
+- **Optional sync**: To use the same courses on several computers or in cloud sessions, keep `state/`, `exercises/`, and `music-audio/` in a private repo of your own named `elenchus-lessons`. Clone it next to this folder on a new machine, and `./tutor` pulls before each command and pushes after it.
 
 ## Checking progress from the terminal
 

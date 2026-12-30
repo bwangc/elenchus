@@ -3,6 +3,8 @@
 All commands run from the workspace root (`./tutor <command> ...`). State is atomically
 saved to `state/<slug>.json`.
 
+`./tutor sync` sends lesson files to the private lessons repo, if one is set up. Every other command already does this. `--keep here|remote` picks the winner when the same file changed on two computers; ask the learner first.
+
 ## Discovery & Setup
 
 ```bash

@@ -10,3 +10,5 @@ exercises/*
 *.pdf
 music-audio/
 evals/
+.lessons.git/
+.lessons.git.tmp/

@@ -70,6 +70,7 @@ from .renderer import (
     render_verbose_status,
 )
 from .storage import SessionStore, sanitize_slug
+from .sync import OFFLINE, Lessons, SyncConflict
 
 
 def _parse_kv(raw: str, sep: str = ":") -> tuple[str, str]:
@@ -1592,6 +1593,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--limit", type=int, default=20)
     sp.set_defaults(func=_cmd_history)
 
+    sp = sub.add_parser("sync", help="Sync lesson files now (every other command already does)")
+    sp.add_argument("--keep", choices=["here", "remote"], help="Which version wins when a file changed in both places")
+
     return p
 
 
@@ -1605,21 +1609,53 @@ def _writes_session(args: argparse.Namespace) -> bool:
     return args.command not in {"resume", "map", "next", "summary", "history"}
 
 
+def _sync(lessons: Lessons, **options: Any) -> None:
+    try:
+        lessons.sync(**options)
+    except OSError as exc:
+        print(f"Warning: {OFFLINE} ({exc})", file=sys.stderr)
+
+
+def _cmd_sync(args: argparse.Namespace, lessons: Optional[Lessons]) -> int:
+    if lessons is None:
+        raise ValueError("Sync is not set up in this folder.")
+    lessons.sync(keep=args.keep)
+    print("Synced.")
+    return 0
+
+
+def _run(args: argparse.Namespace, store: SessionStore) -> int:
+    # Atomic replacement makes ordinary reads safe without a writer lock.
+    if _writes_session(args):
+        with store.transaction(args.slug):
+            _drop_branch_prefixes(args, store)
+            return args.func(args, store)
+    _drop_branch_prefixes(args, store)
+    return args.func(args, store)
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        store = SessionStore(state_dir=args.state_dir)
-        # Atomic replacement makes ordinary reads safe without a writer lock.
-        if _writes_session(args):
-            with store.transaction(args.slug):
-                _drop_branch_prefixes(args, store)
-                return args.func(args, store)
-        _drop_branch_prefixes(args, store)
-        return args.func(args, store)
+        lessons = Lessons() if args.state_dir is None else None
+        if lessons and not lessons.ready():
+            lessons = None
+        if args.command == "sync":
+            return _cmd_sync(args, lessons)
+        if lessons:
+            _sync(lessons)
+        code = _run(args, SessionStore(state_dir=args.state_dir))
     except (OSError, KeyError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    if lessons:
+        try:
+            _sync(lessons, pull=False)
+        except SyncConflict as exc:
+            # The answer is already saved, so an error here would invite a duplicate.
+            print(f"Warning: saved here, but not synced. {exc}", file=sys.stderr)
+    return code
 
 
 if __name__ == "__main__":
