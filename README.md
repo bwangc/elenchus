@@ -22,9 +22,13 @@ Overall, I think the original skill gives 80% of the results for 20% of the inte
 
 ## Quickstart
 
-Just give your coding agent this GitHub URL and ask it to install this.
+**In a Claude project**, paste this into the project chat:
 
-Open this folder in Antigravity, Codex, or Claude Code and start a course:
+> Set up https://github.com/bwangc/elenchus and teach me linear algebra.
+
+Claude sets itself up and saves progress in the project's files under `elenchus/`, so any thread can continue. You need a Claude plan that includes projects. Claude may ask you to connect GitHub once.
+
+**On your computer**, give your coding agent this GitHub URL and ask it to install Elenchus. Progress stays on your machine. Open the folder in Antigravity, Codex, or Claude Code and start a course:
 - `"Tutor me on how electricity works"`
 - `"Let's build a music theory course augmented by some kind of audio tool"`
 - `"Teach me how the world really works through the lenses of both Vaclav Smil and Robert Caro"`
@@ -41,6 +45,15 @@ To pick up where you left off in a fresh chat, say `"let's continue electricity"
 
 **Skill graph notes:**
 - Antigravity and Codex display the skill graph inline; Claude Code opens it in a side panel. Right-click the graph to switch light/dark theme in Claude Code.
+
+### If you're the agent someone gave this link to
+
+1. Clone the repo unless you already have it: `git clone https://github.com/bwangc/elenchus`. Only Python 3 is needed.
+2. Read `AGENTS.md` in the clone, because it may not have loaded on its own.
+3. If the user said what they want to learn, run `./tutor start` from the clone and begin. If they didn't, ask them that one question first.
+4. In a Claude project, teach in a thread, not in the project chat. Offer to add this to the project instructions so later threads know, but don't add it unless they say yes:
+
+   > For lessons and reviews, clone https://github.com/bwangc/elenchus, read its AGENTS.md, and run `./tutor start`.
 
 ## How it works
 
@@ -63,7 +76,7 @@ Additions:
   - **Embodied skills** (guitar, training, habits): requires real-world practice reps rather than letting you level up on theory alone.
 - **Cross-session memory**: Reads your mastered skills, active theses, and open misconceptions across separate courses so a new topic bridges directly from mental models you already know.
 - **Verified visuals & vetted resources**: Pulls real Wikimedia Commons diagrams and maps inline (`./tutor media`), and links online resources when text falls short.
-- **Local & private**: All sessions, automatic backups, and per-course notepads (`state/<slug>-notes.md`) stay on your machine in `state/` (gitignored).
+- **Local & private**: All sessions, automatic backups, and per-course notepads (`state/<slug>-notes.md`) stay on your machine in `state/` (gitignored). In a Claude project, these go in the project's files under `elenchus/` instead.
 - **Optional sync**: To use the same courses on several computers or in cloud sessions, keep `state/`, `exercises/`, and `music-audio/` in a private repo of your own named `elenchus-lessons`. Clone it next to this folder on a new machine, and `./tutor` pulls before each command and pushes after it.
 
 ## Checking progress from the terminal

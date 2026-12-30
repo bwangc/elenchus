@@ -69,7 +69,7 @@ from .renderer import (
     render_summary,
     render_verbose_status,
 )
-from .storage import SessionStore, sanitize_slug
+from .storage import SessionStore, project_state_dir, sanitize_slug
 from .sync import OFFLINE, Lessons, SyncConflict
 
 
@@ -403,6 +403,12 @@ def _cmd_start(args: argparse.Namespace, store: SessionStore) -> int:
     else:
         rules = f"RULES: before you reply, read all of {RULES} with your file reader. It does not fit in this output."
     top = [rules, "=" * 80]
+    if store.state_dir == project_state_dir():
+        folder = store.state_dir.parent
+        top.append(
+            f"Progress is saved in this project's files so any thread can continue the course. Keep notes in "
+            f"{folder}/state/ and exercises in {folder}/exercises/, not in the cloned repo.\n"
+        )
     print("\n".join(top))
     asked = " ".join(args.course).lower()
     words = _words(asked)
@@ -1645,6 +1651,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _cmd_sync(args, lessons)
         if lessons:
             _sync(lessons)
+        elif args.state_dir is None:
+            args.state_dir = project_state_dir()
         code = _run(args, SessionStore(state_dir=args.state_dir))
     except (OSError, KeyError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

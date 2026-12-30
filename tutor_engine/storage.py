@@ -16,6 +16,15 @@ from .files import atomic_write, exclusive_lock
 from .models import VALID_MODES, VALID_PHASES, Session, utc_now_iso
 
 DEFAULT_STATE_DIR = Path(__file__).resolve().parent.parent / "state"
+# Shared by every thread of a Claude project, while the machine a cloud thread runs on gets wiped.
+PROJECT_FILES = Path("/mnt/project-files")
+
+
+def project_state_dir() -> Path | None:
+    """Where courses go in a Claude project, unless this checkout already has its own."""
+    if not PROJECT_FILES.is_dir() or any(DEFAULT_STATE_DIR.glob("*.json")):
+        return None
+    return PROJECT_FILES / "elenchus" / "state"
 
 
 def sanitize_slug(raw: str) -> str:
